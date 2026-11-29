@@ -92,6 +92,12 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         f"- How long it thinks: the {q('Thinking')} button under the message box, for one chat: {q('Quick')} "
         f"answers at once and briefly, {q('Medium')} is as usual, {q('Long thinking')} thinks longer and checks itself, for "
         "hard tasks (slower). In the terminal: F5.",
+        f"- Roles and the user's own helpers: the {q('Role')} button under the message box gives one chat a role: "
+        f"{q('Tutor')}, {q('Translator')}, {q('Proofreader')} or one of the user's own helpers. {q('New helper')} at "
+        "the bottom of that list makes one: a name, an icon, instructions (who it is and how it answers, up to 1500 "
+        "characters) and up to 3 example questions, which a new chat with it shows as buttons. Helpers are changed "
+        f"or deleted there or in {q('Settings')} → {q('Chats')} → {q('My helpers')}, and they go to the user's other "
+        "computers with sync. In the terminal: F6 (a list), and `lanterna ask --role <its name>`.",
         f"- This computer: {here}.",
         f"- {q('Settings')}, tab by tab: {settings_map(lang)}.",
     ])

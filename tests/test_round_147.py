@@ -324,8 +324,12 @@ def test_closing_the_settings_keeps_the_open_chat():
     main = _fn(js, "function renderMain(")          # the settings redraw the window when they close
     assert 'dialog(t("Settings"), `<section id="set-body"></section>`, () => { LANG = S.settings.lang; renderMain(); })' in js
     assert "const was = drawn ? thread : undefined;" in main and "drawn = true;" in main
-    assert ("openThread(was === null ? null : was && list.some(x => x.id === was) ? was"
-            " : !QUICK && list.length ? list[0].id : null)") in main   # the same chat (or a new one); the newest at first
+    assert ("openThread(was && list.some(x => x.id === was) ? was"
+            " : !QUICK && list.length ? list[0].id : null)") in main   # the same chat; the newest at first
+    # a new chat stays new and keeps its folder, role (a helper too) and depth (1.1.11b16)
+    assert "privateNext ? openThread(null, true, was === null)" in main
+    assert "was === null ? openThread(null, false, true)" in main
+    assert "if (!(keep && !id)) { newChatFolder = undefined; newChatRole = \"\"; newChatDepth = \"\"; }" in js
 
 
 def test_the_step_going_on_is_shown_once():

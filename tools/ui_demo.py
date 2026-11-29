@@ -259,6 +259,35 @@ PLAYLIST_Q = (f"Скачай увесь цей плейлист, тільки з
 PLAYLIST_A = ("Готово: 12 пісень із плейлиста «Blender Open Movies» лежать в окремій папці в Завантаженнях, у форматі MP3."
               if UK else "Done: 12 songs from the playlist «Blender Open Movies» are in a folder of their own in "
               "Downloads, as MP3.")
+# your own helpers: a chef with three example questions (one chat already goes on with it) and a teacher
+HELPERS = ([{"name": "Кухар", "icon": "heart", "text": "Ти кухар. Пропонуй прості рецепти з того, що є вдома: спершу що "
+             "потрібно, потім кроки й час. Пиши коротко.", "examples": ["Що приготувати з яєць, сиру й помідорів?",
+                                                                       "Швидкий сніданок за 10 хвилин",
+                                                                       "Чим замінити вершки в соусі?"]},
+            {"name": "Вчитель англійської", "icon": "globe", "text": "Ти вчитель англійської. Говори зі мною простою "
+             "англійською, м'яко виправляй мої помилки й пояснюй їх українською.",
+             "examples": ["Перевір речення: I has two brothers.", "Дай 5 нових слів про подорожі"]}] if UK else
+           [{"name": "Chef", "icon": "heart", "text": "You are a chef. Suggest simple recipes from what I have at home: "
+             "first what is needed, then the steps and the time. Keep it short.",
+             "examples": ["What can I cook with eggs, cheese and tomatoes?", "A quick breakfast in 10 minutes",
+                          "What can I use instead of cream in a sauce?"]},
+            {"name": "English teacher", "icon": "globe", "text": "You are an English teacher. Talk to me in simple "
+             "English, gently correct my mistakes and explain them.",
+             "examples": ["Check my sentence: I has two brothers.", "Give me 5 new words about travel"]}])
+CHEF_Q = HELPERS[0]["examples"][0]
+CHEF_A = ("""**Шакшука** за 15 хвилин.
+
+Потрібно: 3 яйця, 2 помідори, 50 г сиру, олія, сіль.
+
+1. Поріж помідори й туши їх на олії 5 хвилин.
+2. Зроби в помідорах три ямки й розбий туди яйця.
+3. Накрий кришкою на 4–5 хвилин, посип сиром наприкінці.""" if UK else """**Shakshuka** in 15 minutes.
+
+You need: 3 eggs, 2 tomatoes, 50 g of cheese, oil, salt.
+
+1. Cut the tomatoes and stew them in oil for 5 minutes.
+2. Make three hollows in the tomatoes and break the eggs into them.
+3. Cover for 4–5 minutes, add the cheese at the end.""")
 
 
 def seed(api: Api) -> dict[str, int]:
@@ -312,6 +341,9 @@ def seed(api: Api) -> dict[str, int]:
     tid = chat("disk", "Куди поділось місце на диску" if UK else "Where the disk space went",
                [(DISK_Q, DISK_A, sources.dumps({"disk": DISK_FIG}))], 0.2 * HOUR)
     card(api, tid, "game_remove", {"name": "Cities: Skylines", "appid": "255710", "size": "68.9 GB"})
+    chef = [api.save_helper(h)["helper"]["id"] for h in HELPERS][0]
+    tid = chat("chef", "Вечеря з того, що є" if UK else "Dinner from what's at home", [(CHEF_Q, CHEF_A, "")], 1.2 * HOUR)
+    st.set_role(tid, chef)
     st.pin(ids["plan"])
     for fact in FACTS:
         st.add_fact(fact, force=True)
@@ -366,7 +398,7 @@ class Play:
 # ---------------------------------------------------------------- the calls the window makes
 REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thread", "delete_thread", "search_chats",
         "facts", "add_fact", "delete_fact", "reminders", "cancel_reminder", "snooze_reminder", "alerts", "cards",
-        "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "chat_depth", "set_chat_depth", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
+        "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
         "check_private", "forget_private", "edit_last", "workdir", "backup_status", "sync_status", "github_status",
         "drive_status", "mail_status", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status",

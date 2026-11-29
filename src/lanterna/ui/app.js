@@ -545,6 +545,14 @@ const STR = {
   "Some models are hidden because they don't fit this computer. Untick the box to see them.": { uk: "Деякі моделі приховано, бо вони не підуть на цьому комп'ютері. Зніми позначку, щоб їх побачити.", it: "Alcuni modelli sono nascosti perché non girano su questo computer. Togli la spunta per vederli." },
   "No file of this model can be downloaded through Ollama.": { uk: "Жоден файл цієї моделі не можна завантажити через Ollama.", it: "Nessun file di questo modello si può scaricare con Ollama." },
   "Start Ollama to download models.": { uk: "Щоб завантажувати моделі, запусти Ollama.", it: "Per scaricare i modelli, avvia Ollama." },
+  // your own helpers: only the window says these
+  "A helper is a role you write yourself: for example a chef, an English teacher or a fitness coach. Sync takes it to your other computers too.": { uk: "Помічник — це роль, яку ти описуєш власноруч: наприклад, кухар, учитель англійської чи фітнес-тренер. Синхронізація перенесе її й на інші твої комп'ютери.", it: "Un assistente è un ruolo che scrivi tu: per esempio un cuoco, un insegnante di inglese o un personal trainer. La sincronizzazione lo porta anche sugli altri tuoi computer." },
+  "Change this helper": { uk: "Змінити цього помічника", it: "Modifica questo assistente" },
+  "No helpers yet.": { uk: "Помічників поки немає.", it: "Nessun assistente per ora." },
+  "Question {n}": { uk: "Запитання {n}", it: "Domanda {n}" },
+  "Your own helper.": { uk: "Твій власний помічник.", it: "Un tuo assistente." },
+  "«{name}» answers in this chat.": { uk: "У цьому чаті відповідає «{name}».", it: "In questa chat risponde «{name}»." },
+  "Pick a question or write your own.": { uk: "Вибери запитання або напиши своє.", it: "Scegli una domanda o scrivi la tua." },
 };
 let LANG = "en";
 let S = null;          // backend state (declared before t(), which reads its strings)
@@ -1498,8 +1506,9 @@ function renderMain() {
   // the first time, the newest chat opens
   const was = drawn ? thread : undefined;
   drawn = true;
-  refreshThreads().then(list => thread && thread < 0 ? openThread(thread) : privateNext ? openThread(null, true)
-    : openThread(was === null ? null : was && list.some(x => x.id === was) ? was : !QUICK && list.length ? list[0].id : null));
+  refreshThreads().then(list => thread && thread < 0 ? openThread(thread) : privateNext ? openThread(null, true, was === null)
+    : was === null ? openThread(null, false, true)
+    : openThread(was && list.some(x => x.id === was) ? was : !QUICK && list.length ? list[0].id : null));
   api.models(false).then(r => setModel(r.current));
   if (!QUICK && !window.__alerts) { window.__alerts = true; watchAlerts(); watchSync(); }
 }
@@ -2161,15 +2170,13 @@ function privBar() {
   return h(`<div class="priv-bar">${icon("incog")}<span><b>${esc(t("Private chat"))}</b> ${esc(t("It isn't saved, and memory and your other chats aren't used. It disappears when you leave it."))}</span></div>`);
 }
 
-async function openThread(id, priv) {
+async function openThread(id, priv, keep) {   // keep: a redraw of the same new chat keeps its folder, role and depth
   if (thread && thread < 0 && id !== thread) api.forget_private(id && id < 0 ? id : 0);   // leaving a private chat
   privateNext = !id && !!priv;
   thread = id;
   const sv = $("#save-chat");
   if (sv) { sv.hidden = !id; sv.onclick = async () => { if (thread) savedToast(await api.export_chat(thread)); }; }
-  newChatFolder = undefined;
-  newChatRole = "";
-  newChatDepth = "";
+  if (!(keep && !id)) { newChatFolder = undefined; newChatRole = ""; newChatDepth = ""; }
   paintFolder();
   paintRole();
   paintDepth();
@@ -2305,7 +2312,9 @@ function calling(name) {
 function showEmpty() {
   // the lamp and a hello, then numbered things to try. A click sends the example; the scam check and Fixes only put
   // their words in the box (the message, the link or the program's name goes after them). Without the computer: the
-  // weather and a plan instead (and no Fixes).
+  // weather and a plan instead (and no Fixes). A new chat with one of your helpers shows that helper's own examples.
+  const mine = !thread && HELPERS.find(x => x.id === newChatRole);
+  if (mine) return helperStart(mine);
   const name = S.settings.name;
   const pc = S.settings.pc_access !== false, fix = pc && (S.platform === "win32" || S.platform === "linux");   // finding what doesn't work
   const rows = (pc
@@ -2334,6 +2343,23 @@ function showEmpty() {
       return;
     }
     i.value = b.querySelector(".ex").textContent; i.oninput(); if (!busy) $("#send").click(); else i.focus();
+  });
+}
+
+// the start of a new chat with one of your helpers: the same lamp and hello, then the helper's example questions.
+// A click puts the question in the box (to send as it is, or to change first)
+function helperStart(x) {
+  const name = S.settings.name;
+  const row = (n, ex) => `<span class="n" aria-hidden="true">0${n}</span>${icon(x.icon)}<span class="ex">${esc(ex)}</span>${icon("arrow", "i go")}`;
+  $("#msgs").innerHTML = `<div class="empty">
+    <div class="start-head"><div class="start-lamp">${lamp()}</div>
+      <h2>${name ? t("Hi, {n}.", { n: esc(calling(name)) }) : t("Hi.")}</h2><p>${esc(t("«{name}» answers in this chat.", { name: x.name }))}
+      ${esc(t(x.examples.length ? "Pick a question or write your own." : "What's on your mind?"))}</p></div>
+    ${x.examples.length ? `<ol class="start-list mine">${x.examples.map((ex, k) => `<li><button title="${esc(ex)}">${row(k + 1, ex)}</button></li>`).join("")}</ol>` : ""}</div>`;
+  $("#msgs").querySelectorAll(".start-list button").forEach(b => b.onclick = () => {
+    const i = $("#input");
+    i.value = b.querySelector(".ex").textContent; i.oninput(); i.focus();
+    i.setSelectionRange(i.value.length, i.value.length);
   });
 }
 
@@ -2934,7 +2960,10 @@ function openSettings() {
       <p class="muted" style="margin:0 0 6px;font-size:13px">${t("Tell Lanterna how to answer in every chat: about you, the tone, the length. For example: “Answer briefly. I study at a technical school, explain in simple words.”")}</p>
       <textarea class="field" id="instructions" rows="4" maxlength="1500" placeholder="${esc(t("Your instructions (optional)"))}">${esc(S.settings.instructions || "")}</textarea>
       <div style="display:flex;align-items:center;gap:10px;margin-top:8px"><button class="btn ghost small" id="instr-save">${icon("check")} ${t("Save")}</button><small class="muted" id="instr-left" style="font:400 12px/1.4 var(--mono)"></small></div>
-      <p class="muted" style="margin:10px 0 0;font-size:13px">${t("A role changes how Lanterna answers in one chat: Tutor, Translator or Proofreader. Pick it with the {i} button under the message box.", { i: icon("role", "i inl") })}</p>
+      <p class="muted" style="margin:10px 0 0;font-size:13px">${t("A role changes how Lanterna answers in one chat: Tutor, Translator, Proofreader or one of your own helpers. Pick it with the {i} button under the message box.", { i: icon("role", "i inl") })}</p>
+      <p class="mcp-sub">${t("My helpers")}<small>${t("A helper is a role you write yourself: for example a chef, an English teacher or a fitness coach. Sync takes it to your other computers too.")}</small></p>
+      <div id="helpers"></div>
+      <button class="btn ghost small" id="hp-add" style="margin-top:8px">${icon("plus")} ${t("New helper")}</button>
       <h4 style="margin-top:22px">${t("Backups")}</h4>
       <div id="backup-set"></div>
       <button class="btn ghost small" id="backup-all" style="margin-top:12px">${icon("save")} ${t("Save a backup of all chats")}</button>
@@ -3070,6 +3099,8 @@ function openSettings() {
     const ins = $("#instructions", body), left = () => { $("#instr-left", body).textContent = `${ins.value.length} / 1500`; };
     ins.oninput = left; left();
     $("#instr-save", body).onclick = async () => { S = await api.save_settings({ instructions: ins.value }); ins.value = S.settings.instructions; left(); toast(t("Saved")); };
+    paintHelpers($("#helpers", body));
+    $("#hp-add", body).onclick = () => helperDialog(null, () => { paintHelpers($("#helpers", body)); paintRole(); });
     const rc = $("#remind-closed", body);
     if (rc) rc.onchange = async () => {                // the alarm for the next reminder is set or taken away at once
       S = await api.save_settings({ remind_closed: rc.checked });
@@ -3923,7 +3954,7 @@ const BACKUP_ERR = { password: "The password is wrong.", format: "This file isn'
   folder: "Lanterna can't write to this folder. Choose another one.", no_key: "Set a backup password first." };
 // "Restored: 3 chats, 40 messages, 2 reminders." each count in its form; empty memory, reminders, tasks left out
 const RESTORED = [["{n} chats", "chats"], ["{n} messages", "messages"], ["{n} memory facts", "facts"],
-  ["{n} reminders", "reminders"], ["{n} regular tasks", "tasks"]];
+  ["{n} reminders", "reminders"], ["{n} regular tasks", "tasks"], ["{n} helpers", "helpers"]];
 const restoredText = r => t("Restored: {list}.", { list: RESTORED.filter(([, f], i) => i < 2 || r[f])
   .map(([k, f]) => t(k, { n: +r[f] || 0 })).join(", ") });
 
@@ -3991,7 +4022,7 @@ async function paintBackup(box) {
     }
     if (!r.ok) { say(r); return; }
     err.textContent = ""; box.querySelector("#bk-ask").hidden = true;
-    const n = r.chats + r.messages + r.facts + r.reminders + r.tasks;
+    const n = r.chats + r.messages + r.facts + r.reminders + r.tasks + (r.helpers || 0);
     toast(n ? restoredText(r) : t("Nothing to restore: everything in this backup is already here."), true);
     refreshThreads();
   };
@@ -4006,21 +4037,55 @@ async function paintBackup(box) {
   box.querySelector("#bk-open-go").onclick = () => { if (picked) restore(box.querySelector("#bk-open-pw").value); };
 }
 
-// a role for one chat (Tutor, Translator, Proofreader); the user's own instructions for all are in Settings → Chats
+// a role for one chat (Tutor, Translator, Proofreader, or one of your own helpers); the user's own instructions for
+// all are in Settings → Chats
 const ROLES = [["", "No role", "role", "Lanterna as usual."],
   ["tutor", "Tutor", "cap", "Explains step by step and asks you questions instead of giving the answer straight away."],
   ["translator", "Translator", "globe", "Translates every message: from your language into English, from any other into yours."],
   ["proofreader", "Proofreader", "edit", "Corrects spelling, grammar and punctuation and lists the changes."]];
+// your own helpers (1.1.11b16, roles.py): a name, an icon, instructions and up to 3 example questions; kept with the
+// chats and synced with them. The icons are roles.ICONS, each with the name a screen reader says
+const HELPER_ICONS = [["role", "Person"], ["cap", "Study"], ["book", "Books"], ["globe", "Languages"], ["edit", "Writing"],
+  ["bulb", "Ideas"], ["chat", "Talk"], ["calc", "Math"], ["chart", "Numbers"], ["code", "Code"], ["palette", "Art"],
+  ["music", "Music"], ["camera", "Photos"], ["gamepad", "Games"], ["heart", "Health"], ["users", "Family"],
+  ["calendar", "Plans"], ["mail", "Letters"], ["wrench", "Repairs"], ["star", "Favourites"]];
+let HELPERS = [];
+const loadHelpers = async () => (HELPERS = await api.helpers());
+// what a helper does, in one line: the first sentence of its instructions
+function helperWords(x) {
+  const s = String(x.text || "").replace(/\s+/g, " ").trim();
+  if (!s) return t("Your own helper.");
+  const m = /^.{12,140}?[.!?…](?=\s|$)/u.exec(s);
+  return m ? m[0] : s.length > 120 ? s.slice(0, 120).replace(/\s+\S*$/, "") + "…" : s;
+}
 let newChatRole = "";
 async function paintRole() {
   const b = $("#role-btn");
   if (!b) return;
-  const role = thread ? (await api.chat_role(thread)).role : newChatRole;
-  const r = ROLES.find(x => x[0] === role) || ROLES[0];
+  let r;
+  if (thread) {
+    const c = await api.chat_role(thread);
+    r = c.name ? [c.role, c.name, c.icon] : ROLES.find(x => x[0] === c.role);
+  } else {
+    const x = HELPERS.find(y => y.id === newChatRole);
+    r = x ? [x.id, x.name, x.icon] : ROLES.find(y => y[0] === newChatRole);
+  }
+  r = r || ROLES[0];
+  const mine = !ROLES.some(x => x[0] === r[0]);
   b.dataset.role = r[0];
   b.querySelector(".role-ic").innerHTML = icon(r[2]);
-  b.querySelector("span").textContent = r[0] ? t(r[1]) : t("Role");
+  b.querySelector("span").textContent = !r[0] ? t("Role") : mine ? r[1] : t(r[1]);
   b.classList.toggle("none", !r[0]);
+}
+// the chat gets another role; a new chat that shows its start screen shows the helper's own one
+async function setRole(a) {
+  if (thread) await api.set_chat_role(thread, a); else newChatRole = a;
+  await paintRole();
+  if (!thread && $("#msgs .empty")) freshStart();
+}
+function freshStart() {
+  showEmpty();
+  if (privateNext) $("#msgs").prepend(privBar());
 }
 // a menu over its chip under the message box (the working folder, the role, how long to think): it starts at the
 // chip's left edge and stays inside the column; the keyboard goes into it, arrows move, Escape and Tab close it
@@ -4060,17 +4125,140 @@ function chipMenu(m, chip) {
 // one choice of a chip's menu: its icon, name and words; the current one has a check (and says so to a screen reader)
 const chipChoice = (a, ic, name, words, on) => `<button role="menuitemradio" aria-checked="${on}" data-a="${a}"><span class="r-ic">${icon(ic)}</span><span class="r-tx"><b>${esc(name)}</b><small>${esc(words)}</small></span>${on ? icon("check", "i r-on") : ""}</button>`;
 
-function roleMenu() {
+// the built-in roles, then your own helpers, then a new helper (or a change to the one this chat has)
+async function roleMenu() {
   const old = $(".role-menu");
   if (old) { old._close(); return; }
-  const b = $("#role-btn"), cur = b.dataset.role || "";
+  await loadHelpers();
+  if ($(".role-menu")) return;                          // a second click while the list came
+  const b = $("#role-btn"), cur = b.dataset.role || "", mine = HELPERS.find(x => x.id === cur);
   const m = h(`<div class="fold-menu role-menu" role="menu" aria-label="${esc(t("Role of this chat"))}">
     <div class="fm-head"><b>${esc(t("Role of this chat"))}</b><p>${esc(t("Your own instructions for every chat are in Settings → Chats."))}</p></div>
-    ${ROLES.map(r => chipChoice(r[0], r[2], t(r[1]), t(r[3]), r[0] === cur)).join("")}</div>`);
+    <div class="fm-list">${ROLES.map(r => chipChoice(r[0], r[2], t(r[1]), t(r[3]), r[0] === cur)).join("")}
+    ${HELPERS.length ? `<div class="fm-group" role="group" aria-label="${esc(t("My helpers"))}"><div class="fm-label" aria-hidden="true">${esc(t("My helpers"))}</div>
+      ${HELPERS.map(x => chipChoice(x.id, x.icon, x.name, helperWords(x), x.id === cur)).join("")}</div>` : ""}</div>
+    <div class="fm-acts"><button role="menuitem" data-a="+new">${icon("plus")}<span>${esc(t("New helper"))}</span></button>
+    ${mine ? `<button role="menuitem" data-a="+edit">${icon("edit")}<span>${esc(t("Change this helper"))}</span></button>` : ""}</div></div>`);
   const close = chipMenu(m, b);
+  const on = m.querySelector('[aria-checked="true"]');
+  if (on) on.scrollIntoView({ block: "nearest" });       // a helper far down the list
   m.querySelectorAll("button[data-a]").forEach(x => x.onclick = async () => {
-    if (thread) await api.set_chat_role(thread, x.dataset.a); else newChatRole = x.dataset.a;
-    close(true); paintRole();
+    const a = x.dataset.a;
+    if (a === "+new" || a === "+edit") {               // the dialog gives the focus back to the chip
+      close(true);
+      helperDialog(a === "+edit" ? mine : null, async made => {
+        if (a === "+new") { await setRole(made.id); toast(t("«{name}» answers in this chat.", { name: made.name }), false, null, made.icon); }
+        else { await paintRole(); if (!thread && $("#msgs .empty")) freshStart(); }
+      });
+      return;
+    }
+    close(true);
+    await setRole(a);
+  });
+}
+
+// a helper of your own, new or to change: its name, icon, instructions and up to 3 example questions.
+// after(helper) runs once it is saved; a deleted one comes back as after(null)
+const HELPER_HINT = "Who it is, what it does and how it answers. For example: “You are a chef. Suggest simple recipes from what I have at home, with the steps and the time.”";
+const HELPER_ERRS = { name: "Give the helper a name.", same: "You already have a helper with this name.", many: "You already have {n} helpers. Delete one first." };
+function helperDialog(x, after) {
+  const cur = x || { id: "", name: "", icon: HELPER_ICONS[0][0], text: "", examples: [] };
+  const v = dialog(t(x ? "Change the helper" : "New helper"), `<section class="hp-form">
+      <label class="cc-lbl" for="hp-name">${esc(t("Name"))}</label>
+      <input class="field" id="hp-name" maxlength="40" autocomplete="off" placeholder="${esc(t("For example: Chef"))}">
+      <p class="sync-err" id="hp-err" role="alert"></p>
+      <span class="cc-lbl" id="hp-ic-l">${esc(t("Icon"))}</span>
+      <div class="hp-icons" role="radiogroup" aria-labelledby="hp-ic-l">${HELPER_ICONS.map(([ic, nm]) => `<button type="button" role="radio" data-ic="${ic}" aria-checked="${ic === cur.icon}" tabindex="${ic === cur.icon ? 0 : -1}" title="${esc(t(nm))}" aria-label="${esc(t(nm))}">${icon(ic)}</button>`).join("")}</div>
+      <label class="cc-lbl" for="hp-text">${esc(t("Instructions"))}</label>
+      <p class="hp-note" id="hp-text-n">${esc(t(HELPER_HINT))}</p>
+      <textarea class="field" id="hp-text" rows="6" maxlength="1500" aria-describedby="hp-text-n"></textarea>
+      <small class="hp-left" id="hp-left"></small>
+      <span class="cc-lbl" id="hp-ex-l">${esc(t("Example questions (optional)"))}</span>
+      <p class="hp-note" id="hp-ex-n">${esc(t("They show as buttons in a new chat with this helper."))}</p>
+      ${[1, 2, 3].map(n => `<input class="field hp-ex" maxlength="200" autocomplete="off" aria-label="${esc(t("Question {n}", { n }))}" aria-describedby="hp-ex-n" placeholder="${esc(t("Question {n}", { n }))}">`).join("")}
+      <div class="dlg-btns">${x ? `<button class="btn ghost small danger" id="hp-del">${icon("trash")} ${esc(t("Delete"))}</button>` : ""}<button class="btn ghost small" id="hp-no">${esc(t("Cancel"))}</button>
+        <button class="btn primary small" id="hp-ok">${esc(t(x ? "Save" : "Create"))}</button></div></section>`);
+  const name = $("#hp-name", v), text = $("#hp-text", v), ok = $("#hp-ok", v), err = $("#hp-err", v);
+  const close = () => v.querySelector("header button").click();
+  name.value = cur.name;
+  text.value = cur.text;
+  v.querySelectorAll(".hp-ex").forEach((e, i) => { e.value = cur.examples[i] || ""; });
+  const left = () => { $("#hp-left", v).textContent = `${text.value.length} / 1500`; };
+  text.oninput = left;
+  left();
+  const check = () => { ok.disabled = !name.value.trim(); };
+  const calm = () => { err.textContent = ""; name.removeAttribute("aria-invalid"); name.removeAttribute("aria-describedby"); };
+  name.oninput = () => { calm(); check(); };
+  check();
+  // the icons are one radio group: Tab comes to the chosen one, the arrows choose another
+  const icons = [...v.querySelectorAll(".hp-icons [data-ic]")];
+  const pick = b => { icons.forEach(y => { const on = y === b; y.setAttribute("aria-checked", on); y.tabIndex = on ? 0 : -1; }); b.focus(); };
+  icons.forEach((b, i) => {
+    b.onclick = () => pick(b);
+    b.onkeydown = e => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (step) { e.preventDefault(); pick(icons[(i + step + icons.length) % icons.length]); }
+      else if (e.key === "Home" || e.key === "End") { e.preventDefault(); pick(icons[e.key === "Home" ? 0 : icons.length - 1]); }
+    };
+  });
+  const save = async () => {
+    if (!name.value.trim()) {
+      err.textContent = t(HELPER_ERRS.name);
+      name.setAttribute("aria-invalid", "true"); name.setAttribute("aria-describedby", "hp-err");
+      name.focus();
+      return;
+    }
+    const chosen = icons.find(b => b.getAttribute("aria-checked") === "true");
+    const r = await api.save_helper({ id: cur.id, name: name.value, icon: chosen ? chosen.dataset.ic : "role", text: text.value,
+      examples: [...v.querySelectorAll(".hp-ex")].map(e => e.value) });
+    if (!r.ok) {
+      err.textContent = HELPER_ERRS[r.error] ? t(HELPER_ERRS[r.error], { n: r.max }) : t("Couldn't do it: {error}", { error: r.error });
+      if (r.error !== "many") { name.setAttribute("aria-invalid", "true"); name.setAttribute("aria-describedby", "hp-err"); }
+      name.focus();
+      return;
+    }
+    HELPERS = r.items;
+    close();
+    if (after) after(r.helper);
+  };
+  ok.onclick = save;
+  name.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } };
+  $("#hp-no", v).onclick = close;
+  const del = $("#hp-del", v);
+  if (del) del.onclick = async () => {
+    if (!confirm(t("Delete the helper «{name}»? Chats with it go on without a role.", { name: cur.name }))) return;
+    HELPERS = (await api.delete_helper(cur.id)).items;
+    if (newChatRole === cur.id) newChatRole = "";
+    close();
+    await paintRole();
+    if (!thread && $("#msgs .empty")) freshStart();
+    if (after) after(null);
+  };
+  name.focus();
+  if (x) name.select();
+}
+
+// Settings → Chats: your helpers, each to change or delete, and a new one
+async function paintHelpers(box) {
+  if (!box || !box.isConnected) return;
+  await loadHelpers();
+  const spot = box.contains(document.activeElement) ? spotOf(document.activeElement, box) : null;   // drawn anew:
+  box.innerHTML = HELPERS.length ? HELPERS.map(x => `<div class="row hp-row"><div class="grow"><b>${icon(x.icon)}${esc(x.name)}</b><small>${esc(helperWords(x))}</small></div>
+      <button class="btn ghost small" data-e="${esc(x.id)}">${esc(t("Change"))}</button><button class="btn ghost small" data-d="${esc(x.id)}">${esc(t("Delete"))}</button></div>`).join("")
+    : `<p class="faint hp-none">${esc(t("No helpers yet."))}</p>`;
+  const back = spotAgain(spot, box);                    // the keyboard stays on the same button
+  if (back) back.focus();
+  const again = () => { paintHelpers(box); paintRole(); };
+  box.querySelectorAll("[data-e]").forEach(b => b.onclick = () => helperDialog(HELPERS.find(x => x.id === b.dataset.e), again));
+  box.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => {
+    const x = HELPERS.find(y => y.id === b.dataset.d);
+    if (!x || !confirm(t("Delete the helper «{name}»? Chats with it go on without a role.", { name: x.name }))) return;
+    HELPERS = (await api.delete_helper(x.id)).items;
+    if (newChatRole === x.id) newChatRole = "";
+    await paintHelpers(box);
+    paintRole();
+    const add = box.parentElement && box.parentElement.querySelector("#hp-add");
+    if (add) add.focus();                              // the row is gone: the keyboard stays near it
   });
 }
 
@@ -4682,6 +4870,10 @@ async function watchSync() {                      // a sync brought chats from a
     const st = await api.sync_status();
     if (syncSeen !== null && st.last && st.last !== syncSeen && !busy) {
       await refreshThreads();
+      await loadHelpers();                         // helpers made, changed or deleted there, and the chat's role
+      if (newChatRole && !HELPERS.some(x => x.id === newChatRole) && !ROLES.some(x => x[0] === newChatRole)) newChatRole = "";
+      await paintRole();
+      if (!thread && $("#msgs .empty") && !$("#input").value) freshStart();
       if (thread && !$("#input").value) {
         const items = await api.messages(thread);
         if (items.length !== $("#msgs").querySelectorAll(".msg").length) openThread(thread);

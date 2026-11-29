@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 from .config import data_dir
+from .roles import clean_helper
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS threads (id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '', created REAL, updated REAL);
@@ -27,12 +28,17 @@ CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, text TEXT NOT NULL, ev
     at TEXT NOT NULL DEFAULT '08:00', day INTEGER NOT NULL DEFAULT 0, only_if TEXT NOT NULL DEFAULT '',
     next REAL NOT NULL, last REAL NOT NULL DEFAULT 0, last_result TEXT NOT NULL DEFAULT '',
     paused INTEGER NOT NULL DEFAULT 0, thread INTEGER, created REAL);
+CREATE TABLE IF NOT EXISTS helpers (id INTEGER PRIMARY KEY, uid TEXT NOT NULL, name TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT 'role', text TEXT NOT NULL DEFAULT '', examples TEXT NOT NULL DEFAULT '',
+    created REAL, changed REAL NOT NULL DEFAULT 0);
+CREATE UNIQUE INDEX IF NOT EXISTS helpers_uid ON helpers(uid);
 """
 # columns added for sync (older databases get them on open)
 _ADDED = {"threads": ["uid TEXT", "title_at REAL NOT NULL DEFAULT 0", "summary TEXT NOT NULL DEFAULT ''",
                       "summary_upto INTEGER NOT NULL DEFAULT 0", "pinned INTEGER NOT NULL DEFAULT 0",
                       "pinned_at REAL NOT NULL DEFAULT 0", "plan TEXT NOT NULL DEFAULT ''",
-                      "folder TEXT NOT NULL DEFAULT ''", "folder_at REAL NOT NULL DEFAULT 0"], "messages": ["uid TEXT", "sent TEXT NOT NULL DEFAULT ''",
+                      "folder TEXT NOT NULL DEFAULT ''", "folder_at REAL NOT NULL DEFAULT 0",
+                      "role TEXT NOT NULL DEFAULT ''", "role_at REAL NOT NULL DEFAULT 0"], "messages": ["uid TEXT", "sent TEXT NOT NULL DEFAULT ''",
                                                                  "sources TEXT NOT NULL DEFAULT ''"],
           "facts": ["uid TEXT"], "reminders": ["uid TEXT", "changed REAL NOT NULL DEFAULT 0",
                                                    "repeat TEXT NOT NULL DEFAULT ''"]}
@@ -175,6 +181,64 @@ class Store:
             self.changes += 1
             return self._db.execute("UPDATE threads SET folder=?, folder_at=? WHERE folder=?",
                                     (new, time.time(), old)).rowcount
+
+    # ---------------------------------------------------------------- a chat's role, and the user's own helpers
+    def role(self, tid: int) -> str:
+        """The chat's role: a built-in one's id (roles.ROLES), a helper's uid, or "" for none."""
+        if tid < 0:
+            return (self._private.get(tid) or {}).get("role", "")
+        r = self._q("SELECT role FROM threads WHERE id=?", (tid,))
+        return r[0]["role"] if r else ""
+
+    def set_role(self, tid: int, role: str) -> None:
+        """Synced like the folder: the newer choice wins. A private chat keeps it in memory only."""
+        if tid < 0:
+            if tid in self._private:
+                self._private[tid]["role"] = role
+            return
+        self._q("UPDATE threads SET role=?, role_at=? WHERE id=?", (role, time.time(), tid))
+
+    @staticmethod
+    def _helper_row(r) -> dict:
+        return {"id": r["uid"], "name": r["name"], "icon": r["icon"], "text": r["text"],
+                "examples": [x for x in r["examples"].split("\n") if x]}
+
+    def helpers(self) -> list[dict]:
+        """The user's own helpers (roles they wrote themselves), in the order they were made."""
+        return [self._helper_row(r) for r in self._q("SELECT uid, name, icon, text, examples FROM helpers ORDER BY created, id")]
+
+    def helper(self, uid: str) -> dict | None:
+        if not uid:
+            return None
+        r = self._q("SELECT uid, name, icon, text, examples FROM helpers WHERE uid=?", (str(uid),))
+        return self._helper_row(r[0]) if r else None
+
+    def save_helper(self, uid: str, name: str, icon: str, text: str, examples: list[str]) -> str:
+        """Changes a helper, or adds one (uid "" or one that is gone); returns its uid. Synced: the newer change wins.
+        The values come cleaned (roles.clean_helper)."""
+        now, ex = time.time(), "\n".join(examples)
+        with self._lock, self._db:
+            self.changes += 1
+            if uid and self._db.execute("UPDATE helpers SET name=?, icon=?, text=?, examples=?, changed=? WHERE uid=?",
+                                        (name, icon, text, ex, now, uid)).rowcount:
+                return uid
+            uid = new_uid()
+            self._db.execute("INSERT INTO helpers(uid, name, icon, text, examples, created, changed) VALUES (?,?,?,?,?,?,?)",
+                             (uid, name, icon, text, ex, now, now))
+            return uid
+
+    def delete_helper(self, uid: str) -> bool:
+        """Deletes a helper; it doesn't come back from another device. Its chats go on without a role (synced too)."""
+        with self._lock, self._db:
+            if not self._db.execute("SELECT 1 FROM helpers WHERE uid=?", (str(uid),)).fetchone():
+                return False
+            self._tomb("helpers", "uid=?", (str(uid),))
+            self._db.execute("DELETE FROM helpers WHERE uid=?", (str(uid),))
+            self._db.execute("UPDATE threads SET role='', role_at=? WHERE role=?", (time.time(), str(uid)))
+            for p in self._private.values():
+                if p.get("role") == uid:
+                    p["role"] = ""
+            return True
 
     def summary(self, tid: int) -> tuple[str, int]:
         """A long chat's summary of its older part and how many of its first messages it covers."""
@@ -424,12 +488,17 @@ class Store:
         with self._lock:
             q = lambda sql: [dict(r) for r in self._db.execute(sql)]   # noqa: E731
             tuid = {r["id"]: r["uid"] for r in q("SELECT id, uid FROM threads")}
-            return {
+            snap = {
                 "threads": {r["uid"]: {"title": r["title"], "title_at": r["title_at"], "created": r["created"],
                                        **({"pinned": r["pinned"], "pinned_at": r["pinned_at"]} if r["pinned_at"] else {}),
-                                       **({"folder": r["folder"], "folder_at": r["folder_at"]} if r["folder_at"] else {})}
-                            for r in q("SELECT uid, title, title_at, created, pinned, pinned_at, folder, folder_at "
-                                       "FROM threads")},
+                                       **({"folder": r["folder"], "folder_at": r["folder_at"]} if r["folder_at"] else {}),
+                                       **({"role": r["role"], "role_at": r["role_at"]} if r["role_at"] else {})}
+                            for r in q("SELECT uid, title, title_at, created, pinned, pinned_at, folder, folder_at, "
+                                       "role, role_at FROM threads")},
+                "helpers": {r["uid"]: {"name": r["name"], "icon": r["icon"], "text": r["text"],
+                                       "examples": [x for x in r["examples"].split("\n") if x],
+                                       "created": r["created"], "changed": r["changed"]}
+                            for r in q("SELECT uid, name, icon, text, examples, created, changed FROM helpers")},
                 "messages": {r["uid"]: {"thread": tuid[r["thread"]], "role": r["role"], "content": r["content"],
                                         "model": r["model"], "at": r["at"]}
                              for r in q("SELECT uid, thread, role, content, model, at FROM messages") if r["thread"] in tuid},
@@ -439,6 +508,9 @@ class Store:
                               for r in q("SELECT uid, text, due, done, created, changed, repeat FROM reminders")},
                 "deleted": {r["uid"]: r["at"] for r in q("SELECT uid, at FROM deleted")},
             }
+        if not snap["helpers"]:               # none: the copy looks the same as an older Lanterna's (sync.merge)
+            del snap["helpers"]
+        return snap
 
     def import_sync(self, snap: dict) -> int:
         """Brings this database in line with a merged snapshot. Local ids of existing rows stay the same
@@ -449,7 +521,7 @@ class Store:
             gone = snap.get("deleted", {})
             db.executemany("INSERT OR REPLACE INTO deleted(uid, at) VALUES (?,?)", list(gone.items()))
             gone = {r[0] for r in db.execute("SELECT uid FROM deleted")}     # deleted here or there: never brought back
-            for table in ("threads", "messages", "facts", "reminders"):
+            for table in ("threads", "messages", "facts", "reminders", "helpers"):
                 for (uid,) in db.execute(f"SELECT uid FROM {table}").fetchall():
                     if uid in gone:
                         db.execute(f"DELETE FROM {table} WHERE uid=?", (uid,))
@@ -458,6 +530,7 @@ class Store:
             for uid, t in snap.get("threads", {}).items():
                 pin, pin_at = 1 if t.get("pinned") else 0, t.get("pinned_at") or 0
                 folder, folder_at = str(t.get("folder") or "")[:40], t.get("folder_at") or 0
+                role, role_at = str(t.get("role") or "")[:40], t.get("role_at") or 0
                 if uid in ids:
                     n += db.execute("UPDATE threads SET title=?, title_at=? WHERE uid=? AND title_at<?",
                                     (t["title"], t["title_at"], uid, t["title_at"])).rowcount
@@ -467,11 +540,27 @@ class Store:
                     if folder_at:
                         n += db.execute("UPDATE threads SET folder=?, folder_at=? WHERE uid=? AND folder_at<?",
                                         (folder, folder_at, uid, folder_at)).rowcount
+                    if role_at:
+                        n += db.execute("UPDATE threads SET role=?, role_at=? WHERE uid=? AND role_at<?",
+                                        (role, role_at, uid, role_at)).rowcount
                 elif uid not in gone:
                     ids[uid] = db.execute("INSERT INTO threads(uid, title, title_at, created, updated, pinned, pinned_at,"
-                                          " folder, folder_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                                          " folder, folder_at, role, role_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                                           (uid, t["title"], t["title_at"], t["created"], t["created"], pin, pin_at,
-                                           folder, folder_at)).lastrowid
+                                           folder, folder_at, role, role_at)).lastrowid
+                    n += 1
+            have = {r[0] for r in db.execute("SELECT uid FROM helpers")}
+            for uid, hp in snap.get("helpers", {}).items():
+                c, at = clean_helper(hp), hp.get("changed") or 0
+                if not c["name"] or uid in gone:
+                    continue
+                vals = (c["name"], c["icon"], c["text"], "\n".join(c["examples"]), at)
+                if uid in have:
+                    n += db.execute("UPDATE helpers SET name=?, icon=?, text=?, examples=?, changed=? WHERE uid=? AND changed<?",
+                                    (*vals, uid, at)).rowcount
+                else:
+                    db.execute("INSERT INTO helpers(name, icon, text, examples, changed, uid, created) VALUES (?,?,?,?,?,?,?)",
+                               (*vals, uid, hp.get("created") or at))
                     n += 1
             have = {r[0] for r in db.execute("SELECT uid FROM messages")}
             for uid, m in sorted(snap.get("messages", {}).items(), key=lambda kv: kv[1]["at"] or 0):
@@ -503,9 +592,10 @@ class Store:
 
     def restore(self, data: dict) -> dict:
         """Brings back from a backup what this database doesn't have: chats (a deleted one comes back as a chat
-        again), their messages, memory, reminders and regular tasks. Nothing here is removed or changed; messages
-        taken back on purpose (Retry, Edit) in a chat that is still here stay away. Returns counts."""
-        out = {"chats": 0, "messages": 0, "facts": 0, "reminders": 0, "tasks": 0}
+        again), their messages, memory, reminders, regular tasks and helpers. Nothing here is removed or changed;
+        messages taken back on purpose (Retry, Edit) in a chat that is still here stay away. Returns counts."""
+        from .roles import ROLES
+        out = {"chats": 0, "messages": 0, "facts": 0, "reminders": 0, "tasks": 0, "helpers": 0}
         now = time.time()
         with self._lock, self._db:
             db = self._db
@@ -517,6 +607,24 @@ class Store:
                 while uid in gone:
                     uid = "re-" + uid
                 return uid
+            # helpers first, so a chat that comes back gets its helper back too (a helper of the same name that is
+            # here already stands for the one in the backup)
+            mine = {r[0]: r[1] for r in db.execute("SELECT uid, lc(name) FROM helpers")}
+            names = {v: k for k, v in mine.items()}
+            hmap: dict[str, str] = {}
+            for uid, hp in (data.get("helpers") or {}).items():
+                c = clean_helper(hp)
+                if not c["name"]:
+                    continue
+                if alias(uid) in mine or c["name"].lower() in names:
+                    hmap[uid] = alias(uid) if alias(uid) in mine else names[c["name"].lower()]
+                    continue
+                db.execute("INSERT INTO helpers(uid, name, icon, text, examples, created, changed) VALUES (?,?,?,?,?,?,?)",
+                           (alias(uid), c["name"], c["icon"], c["text"], "\n".join(c["examples"]),
+                            hp.get("created") or now, now))
+                hmap[uid] = mine[alias(uid)] = alias(uid)
+                names[c["name"].lower()] = alias(uid)
+                out["helpers"] += 1
             ids = {r[0]: r[1] for r in db.execute("SELECT uid, id FROM threads")}
             back: dict[str, int] = {}                        # chats made again from the backup
             for uid, t in (data.get("threads") or {}).items():
@@ -524,11 +632,14 @@ class Store:
                     ids[uid] = ids[alias(uid)]
                     continue
                 created = t.get("created") or now
+                role = str(t.get("role") or "")
+                role = role if role in ROLES else hmap.get(role, "")
                 back[uid] = db.execute("INSERT INTO threads(uid, title, title_at, created, updated, pinned, pinned_at,"
-                                       " folder, folder_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                                       " folder, folder_at, role, role_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                                        (alias(uid), str(t.get("title") or ""), t.get("title_at") or 0, created,
                                         created, 1 if t.get("pinned") else 0, t.get("pinned_at") or 0,
-                                        str(t.get("folder") or "")[:40], t.get("folder_at") or 0)).lastrowid
+                                        str(t.get("folder") or "")[:40], t.get("folder_at") or 0,
+                                        role, (t.get("role_at") or now) if role else 0)).lastrowid
                 out["chats"] += 1
             have = {r[0] for r in db.execute("SELECT uid FROM messages")}
             for uid, m in sorted((data.get("messages") or {}).items(), key=lambda kv: kv[1].get("at") or 0):

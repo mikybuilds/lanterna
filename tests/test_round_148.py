@@ -243,17 +243,17 @@ def test_done_lines_in_every_form_still_count_as_set_up():
 
 
 def test_a_restored_backup_lists_each_count_in_its_form(tmp_path):
-    rs = [{"chats": 1, "messages": 3, "facts": 0, "reminders": 5, "tasks": 0},
-          {"chats": 2, "messages": 21, "facts": 1, "reminders": 0, "tasks": 12}]
+    rs = [{"chats": 1, "messages": 3, "facts": 0, "reminders": 5, "tasks": 0, "helpers": 0},          # b16: + helpers
+          {"chats": 2, "messages": 21, "facts": 1, "reminders": 0, "tasks": 12, "helpers": 2}]
     strings = {lang: i18n.catalog(lang) for lang in ("uk", "en")}
     code = STR_JS + T_JS + RESTORED_JS + f"\nconst STRINGS = {json.dumps(strings)}, RS = {json.dumps(rs)};\n" + (
         "process.stdout.write(JSON.stringify([['uk', 'en'].map(l => { LANG = l; S = { strings: STRINGS[l] }; "
         "return RS.map(restoredText); }), RESTORED]));")
     said, restored = _node(code, tmp_path)
     assert said == [["Відновлено: 1 чат, 3 повідомлення, 5 нагадувань.",
-                     "Відновлено: 2 чати, 21 повідомлення, 1 факт пам'яті, 12 регулярних завдань."],
+                     "Відновлено: 2 чати, 21 повідомлення, 1 факт пам'яті, 12 регулярних завдань, 2 помічники."],
                     ["Restored: 1 chat, 3 messages, 5 reminders.",
-                     "Restored: 2 chats, 21 messages, 1 memory fact, 12 regular tasks."]]
+                     "Restored: 2 chats, 21 messages, 1 memory fact, 12 regular tasks, 2 helpers."]]
     assert [list(x) for x in tui.RESTORED] == restored                         # the terminal says the same
     for lang, lines in zip(("uk", "en"), said):
         for r, line in zip(rs, lines):

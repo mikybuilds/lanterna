@@ -84,7 +84,7 @@ def test_terminal_f6_and_f4(tmp_path, monkeypatch):
     import asyncio
 
     from lanterna.discovery import Candidate as C
-    from lanterna.tui import LanternaApp
+    from lanterna.tui import ChoiceScreen, LanternaApp
     api, bodies = _api(tmp_path, monkeypatch)
     api.settings.onboarded, api.settings.update_check, api.settings.mode, api.settings.sync_asked = True, False, "local", True
 
@@ -108,7 +108,9 @@ def test_terminal_f6_and_f4(tmp_path, monkeypatch):
         async with app.run_test(size=(120, 50)) as pilot:
             await pilot.pause(0.3)
             await pilot.press("f6")                      # a new chat: the role waits for the first message
-            await pilot.press("f6")
+            await wait(pilot, lambda: isinstance(app.screen, ChoiceScreen) and app.screen.query("#choices"))
+            await pilot.press("down", "down", "enter")   # (b16: F6 opens a list) No role, Tutor, Translator
+            await wait(pilot, lambda: not isinstance(app.screen, ChoiceScreen))
             box = app.screen.query_one("#composer")
             box.value = "Hello"
             await pilot.press("enter")
@@ -121,5 +123,7 @@ def test_terminal_f6_and_f4(tmp_path, monkeypatch):
             assert api.store.messages(tid)[-1]["content"] == "from m1"
             await wait(pilot, lambda: app.screen._stream is None)
             await pilot.press("f6")
-            assert api.chat_role(tid)["role"] == "proofreader"
+            await wait(pilot, lambda: isinstance(app.screen, ChoiceScreen) and app.screen.query("#choices"))
+            await pilot.press("down", "down", "down", "enter")
+            await wait(pilot, lambda: api.chat_role(tid)["role"] == "proofreader")
     asyncio.run(go())

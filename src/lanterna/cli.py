@@ -221,6 +221,22 @@ def ask_cmd(s: Settings, question: str, paths: list[str] | None = None, save: bo
         err.write(t("Error: {err}", lang, err=e) + "\n")
         return 2
     text = "\n\n".join(x for x in (question, prep.text) if x)
+    role, persona = str(role or ""), ""
+    if role:                                 # a built-in role, or one of the user's helpers by its name
+        helpers = []
+        if role not in roles.ROLES:
+            from .store import Store
+            st = Store()
+            helpers = st.helpers()
+            st.close()
+        rid = roles.find(role, helpers, lang)
+        if not rid:
+            names = [t(r[0], lang) for r in roles.ROLES.values()] + [h["name"] for h in helpers]
+            err.write(t("There is no role or helper called «{name}». You have: {list}.", lang, name=role,
+                        list=", ".join(names)) + "\n")
+            return 2
+        role = rid
+        persona = rid if rid in roles.ROLES else next(h for h in helpers if h["id"] == rid)
     cands = get_models(s.provider, mode=s.mode, picks=s.local_models, fallback=s.local_fallback)
     if not cands:
         p = PROVIDERS[s.provider or "groq"]
@@ -232,7 +248,7 @@ def ask_cmd(s: Settings, question: str, paths: list[str] | None = None, save: bo
         box = tools.LookupOnly(tools.Toolbox(None, lang=lambda: lang))
         box.store = _NoMemory()
     conv = Conversation(router, s.name, toolbox=box, lang=lang, auto_cloud=s.mode == "auto" and s.auto_cloud,
-                        instructions=roles.system_note(s.instructions, roles.clean_role(role), lang))
+                        instructions=roles.system_note(s.instructions, persona, lang))
     live = out.isatty() if hasattr(out, "isatty") else False
     try:
         for piece in conv.ask(text, prep.images or None):
@@ -259,6 +275,8 @@ def ask_cmd(s: Settings, question: str, paths: list[str] | None = None, save: bo
         from .router import used_model
         cur = used_model(router)
         st.add(tid, "assistant", reply, cur.label if cur else "")
+        if role:
+            st.set_role(tid, role)               # the saved chat goes on with the same role in the app
         st.close()
     router.close()
     return 0 if reply else 3
@@ -500,7 +518,8 @@ def main(argv: list[str] | None = None) -> int:
     ak = sub.add_parser("ask", help="one answer, printed (pipe text in: git diff | lanterna ask \"write a commit message\")")
     ak.add_argument("question", nargs="*", help="what to ask")
     ak.add_argument("-f", "--file", action="append", default=[], help="attach a file (more than once for more files)")
-    ak.add_argument("--role", choices=["tutor", "translator", "proofreader"], help="answer as a tutor, translator or proofreader")
+    ak.add_argument("--role", metavar="ROLE", help="answer as a tutor, translator or proofreader, or as one of your own "
+                    "helpers (its name)")
     ak.add_argument("--save", action="store_true", help="also save the question and answer as a chat in Lanterna")
     ak.add_argument("--no-tools", action="store_true", help="no web search, weather, rates or math tools")
     up = sub.add_parser("update", help="is there a new version, and how to install it")

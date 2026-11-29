@@ -229,6 +229,7 @@ Lanterna comes with a Chrome extension. With it Lanterna works in your Chrome, i
 - **Morning summary** (off by default): the weather, today's reminders and regular tasks in one note at the time you pick.
 - **Second opinion**: the same question to another model, its answer right under the first one.
 - **Your own instructions and roles**: tell Lanterna once how to answer; give a chat a role (Tutor, Translator, Proofreader).
+- **Your own helpers**: roles you write yourself, like a chef or an English teacher: a name, an icon, how it answers and up to three example questions, which a new chat with it shows as buttons. Pick one with the Role button under the message box (F6 in the terminal, `lanterna ask --role <name>`); they go to your other computers with sync.
 - **How long it thinks**: the **Thinking** button under the message box sets it for one chat. **Quick** answers at once and briefly, **Medium** is as usual, **Long thinking** thinks longer and checks itself, for hard tasks like math, code or plans (slower). Lanterna tells each service in its own words (Gemini's thinking budget, Groq's and Ollama's reasoning effort, OpenRouter, Z.ai); a model that can't think simply answers as usual. In the terminal: F5.
 - **Ask about a snip (Windows)**: Win+Shift+S, then the quick-question hotkey: Explain, Translate or Ask about the picture.
 - **Private chat** (🕶, F7 in the terminal app): never written to disk, synced or backed up, no memory used, gone when you leave it.
