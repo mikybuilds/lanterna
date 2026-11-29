@@ -290,10 +290,12 @@ class Api:
         from . import shell
         from . import voice
         allowed = {"lang", "name", "mode", "provider", "hotkey", "voice", "voice_model", "morning_city", "tts",
-                   "theme"} | self._BOOLS
+                   "tts_rate", "theme"} | self._BOOLS
         from . import speech
         if (patch or {}).get("tts", "off") not in speech.ENGINES:
             patch = {k: v for k, v in patch.items() if k != "tts"}
+        if (patch or {}).get("tts_rate", "normal") not in speech.RATES:
+            patch = {k: v for k, v in patch.items() if k != "tts_rate"}
         if "morning_at" in (patch or {}):
             from .tasks import clean_time
             self.settings.morning_at = clean_time(str(patch.get("morning_at") or ""), self.settings.morning_at)
@@ -1670,7 +1672,60 @@ class Api:
         return {"engine": self.settings.tts, "auto": self.settings.tts_auto, "platform": sys.platform,
                 "windows_langs": sorted({c.split("-")[0] for _n, c in speech.windows_voices()}),
                 "piper": self._piper.status(self.settings.lang), "lang": self.settings.lang,
-                "piper_langs": sorted(speech.VOICES)}
+                "piper_langs": sorted(speech.VOICES), "rate": self.settings.tts_rate,
+                "voices": self.tts_voices()}
+
+    def _tts_choices(self, engine: str, lang: str) -> list[dict]:
+        """[{"id", "name", "gender"}] of the voices this engine has for this language, in their own order."""
+        import re
+
+        from . import speech
+        if engine == "piper":
+            out = []
+            for sid in self._piper.speakers(lang):
+                uk, latin, gender = speech.SPEAKERS.get(sid, ("", sid.replace("_", " ").title(), ""))
+                out.append({"id": sid, "name": uk if uk and self.settings.lang == "uk" else latin, "gender": gender})
+            return out
+        if engine == "system":
+            out = []
+            for name, culture, gender in speech.windows_voice_rows():
+                if culture.lower().split("-")[0] == lang.lower():
+                    short = re.sub(r"^Microsoft\s+|\s+(Desktop|Mobile)$", "", name).strip() or name
+                    out.append({"id": name, "name": short, "gender": gender})
+            return out
+        return []
+
+    def _tts_voice(self, engine: str, lang: str) -> str:
+        """The voice the user picked for this engine and language, while it is still there ("" = the first)."""
+        v = (self.settings.tts_voices or {}).get(f"{engine}:{lang}", "")
+        return v if v and any(c["id"] == v for c in self._tts_choices(engine, lang)) else ""
+
+    def tts_voices(self) -> list[dict]:
+        """Settings → Reading aloud → Voice: [{"lang", "choices", "chosen"}] for each language with more than one
+        voice in the chosen engine, the window's language first."""
+        from . import speech
+        engine = self.settings.tts
+        if engine == "piper":
+            langs = [lg for lg in speech.VOICES if self._piper.has_voice(lg)]
+        elif engine == "system":
+            langs = sorted({c.split("-")[0].lower() for _n, c in speech.windows_voices()})
+        else:
+            return []
+        langs.sort(key=lambda lg: lg != self.settings.lang)
+        out = []
+        for lg in langs:
+            choices = self._tts_choices(engine, lg)
+            if len(choices) > 1:
+                out.append({"lang": lg, "choices": choices, "chosen": self._tts_voice(engine, lg) or choices[0]["id"]})
+        return out
+
+    def tts_pick(self, lang: str, voice: str) -> dict:
+        """Picks the voice for this language in the chosen engine (one of its choices; anything else is ignored)."""
+        engine, lang = self.settings.tts, str(lang or "")
+        if any(c["id"] == voice for c in self._tts_choices(engine, lang)):
+            self.settings.tts_voices = {**(self.settings.tts_voices or {}), f"{engine}:{lang}": voice}
+            self.settings.save()
+        return self.tts_status()
 
     def tts_setup(self) -> dict:
         """Settings → Reading aloud → Download: Piper and the voice for the interface language (pinned, checked)."""
@@ -1687,22 +1742,39 @@ class Api:
 
     def tts_say(self, text: str) -> dict:
         """The window's 🔊: the answer as WAV (base64) for the page to play — Windows' voices or Piper."""
-        import base64
-
         from . import speech
         words = speech.speakable(text)
         if not words:
             return {"ok": False, "error": "empty"}
+        return self._tts_wav(words)
+
+    def tts_try(self, lang: str) -> dict:
+        """Settings → Listen: a short sentence in this language's chosen voice, at the chosen speed."""
+        from . import speech
+        lang = lang if lang in speech.SAMPLES else self.settings.lang
+        return self._tts_wav(speech.SAMPLES.get(lang, speech.SAMPLES["en"]), lang)
+
+    def _wav(self, words: str, lang: str | None = None) -> bytes:
+        """WAV bytes from Piper or Windows' voices, in the chosen voice and speed (lang: else the text's own)."""
+        from . import speech
+        rate = self.settings.tts_rate if self.settings.tts_rate in speech.RATES else "normal"
+        if self.settings.tts == "piper":
+            lang = lang or self._voice_lang(words, self._piper.has_voice)
+            return self._piper.say(words, lang, self._tts_voice("piper", lang), rate)
+        lang = lang or self._voice_lang(words, speech.has_windows_voice)
+        return speech.windows_say(words, lang, self._tts_voice("system", lang), rate)
+
+    def _tts_wav(self, words: str, lang: str | None = None) -> dict:
+        import base64
+
+        from . import speech
+        if self.settings.tts not in ("piper", "system"):
+            return {"ok": False, "error": "off"}
         try:
-            if self.settings.tts == "piper":
-                wav = self._piper.say(words, self._voice_lang(words, self._piper.has_voice))
-            elif self.settings.tts == "system":
-                wav = speech.windows_say(words, self._voice_lang(words, speech.has_windows_voice))
-            else:
-                return {"ok": False, "error": "off"}
+            wav = self._wav(words, lang)
         except speech.SpeechError as e:
             if e.kind == "platform":          # the page reads it with the browser's voices, in the text's language
-                return {"ok": False, "error": e.kind, "lang": speech.text_lang(words, self.settings.lang)}
+                return {"ok": False, "error": e.kind, "lang": lang or speech.text_lang(words, self.settings.lang)}
             return {"ok": False, "error": e.kind}
         return {"ok": True, "wav": base64.b64encode(wav).decode()}
 
@@ -1715,12 +1787,10 @@ class Api:
         if not words or self.settings.tts == "off":
             return {"ok": False, "error": "off" if words else "empty"}
         try:
-            if self.settings.tts == "piper":
-                speech.play(self._piper.say(words, self._voice_lang(words, self._piper.has_voice)))
-            elif sys.platform == "win32":
-                speech.play(speech.windows_say(words, self._voice_lang(words, speech.has_windows_voice)))
+            if self.settings.tts == "piper" or sys.platform == "win32":
+                speech.play(self._wav(words))
             else:
-                speech.system_say(words, speech.text_lang(words, self.settings.lang))
+                speech.system_say(words, speech.text_lang(words, self.settings.lang), self.settings.tts_rate)
         except speech.SpeechError as e:
             return {"ok": False, "error": e.kind}
         return {"ok": True}

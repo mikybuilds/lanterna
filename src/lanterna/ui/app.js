@@ -2476,16 +2476,18 @@ async function systemVoice(lang) {
     || all.find(v => v.lang && v.lang.toLowerCase().startsWith(lang));
 }
 
-async function speak(text, btn) {
+const WEB_RATE = { slow: 0.8, normal: 1, fast: 1.25 };   // speechSynthesis, like speech._WEB_RATE
+
+async function speak(text, btn, sample) {           // sample: a language, for Settings → Listen
   const was = speaking && speaking.btn === btn;
   stopSpeaking();
   if (was) return;                                     // pressed again: stop
-  const words = speakable(text);
+  const words = sample ? "-" : speakable(text);
   if (!words) return;
   const done = () => { if (speaking && speaking.btn === btn) stopSpeaking(); };
   if (btn) { btn.innerHTML = icon("stop"); btn.classList.add("on"); }
   speaking = { btn };
-  const r = await api.tts_say(words);                  // Windows' voices or Piper make a WAV; the page plays it
+  const r = await (sample ? api.tts_try(sample) : api.tts_say(words));   // Windows' voices or Piper make a WAV; the page plays it
   if (!speaking || speaking.btn !== btn) return;
   if (r.ok) {
     const audio = new Audio("data:audio/wav;base64," + r.wav);
@@ -2505,6 +2507,7 @@ async function speak(text, btn) {
   if (!voice) { done(); return toast(t("There is no Windows voice for this language. Add one in Windows Settings → Time & language → Speech, or choose Piper in Settings → Reading aloud.")); }
   const u = new SpeechSynthesisUtterance(words);
   u.voice = voice; u.lang = voice.lang; u.onend = done; u.onerror = done;
+  u.rate = WEB_RATE[S.settings.tts_rate] || 1;
   speechSynthesis.speak(u);
 }
 
@@ -3001,6 +3004,7 @@ function openSettings() {
         <label class="check"><input type="radio" name="tts" value="piper"><span><b>${t("Piper (natural voices)")}</b><small>${t("A separate free program with more natural voices, offline after a one-time download from its own page. It has its own license (GPL), so it is not part of Lanterna.")}</small></span></label>
       </div>
       <div id="tts-piper" hidden></div>
+      <div id="tts-more"></div>
       <label class="check"><input type="checkbox" id="tts-auto" ${S.settings.tts_auto ? "checked" : ""}>
         <span><b>${t("Read each new answer aloud")}</b><small>${t("Starts by itself when an answer is ready. Press ■ to stop.")}</small></span></label>
       </div>
@@ -3329,9 +3333,34 @@ function openSettings() {
       $("#voice-get", box).onclick = async () => { await api.voice_setup(); paintVoice(); };
     }
   };
+  const paintTtsMore = v => {                          // speed, and a voice for each language that has more than one
+    const more = $("#tts-more", body);
+    if (!more) return;
+    if (v.engine === "off") { more.innerHTML = ""; return; }
+    const sex = g => g === "female" ? " · " + t("female voice") : g === "male" ? " · " + t("male voice") : "";
+    const one = (v.voices || []).length === 1 && v.voices[0].lang === LANG;
+    more.innerHTML = (v.voices || []).map(x => `<div class="row-field"><span>${esc(one ? t("Voice") : t("Voice: {lang}", { lang: S.langs[x.lang] || x.lang }))}</span>
+        <span class="tts-pick"><select class="field" data-vlang="${esc(x.lang)}" aria-label="${esc(t("Voice: {lang}", { lang: S.langs[x.lang] || x.lang }))}">${x.choices.map(c =>
+          `<option value="${esc(c.id)}" ${c.id === x.chosen ? "selected" : ""}>${esc(c.name + sex(c.gender))}</option>`).join("")}</select>
+        <button class="btn ghost small" data-try="${esc(x.lang)}">${icon("speak")} ${esc(t("Listen"))}</button></span></div>`).join("")
+      + `<div class="row-field"><span>${esc(t("Speed"))}</span><select class="field" id="tts-rate">${[["slow", "Slower"], ["normal", "Normal"], ["fast", "Faster"]]
+          .map(([k, n]) => `<option value="${k}" ${k === (v.rate || "normal") ? "selected" : ""}>${esc(t(n))}</option>`).join("")}</select></div>`;
+    more.querySelectorAll("select[data-vlang]").forEach(sel => sel.onchange = async () => {
+      stopSpeaking();
+      paintTtsMore(await api.tts_pick(sel.dataset.vlang, sel.value));
+      const b = $(`button[data-try="${sel.dataset.vlang}"]`, more);
+      if (b) speak(" ", b, sel.dataset.vlang);         // let the new voice say something at once
+    });
+    more.querySelectorAll("button[data-try]").forEach(b => b.onclick = () => speak(" ", b, b.dataset.try));
+    $("#tts-rate", more).onchange = async e => {
+      stopSpeaking();
+      S = await api.save_settings({ tts_rate: e.target.value });
+    };
+  };
   const paintTts = async () => {
     const v = await api.tts_status(), box = $("#tts-piper", body);
     if (!box) return;
+    paintTtsMore(v);
     body.querySelectorAll('input[name="tts"]').forEach(r => { r.checked = r.value === v.engine; });
     box.hidden = v.engine !== "piper";
     if (v.engine === "system" && v.platform === "win32" && !(v.windows_langs || []).includes(LANG)) {
@@ -3340,7 +3369,7 @@ function openSettings() {
     }
     if (v.engine !== "piper") return;
     const P = v.piper;
-    const try_ = `<button class="btn ghost small" id="tts-try">${icon("speak")} ${esc(t("Try it"))}</button>`;
+    const try_ = (v.voices || []).some(x => x.lang === LANG) ? "" : `<button class="btn ghost small" id="tts-try">${icon("speak")} ${esc(t("Try it"))}</button>`;
     if (P.engine && P.voice) box.innerHTML = `<p class="muted" style="margin:0 0 6px">${icon("check")} ${esc(t("Ready. Everything is on this computer."))}</p>${try_}`;
     else if (P.phase === "downloading") {
       box.innerHTML = `<div class="status"><span class="spinner"></span>${esc(t("Downloading… {done} of {total} MB", { done: Math.round(P.done / 1e6), total: Math.round(P.total / 1e6) }))}</div>

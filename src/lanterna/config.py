@@ -51,6 +51,8 @@ class Settings:
     voice: str = "off"                     # voice input: off | groq (online Whisper) | local (whisper.cpp on this PC)
     tts: str = "system"                    # reading answers aloud: off | system (the computer's voices) | piper
     tts_auto: bool = False                 # read each new answer aloud by itself
+    tts_rate: str = "normal"               # how fast it reads: slow | normal | fast
+    tts_voices: dict = field(default_factory=dict)  # {"piper:uk": "mykyta", "system:en": "Microsoft Zira Desktop"}
     voice_model: str = "small"             # the whisper.cpp model for local voice input: base | small | turbo
     work_dir: str = ""                     # the working folder the assistant may use ("" = none); new chats start with it
     chat_dirs: dict = field(default_factory=dict)   # {"thread id": folder} for chats with their own ("" = none)

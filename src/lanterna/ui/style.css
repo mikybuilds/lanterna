@@ -455,6 +455,8 @@ body.quick .chip:not([hidden]) + #q-shot { margin-left: 6px; }
 .quick-note { display: grid; place-items: center; height: 100vh; padding: 24px; text-align: center; color: var(--muted); }
 .row-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .row-field select { max-width: 220px; }
+.tts-pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tts-pick .btn { flex: none; }
 .chip:not([hidden]) + #save-chat { margin-left: 6px; }
 /* the answer saved a helper from what the user described (helper_save) */
 .made-helper { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: .867em; animation: fade-in var(--t-base) ease backwards; }

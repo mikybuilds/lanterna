@@ -27,6 +27,24 @@ from .mathtext import for_speech
 
 ENGINES = ("off", "system", "piper")
 MAX_CHARS = 6000
+RATES = {"slow": 1.25, "normal": 1.0, "fast": 0.8}     # how fast it reads; Piper's length_scale (longer = slower)
+_SAPI_RATE = {"slow": -3, "normal": 0, "fast": 3}       # Windows' voices: -10…10
+_SPD_RATE = {"slow": "-35", "normal": "0", "fast": "35"}  # spd-say: -100…100
+_WEB_RATE = {"slow": 0.8, "normal": 1.0, "fast": 1.25}   # the window's own voices (speechSynthesis)
+SAMPLES = {      # what Listen says in Settings, in the voice's own language
+    "uk": "Привіт! Ось так звучить мій голос.",
+    "en": "Hello! This is how my voice sounds.",
+    "it": "Ciao! Ecco come suona la mia voce.",
+    "de": "Hallo! So klingt meine Stimme.",
+    "es": "¡Hola! Así suena mi voz.",
+    "fr": "Bonjour ! Voici comment sonne ma voix.",
+    "pl": "Cześć! Tak brzmi mój głos.",
+}
+SPEAKERS = {     # the people in Piper's voices that hold more than one (the Ukrainian one has three)
+    "lada": ("Лада", "Lada", "female"),
+    "mykyta": ("Микита", "Mykyta", "male"),
+    "tetiana": ("Тетяна", "Tetiana", "female"),
+}
 
 _PIPER = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/"
 PIPER_FILES = {   # platform: (url, sha256, size)
@@ -158,6 +176,19 @@ class Piper:
     def voice_path(self, lang: str) -> Path:
         return self.root / (VOICES.get(lang, VOICES["en"])[0].rsplit("/", 1)[1] + ".onnx")
 
+    def _config(self, lang: str) -> dict:
+        import json
+        try:
+            return json.loads(self.voice_path(lang).with_suffix(".onnx.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def speakers(self, lang: str) -> list[str]:
+        """The people this language's voice can speak as, in its own order ([] when it is one person or missing)."""
+        ids = self._config(lang).get("speaker_id_map") or {}
+        names = sorted((n for n in ids if isinstance(ids[n], int)), key=lambda n: ids[n]) if isinstance(ids, dict) else []
+        return names if len(names) > 1 else []
+
     def has_voice(self, lang: str) -> bool:
         """The voice for this language is downloaded (both of its files)."""
         v = self.voice_path(lang)
@@ -246,8 +277,8 @@ class Piper:
             part.unlink(missing_ok=True)
             raise SpeechError("network", "the downloaded file is not the expected one")
 
-    def say(self, text: str, lang: str) -> bytes:
-        """The text as WAV bytes."""
+    def say(self, text: str, lang: str, speaker: str = "", rate: str = "normal") -> bytes:
+        """The text as WAV bytes; speaker: one of speakers(lang) (else the voice's first), rate: one of RATES."""
         exe, model = self.binary(), self.voice_path(lang)
         if exe is None or not model.is_file():
             raise SpeechError("not_ready", "Piper or its voice is not downloaded yet")
@@ -258,6 +289,14 @@ class Piper:
             # Piper can't open a path with letters outside ASCII (a Windows user named «Міша»): it stops at once
             # with 0xC0000409 and says nothing. Windows' short form of the same paths has none.
             args = [short_path(exe), "--model", short_path(model), "--output_file", short_path(Path(out))]
+            conf = self._config(lang)
+            ids = conf.get("speaker_id_map") or {}
+            if speaker and isinstance(ids, dict) and isinstance(ids.get(speaker), int):
+                args += ["--speaker", str(ids[speaker])]
+            if RATES.get(rate, 1.0) != 1.0:
+                base = (conf.get("inference") or {}).get("length_scale", 1.0)
+                base = base if isinstance(base, (int, float)) and 0.3 <= base <= 3 else 1.0
+                args += ["--length_scale", f"{base * RATES[rate]:.2f}"]
             where = short_path(exe.parent)
             if sys.platform == "win32" and not all(a.isascii() for a in [*args, where]):
                 raise SpeechError("path", "Piper can't open a folder whose name has letters outside ASCII, and "
@@ -281,6 +320,11 @@ _sapi_lock = threading.Lock()
 
 def windows_voices() -> list[tuple[str, str]]:
     """[(voice name, culture like "en-US")] of the voices Windows has, [] when there is no Windows speech."""
+    return [(n, c) for n, c, _g in windows_voice_rows()]
+
+
+def windows_voice_rows() -> list[tuple[str, str, str]]:
+    """[(voice name, culture, "female" | "male" | "")] of the voices Windows has."""
     if sys.platform != "win32":
         return []
     try:
@@ -292,7 +336,9 @@ def windows_voices() -> list[tuple[str, str]]:
     with _sapi_lock:
         s = SpeechSynthesizer()
         try:
-            return [(v.VoiceInfo.Name, v.VoiceInfo.Culture.Name) for v in s.GetInstalledVoices() if v.Enabled]
+            return [(v.VoiceInfo.Name, v.VoiceInfo.Culture.Name,
+                     {"Female": "female", "Male": "male"}.get(str(v.VoiceInfo.Gender), ""))
+                    for v in s.GetInstalledVoices() if v.Enabled]
         finally:
             s.Dispose()
 
@@ -301,9 +347,10 @@ def has_windows_voice(lang: str) -> bool:
     return any(c.lower().startswith(lang.lower()) for _n, c in windows_voices())
 
 
-def windows_say(text: str, lang: str) -> bytes:
-    """The text as WAV bytes in a Windows voice for this language."""
-    voice = next((n for n, c in windows_voices() if c.lower().startswith(lang.lower())), None)
+def windows_say(text: str, lang: str, name: str = "", rate: str = "normal") -> bytes:
+    """The text as WAV bytes in a Windows voice for this language: the one named, if it is one of them, else the first."""
+    mine = [n for n, c in windows_voices() if c.lower().startswith(lang.lower())]
+    voice = name if name in mine else next(iter(mine), None)
     if voice is None:
         raise SpeechError("no_voice" if sys.platform == "win32" else "platform")
     import clr
@@ -314,6 +361,7 @@ def windows_say(text: str, lang: str) -> bytes:
         s, buf = SpeechSynthesizer(), MemoryStream()
         try:
             s.SelectVoice(voice)
+            s.Rate = _SAPI_RATE.get(rate, 0)
             s.SetOutputToWaveStream(buf)
             s.Speak(text)
             s.SetOutputToNull()
@@ -348,14 +396,15 @@ def play(wav: bytes) -> None:
     threading.Thread(target=lambda p=_playing, n=name: (p.wait(), Path(n).unlink(missing_ok=True)), daemon=True).start()
 
 
-def system_say(text: str, lang: str) -> None:
+def system_say(text: str, lang: str, rate: str = "normal") -> None:
     """Linux: the system's own speech (speech-dispatcher's spd-say)."""
     global _playing
     stop()
     exe = shutil.which("spd-say")
     if not exe:
         raise SpeechError("no_player", "spd-say is not installed")
-    _playing = subprocess.Popen([exe, "-w", "-l", lang, text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    speed = ["-r", _SPD_RATE[rate]] if _SPD_RATE.get(rate, "0") != "0" else []
+    _playing = subprocess.Popen([exe, "-w", "-l", lang, *speed, text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def stop() -> None:

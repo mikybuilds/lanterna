@@ -1396,6 +1396,19 @@ class SettingsScreen(ModalScreen[str]):
                                 yield Button(("● " if self.app.api.settings.tts == eng else "") + t(label, lang), id=f"tts-{eng}")
                         yield Static("", id="ttsinfo", classes="muted")
                         yield Button(t("Download ({mb} MB)", lang, mb="…"), id="ttsget")
+                        st = self.app.api.tts_status()
+                        self._tts_mine = next((x for x in st["voices"] if x["lang"] == lang), None)
+                        if self._tts_mine:              # the people this language's voice can speak as (Piper's Lada, Mykyta, Tetiana)
+                            yield Static(t("Voice:", lang), classes="muted")
+                            with Horizontal(classes="modes"):
+                                for i, c in enumerate(self._tts_mine["choices"]):
+                                    yield Button(("● " if c["id"] == self._tts_mine["chosen"] else "") + c["name"], id=f"ttsvoice-{i}")
+                        if st["engine"] != "off":
+                            yield Static(t("Speed:", lang), classes="muted")
+                            with Horizontal(classes="modes"):
+                                for k, n in (("slow", "Slower"), ("normal", "Normal"), ("fast", "Faster")):
+                                    yield Button(("● " if st["rate"] == k else "") + t(n, lang), id=f"ttsrate-{k}")
+                                yield Button(t("Listen", lang), id="ttstry")
                         yield Checkbox(t("Read each new answer aloud", lang), self.app.api.settings.tts_auto, id="ttsauto")
                 with TabPane(t("Computer and tools", lang), id="st-pc"):
                     with VerticalScroll(classes="setpane"):
@@ -1852,6 +1865,16 @@ class SettingsScreen(ModalScreen[str]):
         elif bid == "ttsget":
             self.app.api.tts_setup()
             self._paint_tts()
+        elif bid.startswith("ttsvoice-") and self._tts_mine:
+            self.app.api.tts_pick(self._tts_mine["lang"], self._tts_mine["choices"][int(bid[9:])]["id"])
+            self.dismiss("reopen")
+        elif bid.startswith("ttsrate-"):
+            self.app.api.save_settings({"tts_rate": bid[8:]})
+            self.dismiss("reopen")
+        elif bid == "ttstry":
+            from . import speech
+            sample = speech.SAMPLES.get(L(self.app), speech.SAMPLES["en"])
+            self.run_worker(lambda: self.app.api.tts_play(sample), thread=True, group="speak", exclusive=True)
         elif bid == "mcptoggle":
             self._mcp_toggle()
         elif bid == "mcpadd":

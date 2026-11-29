@@ -68,7 +68,7 @@ def test_windows_voices_read_each_text_in_its_language(tmp_path, monkeypatch):
     api.save_settings({"tts": "system", "lang": "uk"})
     said = []
     monkeypatch.setattr(speech, "windows_voices", lambda: [("Zira", "en-US"), ("Elsa", "it-IT")])
-    monkeypatch.setattr(speech, "windows_say", lambda text, lang: said.append(lang) or b"RIFF")
+    monkeypatch.setattr(speech, "windows_say", lambda text, lang, *more: said.append(lang) or b"RIFF")
     assert api.tts_say(EN)["ok"]
     assert api.tts_say("Ecco il piano della settimana: lunedì ripeti i primi due argomenti.")["ok"]
     assert api.tts_say("Ось план на тиждень.")["ok"]
@@ -81,7 +81,7 @@ def test_piper_reads_with_the_texts_voice_once_it_is_downloaded(tmp_path, monkey
     api = _api(tmp_path, monkeypatch)
     api.save_settings({"tts": "piper", "lang": "uk"})
     said, have = [], {"uk"}
-    monkeypatch.setattr(api._piper, "say", lambda text, lang: said.append(lang) or b"RIFF")
+    monkeypatch.setattr(api._piper, "say", lambda text, lang, *more: said.append(lang) or b"RIFF")
     monkeypatch.setattr(api._piper, "has_voice", lambda lang: lang in have)
     assert api.tts_say(EN)["ok"] and said[-1] == "uk"          # the English voice isn't downloaded
     have.add("en")
@@ -94,7 +94,7 @@ def test_the_terminal_reads_in_the_texts_language_too(tmp_path, monkeypatch):
     api.save_settings({"tts": "system", "lang": "uk"})
     monkeypatch.setattr(sys, "platform", "linux")
     got = []
-    monkeypatch.setattr(speech, "system_say", lambda text, lang: got.append(lang))
+    monkeypatch.setattr(speech, "system_say", lambda text, lang, *more: got.append(lang))
     assert api.tts_play("Voici le plan de la semaine : lundi, tu révises les deux premiers thèmes.")["ok"]
     assert got == ["fr"]
 
