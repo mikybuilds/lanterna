@@ -58,6 +58,41 @@ VOICES = {        # lang: (path without .onnx, onnx sha256, onnx size, json sha2
 }
 
 
+# ---------------------------------------------------------------- the language of the text
+# The voice follows the text, not the window: an English answer in a Ukrainian window is read by an English voice.
+_LANG_WORDS = {      # the small words each language uses most
+    "en": set("the and is are was of to you your that it with for this have not be on what can will".split()),
+    "it": set("il che di la è per non un una sono con della del le gli si anche più come questo".split()),
+    "de": set("der die und das ist nicht mit ein eine ich sie zu auf für den dem es auch wie sich".split()),
+    "es": set("el la que de y en los es por una con para las del se más pero como esto".split()),
+    "fr": set("le la les et est des une pour que pas dans vous ce il je sur qui au du avec".split()),
+    "pl": set("i w nie się to na jest że z do jak co ale tak po od czy już".split()),
+}
+_LANG_MARKS = {"de": "äöüß", "es": "ñ¿¡", "fr": "çœêâîôûëï", "it": "ìò", "pl": "ąęłśżźćń"}     # letters of one language
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def text_lang(text: str, fallback: str) -> str:
+    """The language a text is written in, among the voices Lanterna has (VOICES). A text with a good part of
+    Cyrillic letters is Ukrainian (an English voice can't say Cyrillic words at all, a Ukrainian one says English
+    names well enough); one in Latin letters is the language whose small words and own letters it has most. A
+    short or unclear text keeps the fallback (the window's language), or English when the window is Ukrainian."""
+    fallback = fallback if fallback in VOICES else "en"
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return fallback
+    if sum("Ѐ" <= c <= "ӿ" for c in letters) * 10 >= len(letters) * 3:          # 30% or more
+        return "uk"
+    latin = fallback if fallback != "uk" else "en"
+    low = text.lower()
+    words = _WORD.findall(low)
+    score = {lang: sum(w in small for w in words) for lang, small in _LANG_WORDS.items()}
+    for lang, marks in _LANG_MARKS.items():
+        score[lang] += 2 * sum(low.count(m) for m in marks)
+    best = max(score, key=lambda k: score[k])
+    return best if score[best] >= 2 and score[best] > score[latin] else latin
+
+
 class SpeechError(Exception):
     """kind: platform | not_ready | engine | network | cancelled | no_player"""
 
@@ -100,6 +135,11 @@ class Piper:
 
     def voice_path(self, lang: str) -> Path:
         return self.root / (VOICES.get(lang, VOICES["en"])[0].rsplit("/", 1)[1] + ".onnx")
+
+    def has_voice(self, lang: str) -> bool:
+        """The voice for this language is downloaded (both of its files)."""
+        v = self.voice_path(lang)
+        return lang in VOICES and v.is_file() and v.with_suffix(".onnx.json").is_file()
 
     def status(self, lang: str) -> dict:
         with self._lock:
@@ -226,6 +266,10 @@ def windows_voices() -> list[tuple[str, str]]:
             return [(v.VoiceInfo.Name, v.VoiceInfo.Culture.Name) for v in s.GetInstalledVoices() if v.Enabled]
         finally:
             s.Dispose()
+
+
+def has_windows_voice(lang: str) -> bool:
+    return any(c.lower().startswith(lang.lower()) for _n, c in windows_voices())
 
 
 def windows_say(text: str, lang: str) -> bytes:

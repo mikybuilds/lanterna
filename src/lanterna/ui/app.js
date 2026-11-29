@@ -2465,7 +2465,7 @@ async function speak(text, btn) {
       : "Couldn't read it aloud this time."));
   }
   if (!window.speechSynthesis) { done(); return toast(t("This window can't speak. Choose Piper in Settings → Reading aloud.")); }
-  const voice = await systemVoice(LANG);
+  const voice = (r.lang && r.lang !== LANG && await systemVoice(r.lang)) || await systemVoice(LANG);   // the text's language first
   if (!speaking || speaking.btn !== btn) return;
   if (!voice) { done(); return toast(t("There is no Windows voice for this language. Add one in Windows Settings → Time & language → Speech, or choose Piper in Settings → Reading aloud.")); }
   const u = new SpeechSynthesisUtterance(words);
