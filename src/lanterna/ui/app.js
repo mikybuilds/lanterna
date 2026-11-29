@@ -553,6 +553,14 @@ const STR = {
   "Your own helper.": { uk: "Твій власний помічник.", it: "Un tuo assistente." },
   "«{name}» answers in this chat.": { uk: "У цьому чаті відповідає «{name}».", it: "In questa chat risponde «{name}»." },
   "Pick a question or write your own.": { uk: "Вибери запитання або напиши своє.", it: "Scegli una domanda o scrivi la tua." },
+  "Lanterna downloads only the files that changed, checks each one, puts them in place and opens again by itself. Your chats, settings and keys stay as they are.": { uk: "Lanterna завантажить тільки змінені файли, перевірить кожен, поставить їх на місце й сама відкриється знову. Чати, налаштування й ключі залишаться як є.", it: "Lanterna scarica solo i file cambiati, controlla ognuno, li mette al loro posto e si riapre da sola. Chat, impostazioni e chiavi restano come sono." },
+  "Lanterna downloads the update, checks it and installs it over this version. Lanterna is installed for all users here, so Windows asks for permission: choose Yes. Then Lanterna opens again. Your chats, settings and keys stay as they are.": { uk: "Lanterna завантажить оновлення, перевірить його й встановить поверх цієї версії. Тут Lanterna встановлена для всіх користувачів, тож Windows попросить дозволу: вибери «Так». Потім Lanterna відкриється знову. Чати, налаштування й ключі залишаться як є.", it: "Lanterna scarica l'aggiornamento, lo controlla e lo installa sopra questa versione. Qui Lanterna è installata per tutti gli utenti, quindi Windows chiede il permesso: scegli Sì. Poi Lanterna si riapre. Chat, impostazioni e chiavi restano come sono." },
+  "Checking which files changed…": { uk: "Перевіряю, які файли змінилися…", it: "Controllo quali file sono cambiati…" },
+  "Done. Lanterna opens again…": { uk: "Готово. Lanterna відкривається знову…", it: "Fatto. Lanterna si riapre…" },
+  "Windows asks for permission to install: choose Yes. Lanterna will close and open again.": { uk: "Windows просить дозволу на встановлення: вибери «Так». Lanterna закриється й відкриється знову.", it: "Windows chiede il permesso di installare: scegli Sì. Lanterna si chiuderà e si riaprirà." },
+  "Downloading the changed files… {done} of {total} MB": { uk: "Завантажую змінені файли… {done} з {total} МБ", it: "Scarico i file cambiati… {done} di {total} MB" },
+  "Saved as your helper «{name}» and picked for this chat.": { uk: "Збережено як твого помічника «{name}» і вибрано для цього чату.", it: "Salvato come tuo assistente «{name}» e scelto per questa chat." },
+  "Your helper «{name}» is changed and picked for this chat.": { uk: "Твого помічника «{name}» змінено, і він вибраний для цього чату.", it: "Il tuo assistente «{name}» è cambiato ed è scelto per questa chat." },
 };
 let LANG = "en";
 let S = null;          // backend state (declared before t(), which reads its strings)
@@ -2569,6 +2577,7 @@ async function send(retryText) {
   }
   let text_ = "", offset = 0, notes = 0, tools = 0, cards = 0, titling = false, suggesting = false, learning = false, weak = "";
   const sentTo = thread;
+  const roleWas = $("#role-btn") ? $("#role-btn").dataset.role || "" : "";   // helper_save may pick another
   const chips = h(`<div class="tools"></div>`);
   bot.querySelector(".body").prepend(chips);
   const acts = h(`<div class="ccs"></div>`);
@@ -2668,6 +2677,7 @@ async function send(retryText) {
       box.querySelector("button").onclick = () => { bot.remove(); send(second ? { retry: true, text: "", files: [], second: true } : { retry: true, text, files, again: true }); };
     }
     if (p.done) {
+      if (!p.error && thread === sentTo && (p.tools || []).some(s => String(s).includes("👤"))) madeHelper(bot, roleWas);
       chips.querySelectorAll(".now").forEach(x => x.classList.remove("now"));
       if (live && live.el === bot) live = null;
       if (thread === sentTo) planWorking(false);
@@ -3859,7 +3869,9 @@ function showUpdate(u) {
   const v = dialog(t("Lanterna {v} is out", { v: u.latest }), `<section class="upd">
     <p class="muted" style="margin:0 0 14px">${t("You have {v}.", { v: esc(u.current) })}</p>
     ${notes ? `<h4>${t("What's new")}</h4><ul class="upd-notes">${notes}</ul>` : ""}
-    ${u.auto ? `<p class="upd-auto" id="upd-auto">${t("Lanterna downloads the update, checks it, installs it over this version and opens again. Your chats, settings and keys stay as they are.")}</p>
+    ${u.auto ? `<p class="upd-auto" id="upd-auto">${t(u.auto_kind === "files" ? "Lanterna downloads only the files that changed, checks each one, puts them in place and opens again by itself. Your chats, settings and keys stay as they are."
+      : u.all_users ? "Lanterna downloads the update, checks it and installs it over this version. Lanterna is installed for all users here, so Windows asks for permission: choose Yes. Then Lanterna opens again. Your chats, settings and keys stay as they are."
+      : "Lanterna downloads the update, checks it, installs it over this version and opens again. Your chats, settings and keys stay as they are.")}</p>
       <details class="upd-hand"><summary>${t("Update by hand")}</summary><ol class="upd-steps">${steps}</ol></details>`
       : `<h4>${t("How to update")}</h4><ol class="upd-steps">${steps}</ol>`}
     ${cmdShown ? "" : cmd}
@@ -3869,7 +3881,7 @@ function showUpdate(u) {
       <button class="btn ghost" id="upd-later">${t("Later")}</button>
       ${u.download ? `<button class="btn ${u.auto ? "ghost" : "primary"}" id="upd-dl">${t("Download")}</button>` : ""}
       ${u.auto ? `<button class="btn primary" id="upd-now">${t("Update now")}</button>` : ""}
-    </div></section>`);
+    </div><span class="sr-only" role="status" id="upd-say"></span></section>`);
   $("#upd-page", v).onclick = () => api.open_url(u.url);
   $("#upd-later", v).onclick = () => v.remove();
   const dl = $("#upd-dl", v);
@@ -3878,15 +3890,30 @@ function showUpdate(u) {
   if (now) now.onclick = async () => {
     now.disabled = true; if (dl) dl.disabled = true;
     const box = $("#upd-auto", v);
-    const mb = n => (n / 1048576).toFixed(1);
+    const mb = n => (n / 1048576).toLocaleString(LANG, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const sr = $("#upd-say", v);
+    let said = "";                                         // a reader hears each new phase once, inside the dialog
     const tick = st => {
-      if (st.phase === "downloading") {
+      if (st.phase !== said) { said = st.phase; sr.textContent = "";
+        setTimeout(() => { sr.textContent = box.textContent.replace(/\s+/g, " ").trim(); }, 80); }
+      if (st.phase === "checking") {
+        box.innerHTML = `<span class="spinner"></span>${t("Checking which files changed…")}`;
+      } else if (st.phase === "restarting") {
+        box.innerHTML = `<span class="spinner"></span>${t("Done. Lanterna opens again…")}`;
+        return;
+      } else if (st.phase === "permission") {
+        box.innerHTML = `<span class="spinner"></span><span class="upd-tx">${t("Windows asks for permission to install: choose Yes. Lanterna will close and open again.")}</span>`;
+      } else if (st.phase === "downloading" && u.auto_kind === "files") {
+        const pct = st.total ? Math.round(st.done * 100 / st.total) : 0;
+        box.innerHTML = `<span class="spinner"></span>${t("Downloading the changed files… {done} of {total} MB", { done: mb(st.done), total: st.total ? mb(st.total) : "?" })}
+          <span class="upd-bar"><i style="width:${pct}%"></i></span>`;
+      } else if (st.phase === "downloading") {
         const pct = st.total ? Math.round(st.done * 100 / st.total) : 0;
         box.innerHTML = `<span class="spinner"></span>${t("Downloading the update… {done} of {total} MB", { done: mb(st.done), total: st.total ? mb(st.total) : "?" })}
           <span class="upd-bar"><i style="width:${pct}%"></i></span>`;
       } else if (st.phase === "installing") {
-        box.innerHTML = `<span class="spinner"></span>${u.auto_kind === "pipx" ? t("Updating with pipx… this can take a minute or two.")
-          : t("Installing… Lanterna will close and open again in a moment.")}`;
+        box.innerHTML = `<span class="spinner"></span><span class="upd-tx">${u.auto_kind === "pipx" ? t("Updating with pipx… this can take a minute or two.")
+          : t("Installing… Lanterna will close and open again in a moment.")}</span>`;
         if (u.auto_kind !== "pipx") return;
       } else if (st.phase === "restart") {
         box.innerHTML = `${icon("check")} ${t("Lanterna {v} is installed. Start it again to use it.", { v: esc(u.latest) })}`;
@@ -4059,6 +4086,20 @@ function helperWords(x) {
   return m ? m[0] : s.length > 120 ? s.slice(0, 120).replace(/\s+\S*$/, "") + "…" : s;
 }
 let newChatRole = "";
+// the answer saved what the user described as one of their helpers and picked it (helper_save, 1.1.11b17): the
+// Role button shows it, and a line under the answer says so, with Change
+async function madeHelper(bot, was) {
+  await loadHelpers();
+  await paintRole();
+  const now = $("#role-btn") ? $("#role-btn").dataset.role : "";
+  const x = HELPERS.find(y => y.id === now);
+  if (!x || !bot.isConnected || bot.querySelector(".made-helper")) return;
+  const row = h(`<div class="made-helper">${icon(x.icon)}<span></span><button class="btn ghost small">${icon("edit")} ${esc(t("Change"))}</button></div>`);
+  row.querySelector("span").textContent = t(now === was ? "Your helper «{name}» is changed and picked for this chat." : "Saved as your helper «{name}» and picked for this chat.", { name: x.name });
+  row.querySelector("button").onclick = () => helperDialog(HELPERS.find(y => y.id === x.id) || x, () => paintRole());
+  bot.querySelector(".body").append(row);
+  announce(row.querySelector("span").textContent);
+}
 async function paintRole() {
   const b = $("#role-btn");
   if (!b) return;

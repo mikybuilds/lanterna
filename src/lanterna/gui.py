@@ -572,9 +572,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--remind", action="store_true", help="show the reminders that are due, then quit (the system "
                     "runs this at a reminder's time while Lanterna is closed)")
     ap.add_argument("--selfcheck", metavar="REPORT.json", help=argparse.SUPPRESS)
+    ap.add_argument("--after-update", type=int, default=0, metavar="PID", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.selfcheck:
         return selfcheck(a.selfcheck)
+    if a.after_update:                                      # the old version started this one and quits now
+        from . import updates
+        updates.wait_for(a.after_update)
     if a.remind:
         from . import wake
         return wake.remind_now()

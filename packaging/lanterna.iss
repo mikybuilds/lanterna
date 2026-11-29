@@ -49,6 +49,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Program files of the old version (libraries change between versions); user data lives elsewhere.
 Type: filesandordirs; Name: "{app}\_internal"
+; what Lanterna's own update by files left (the old files, unfinished downloads)
+Type: filesandordirs; Name: "{app}\_update"
+
+[UninstallDelete]
+; Lanterna's update by files puts new files into these folders that this uninstaller's list doesn't know
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\_update"
 
 [Files]
 Source: "..\dist\Lanterna\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -64,8 +71,9 @@ Name: "{autodesktop}\Lanterna"; Filename: "{app}\Lanterna.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\Lanterna.exe"; Description: "{cm:LaunchProgram,Lanterna}"; Flags: nowait postinstall skipifsilent
-; Lanterna's own update runs the installer silently with RELAUNCH=1: open the new version when it is done.
-Filename: "{app}\Lanterna.exe"; Flags: nowait; Check: ShouldRelaunch
+; Lanterna's own update runs the installer silently with RELAUNCH=1: open the new version when it is done, as the
+; user (Setup may run as administrator, for an install for all users: Lanterna must not).
+Filename: "{app}\Lanterna.exe"; Flags: nowait runasoriginaluser; Check: ShouldRelaunch
 
 [UninstallRun]
 ; The Task Scheduler task that shows reminders while Lanterna is closed (Lanterna makes it itself, only while

@@ -24,7 +24,7 @@ def test_beta_notes_come_from_unreleased():
                          encoding="utf-8", check=True).stdout
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     if "## Unreleased" in text:
-        assert out.startswith("## 9.9.9b1 — test version") and "doesn't offer it as an update" in out
+        assert out.startswith("## 9.9.9b1 — test version") and "offers it as an update only to test versions" in out
     assert "## 9.9.9 " not in out
     wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "--prerelease" in wf                      # GitHub's latest release (what the app checks) skips these

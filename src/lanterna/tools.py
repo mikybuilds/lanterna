@@ -484,6 +484,22 @@ GROUPS = {
                        r"\b(install|update|uninstall|remove) you\b|верс\w* (для|lantern|тво)|\bversions? (for|of you)|"
                        r"\bmac ?os\b|\bmacbook|\bmac\b|нов\w* версі|new version|nuova versione|neue version|"
                        r"nueva versi[oó]n|nouvelle version|\bbeta\b|бета|тестов\w* верс", re.I),
+    # the user says who Lanterna should be in this chat (a persona): helper_save keeps it as one of their helpers
+    "roles": re.compile(r"\b(ти|ты)\s+(—\s+|-\s+|є\s+)?(мій|моя|мой|моїм|моєю|професійн|профессиональн|досвідчен|"
+                        r"опытн|справжн|настоящ|найкращ|лучш|експерт|эксперт|відом|известн|суворий|сувора|строг)|"
+                        r"\b(ти|ты)\s+\w*(тренер|вчител|учител|викладач|преподавател|лікар|врач|юрист|кухар|повар|шеф|"
+                        r"психолог|коуч|наставник|репетитор|консультант|програміст|программист|дизайнер|редактор|"
+                        r"письменник|писател|маркетолог|стиліст|стилист)|будь (моїм|моєю|моим|моей|для мене|для меня)|"
+                        r"уяви,? що ти|представь,? что ты|(зіграй|грай|сыграй|играй)\w* рол|\bрол[ьіий]\w*|"
+                        r"помічник|помощник|персонаж|зі стажем|со стажем|"
+                        r"\byou(?: a|')re (a|an|my|the)\b|\bact as\b|\bpretend (to be|you)|\bplay the (part|role)|"
+                        r"\b(role|persona|helper)s?\b|\bbe my\b|"
+                        r"\bsei (un|una|uno|il mio|la mia)\b|\bcomportati come|\bimpersona|\bruol[oi]\b|"
+                        r"\bdu bist (ein|eine|mein|meine)\b|\bspiel\w* die rolle|\brolle\b|"
+                        r"\beres (un|una|mi)\b|\bact[uú]a como|\bpapel\b|\brol\b|"
+                        r"\btu es (un|une|mon|ma)\b|\bjoue le r[oô]le|\bagis comme|\br[oô]le\b|"
+                        r"\bjeste[sś] (moim|moj[aą]|profesjonaln|do[sś]wiadczon)|\bwciel si[eę]|\brol[aięę]\b|"
+                        r"\bzachowuj si[eę] jak", re.I),
     "browserdev": re.compile(r"консол|console|\bnetwork\b|мереж\w* запит|\brequests?\b|javascript|\bjs\b|debug|"
                              r"налагод|devtools|прикріп|attach|allega|anhäng|adjunt|joindre|załącz|прикрепи|"
                              r"upload|вивантаж|resize|розмір вікна|window size", re.I),
