@@ -275,6 +275,7 @@
  "Couldn't reach the site. Check the internet and try again.": "No se pudo llegar al sitio. Revisa internet y vuelve a intentarlo.",
  "Couldn't reach the speech service. Check the internet.": "No se pudo contactar con el servicio de voz. Revisa internet.",
  "Couldn't read it aloud this time.": "Esta vez no se pudo leer en voz alta.",
+ "Piper can't work in a folder whose name has non-Latin letters. Choose Windows voices in Settings → Reading aloud.": "Piper no funciona en una carpeta cuyo nombre tiene letras no latinas. Elige las voces de Windows en Ajustes → Lectura en voz alta.",
  "Couldn't sync: {error}": "No se pudo sincronizar: {error}",
  "Couldn't turn {name} into text: {error}": "No se pudo pasar {name} a texto: {error}",
  "Counting dates": "Contando fechas",

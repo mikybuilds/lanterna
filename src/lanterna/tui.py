@@ -3144,6 +3144,7 @@ class _ChatScreen(Screen):
             self._reading = False
             msg = {"off": "Reading aloud is off. Turn it on in Settings → Reading aloud.",
                    "not_ready": "Download Piper first: Settings → Reading aloud.",
+                   "path": "Piper can't work in a folder whose name has non-Latin letters. Choose Windows voices in Settings → Reading aloud.",
                    "no_player": "No speech program found. Install speech-dispatcher (spd-say), or choose Piper in Settings → Reading aloud."
                    }.get(r.get("error"), "Couldn't read it aloud this time.")
             self.app.call_from_thread(self.app.notify, t(msg, L(self.app)), severity="warning")

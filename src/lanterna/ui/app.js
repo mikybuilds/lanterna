@@ -2496,6 +2496,7 @@ async function speak(text, btn) {
     done();
     return toast(t(r.error === "not_ready" ? "Download Piper first: Settings → Reading aloud."
       : r.error === "no_voice" ? "There is no Windows voice for this language. Add one in Windows Settings → Time & language → Speech, or choose Piper in Settings → Reading aloud."
+      : r.error === "path" ? "Piper can't work in a folder whose name has non-Latin letters. Choose Windows voices in Settings → Reading aloud."
       : "Couldn't read it aloud this time."));
   }
   if (!window.speechSynthesis) { done(); return toast(t("This window can't speak. Choose Piper in Settings → Reading aloud.")); }
