@@ -401,7 +401,7 @@ REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thre
         "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
         "check_private", "forget_private", "edit_last", "workdir", "backup_status", "sync_status", "github_status",
-        "drive_status", "mail_status", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick",
+        "drive_status", "mail_status", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
         "desktop_status", "action_cancel", "action_confirm", "pulls"}
 DEMO_HW = Hardware(gpu="NVIDIA GeForce RTX 3060", vram_gb=12.0, vram_exact=True, ram_gb=32.0,
                    disk_free_gb=61.4, disk_total_gb=445.0, os="win32")     # the same disk as DISK_FIG

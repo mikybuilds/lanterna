@@ -457,6 +457,10 @@ body.quick .chip:not([hidden]) + #q-shot { margin-left: 6px; }
 .row-field select { max-width: 220px; }
 .tts-pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .tts-pick .btn { flex: none; }
+.tts-voice .btn, .tts-dl { flex: none; }
+.tts-act { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 140px; }
+.tts-dl { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.tts-dl .i { width: 14px; height: 14px; }
 .chip:not([hidden]) + #save-chat { margin-left: 6px; }
 /* the answer saved a helper from what the user described (helper_save) */
 .made-helper { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: .867em; animation: fade-in var(--t-base) ease backwards; }

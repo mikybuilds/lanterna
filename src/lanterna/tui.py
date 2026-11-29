@@ -1409,6 +1409,14 @@ class SettingsScreen(ModalScreen[str]):
                                 for k, n in (("slow", "Slower"), ("normal", "Normal"), ("fast", "Faster")):
                                     yield Button(("● " if st["rate"] == k else "") + t(n, lang), id=f"ttsrate-{k}")
                                 yield Button(t("Listen", lang), id="ttstry")
+                        if st["engine"] == "piper" and st["piper"]["platform_ok"]:     # more Piper voices of this language
+                            cat = self.app.api.tts_catalog()
+                            self._tts_more = [x for x in cat["voices"] if x["lang"] == lang and not x["installed"]]
+                            if self._tts_more:
+                                yield Static(t("More voices for {lang}:", lang, lang=LANGS.get(lang, lang)), classes="muted")
+                                with Horizontal(classes="modes"):
+                                    for i, x in enumerate(self._tts_more):
+                                        yield Button(f"⬇ {x['name']} ({t('{mb} MB', lang, mb=x['mb'])})", id=f"ttsmore-{i}")
                         yield Checkbox(t("Read each new answer aloud", lang), self.app.api.settings.tts_auto, id="ttsauto")
                 with TabPane(t("Computer and tools", lang), id="st-pc"):
                     with VerticalScroll(classes="setpane"):
@@ -1723,11 +1731,11 @@ class SettingsScreen(ModalScreen[str]):
             info.update(t("The voices already on your computer. Nothing to download, works offline.", lang))
         elif v["engine"] != "piper":
             info.update("")
-        elif P["engine"] and P["voice"]:
-            info.update(t("Ready. Everything is on this computer.", lang))
         elif P["phase"] == "downloading":
             info.update(t("Downloading… {done} of {total} MB", lang, done=round(P["done"] / 1e6), total=round(P["total"] / 1e6)))
             self.set_timer(1.0, self._paint_tts)
+        elif P["engine"] and P["voice"]:
+            info.update(t("Ready. Everything is on this computer.", lang))
         elif not P["platform_ok"]:
             info.update(t("Piper has no ready download for this system.", lang))
         else:
@@ -1868,6 +1876,9 @@ class SettingsScreen(ModalScreen[str]):
         elif bid.startswith("ttsvoice-") and self._tts_mine:
             self.app.api.tts_pick(self._tts_mine["lang"], self._tts_mine["choices"][int(bid[9:])]["id"])
             self.dismiss("reopen")
+        elif bid.startswith("ttsmore-") and getattr(self, "_tts_more", None):
+            self.app.api.tts_get(self._tts_more[int(bid[8:])]["key"])
+            self._paint_tts()
         elif bid.startswith("ttsrate-"):
             self.app.api.save_settings({"tts_rate": bid[8:]})
             self.dismiss("reopen")

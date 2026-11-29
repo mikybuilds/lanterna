@@ -56,11 +56,11 @@ def test_say_asks_piper_for_the_person_and_the_speed(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(speech.subprocess, "run", _run(seen))
     p.say("Привіт", "uk", "mykyta", "slow")
-    p.say("Привіт", "uk", "nobody", "normal")                      # unknown: the voice's first, normal speed
+    p.say("Привіт", "uk", "nobody", "normal")                      # unknown: the set's first person, normal speed
     p.say("Привіт", "uk", "tetiana", "fast")
     a, b, c = seen
     assert a[a.index("--speaker") + 1] == "1" and a[a.index("--length_scale") + 1] == "1.38"   # 1.1 × 1.25
-    assert "--speaker" not in b and "--length_scale" not in b
+    assert b[b.index("--speaker") + 1] == "0" and "--length_scale" not in b
     assert c[c.index("--speaker") + 1] == "2" and c[c.index("--length_scale") + 1] == "0.88"
 
 
@@ -72,11 +72,15 @@ def test_settings_list_the_voices_and_keep_the_pick(tmp_path, monkeypatch):
     assert v["rate"] == "normal"
     assert [x["lang"] for x in v["voices"]] == ["uk"]
     row = v["voices"][0]
-    assert [c["name"] for c in row["choices"]] == ["Лада", "Микита", "Тетяна"] and row["chosen"] == "lada"
+    own = "uk_UA-ukrainian_tts-medium"
+    assert [c["name"] for c in row["choices"]] == ["Лада", "Микита", "Тетяна"] and row["chosen"] == own + "#lada"
     assert row["choices"][1]["gender"] == "male"
-    assert api.tts_pick("uk", "mykyta")["voices"][0]["chosen"] == "mykyta"
-    assert api.tts_pick("uk", "../evil")["voices"][0]["chosen"] == "mykyta"    # not one of them: ignored
-    assert api.tts_pick("en", "mykyta")["voices"][0]["chosen"] == "mykyta"
+    assert api.tts_pick("uk", own + "#mykyta")["voices"][0]["chosen"] == own + "#mykyta"
+    assert api.tts_pick("uk", "../evil")["voices"][0]["chosen"] == own + "#mykyta"    # not one of them: ignored
+    assert api.tts_pick("en", own + "#tetiana")["voices"][0]["chosen"] == own + "#mykyta"
+    api.settings.tts_voices = {"piper:uk": "tetiana"}               # as 1.1.11b19 kept it: still understood
+    assert api.tts_status()["voices"][0]["chosen"] == own + "#tetiana"
+    api.tts_pick("uk", own + "#mykyta")
     api.save_settings({"tts_rate": "fast"})
     api.save_settings({"tts_rate": "ludicrous"})                   # unknown: ignored
     assert api.settings.tts_rate == "fast"
@@ -88,13 +92,14 @@ def test_reading_uses_the_pick_and_listen_says_the_sample(tmp_path, monkeypatch)
     api = _api(tmp_path, monkeypatch)
     _voice(api._piper, "uk", UK)
     api.save_settings({"tts": "piper", "lang": "uk", "tts_rate": "slow"})
-    api.tts_pick("uk", "tetiana")
+    api.tts_pick("uk", "uk_UA-ukrainian_tts-medium#tetiana")
     got = []
     monkeypatch.setattr(api._piper, "say", lambda text, lang, speaker="", rate="normal": got.append((text, lang, speaker, rate)) or b"RIFF")
     assert api.tts_say("Добрий день, як справи?")["ok"]
     assert api.tts_try("uk")["ok"] and api.tts_try("xx")["ok"]
-    assert got[0][1:] == ("uk", "tetiana", "slow")
-    assert got[1] == (speech.SAMPLES["uk"], "uk", "tetiana", "slow") and got[2][0] == speech.SAMPLES["uk"]
+    assert got[0][1:] == ("uk", "uk_UA-ukrainian_tts-medium#tetiana", "slow")
+    assert got[1] == (speech.SAMPLES["uk"], "uk", "uk_UA-ukrainian_tts-medium#tetiana", "slow")
+    assert got[2][0] == speech.SAMPLES["uk"]
     api.save_settings({"tts": "off"})
     assert api.tts_try("uk") == {"ok": False, "error": "off"}
 
@@ -135,7 +140,7 @@ def test_the_window_and_terminal_have_the_choices():
     for s in ["Speed", "Slower", "Normal", "Faster", "Listen", "Voice: {lang}", "female voice", "male voice", "Voice:", "Speed:"]:
         for lang in ["uk", "it", "de", "es", "fr", "pl"]:
             assert i18n.catalog(lang).get(s), (s, lang)
-    assert set(speech.SAMPLES) == set(speech.VOICES) and set(speech.RATES) == set(speech._SAPI_RATE) == set(speech._WEB_RATE)
+    assert set(speech.SAMPLES) == set(speech.CATALOG_LANGS) and set(speech.RATES) == set(speech._SAPI_RATE) == set(speech._WEB_RATE)
 
 
 def test_the_window_may_call_them():

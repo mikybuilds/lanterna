@@ -24,6 +24,7 @@ from typing import Callable
 import httpx
 
 from .mathtext import for_speech
+from . import piper_voices
 
 ENGINES = ("off", "system", "piper")
 MAX_CHARS = 6000
@@ -39,12 +40,18 @@ SAMPLES = {      # what Listen says in Settings, in the voice's own language
     "es": "¡Hola! Así suena mi voz.",
     "fr": "Bonjour ! Voici comment sonne ma voix.",
     "pl": "Cześć! Tak brzmi mój głos.",
+    "ru": "Привет! Вот так звучит мой голос.",
 }
-SPEAKERS = {     # the people in Piper's voices that hold more than one (the Ukrainian one has three)
-    "lada": ("Лада", "Lada", "female"),
-    "mykyta": ("Микита", "Mykyta", "male"),
-    "tetiana": ("Тетяна", "Tetiana", "female"),
+CYRILLIC = {     # the names of the Ukrainian and Russian voices, as a Ukrainian window shows them
+    "lada": "Лада", "mykyta": "Микита", "oleksa": "Олекса", "tetiana": "Тетяна",
+    "denis": "Денис", "dmitri": "Дмитрий", "irina": "Ирина", "ruslan": "Руслан",
 }
+_NAMES = {       # Piper's names that read badly as they are
+    "northern_english_male": "Northern English", "southern_english_female": "Southern English",
+    "hfc_female": "HFC", "hfc_male": "HFC", "jenny_dioco": "Jenny", "reza_ibrahim": "Reza", "eva_k": "Eva",
+    "mc_speech": "MC Speech", "ljspeech": "LJ", "thorsten_emotional": "Thorsten",
+}
+MOODS = ("amused", "angry", "disgusted", "drunk", "neutral", "sleepy", "surprised", "whisper")   # Thorsten's set
 
 _PIPER = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/"
 PIPER_FILES = {   # platform: (url, sha256, size)
@@ -52,6 +59,7 @@ PIPER_FILES = {   # platform: (url, sha256, size)
     "linux": (_PIPER + "piper_linux_x86_64.tar.gz", "a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992", 26460462),
 }
 _VOICES_AT = "https://huggingface.co/rhasspy/piper-voices/resolve/e7229f7d33a10e145e109b886d661984201ac3c4/"
+_SAMPLES_AT = "https://rhasspy.github.io/piper-samples/samples/"     # Piper's own page of voice samples
 VOICES = {        # lang: (path without .onnx, onnx sha256, onnx size, json sha256, json size)
     "uk": ("uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium",
            "7920419ac5f6fd8b6450520f24b52ed5a319cb53dd018fbcd71c9e079cbac84f", 76735663,
@@ -76,6 +84,59 @@ VOICES = {        # lang: (path without .onnx, onnx sha256, onnx size, json sha2
            "1aefb31a9d53ffe44a8163ff73ec833acb7a6253848f6bb0403d8a66f9c7510d", 4814),
 }
 
+CATALOG = {row[0]: row for row in piper_voices.VOICES}   # every voice Lanterna offers (Settings → More voices)
+CATALOG_LANGS = tuple(dict.fromkeys(row[1] for row in piper_voices.VOICES))
+
+
+def set_label(key: str) -> str:
+    """The name of a set of people: Arctic (US), Aru (GB)."""
+    row = CATALOG[key]
+    base = _NAMES.get(row[3]) or row[3].replace("_", " ").title()
+    return base + (f" ({row[2]})" if row[1] in ("en", "es") else "")
+
+
+def default_key(lang: str) -> str:
+    """The catalog key of the voice Lanterna downloads by itself for this language ("" for none)."""
+    v = VOICES.get(lang)
+    return v[0].rsplit("/", 1)[1] if v else ""
+
+
+def voice_label(key: str, person: str = "", cyrillic: bool = False) -> tuple[str, str, str]:
+    """(name, "female" | "male" | "", mood) of a voice of the catalog, or of one person of a set. The mood is one
+    of MOODS for Thorsten's set (the window says it in its language), else "". English and Spanish voices get
+    their country: Alan (GB), Ald (MX)."""
+    row = CATALOG[key]
+    lang, region, name, people, who = row[1], row[2], row[3], row[9], row[10]
+    if name.startswith("mls_"):
+        base = "MLS " + name[4:]
+    else:
+        base = _NAMES.get(name) or name.replace("_", " ").title()
+    if cyrillic and name in CYRILLIC:
+        base = CYRILLIC[name]
+    mood, g = "", who if not people else ""
+    if people:
+        i = people.index(person) if person in people else 0
+        person, g = people[i], who[i] if i < len(who) else ""
+        if name == "ukrainian_tts":
+            base = CYRILLIC[person] if cyrillic and person in CYRILLIC else person.title()
+        elif name in ("semaine", "upmc"):
+            base = person.title()
+        elif name == "aru":
+            base = f"Aru {int(person) if person.isdigit() else person}"
+        elif person in MOODS:
+            mood = person
+        else:
+            base = f"{base} {person.upper()}"
+    if lang in ("en", "es"):
+        base += f" ({region})"
+    return base, {"f": "female", "m": "male"}.get(g, ""), mood
+
+
+def catalog_path(key: str) -> str:
+    """Where a voice lives on Hugging Face: uk/uk_UA/mykyta/high/uk_UA-mykyta-high (without .onnx)."""
+    row = CATALOG[key]
+    return f"{row[1]}/{key.split('-', 1)[0]}/{row[3]}/{row[4]}/{key}"
+
 
 # ---------------------------------------------------------------- the language of the text
 # The voice follows the text, not the window: an English answer in a Ukrainian window is read by an English voice.
@@ -92,8 +153,8 @@ _WORD = re.compile(r"[^\W\d_]+")
 
 
 def text_lang(text: str, fallback: str) -> str:
-    """The language a text is written in, among the voices Lanterna has (VOICES). A text with a good part of
-    Cyrillic letters is Ukrainian (an English voice can't say Cyrillic words at all, a Ukrainian one says English
+    """The language a text is written in, among the voices Lanterna has (VOICES, and Russian). A text with a good
+    part of Cyrillic letters is Ukrainian, or Russian when it has more of ы э ъ ё than of і ї є ґ (an English voice can't say Cyrillic words at all, a Ukrainian one says English
     names well enough); one in Latin letters is the language whose small words and own letters it has most. A
     short or unclear text keeps the fallback (the window's language), or English when the window is Ukrainian."""
     fallback = fallback if fallback in VOICES else "en"
@@ -101,7 +162,8 @@ def text_lang(text: str, fallback: str) -> str:
     if not letters:
         return fallback
     if sum("Ѐ" <= c <= "ӿ" for c in letters) * 10 >= len(letters) * 3:          # 30% or more
-        return "uk"
+        low = text.lower()                         # Russian has ы э ъ ё, Ukrainian і ї є ґ
+        return "ru" if sum(low.count(c) for c in "ыэъё") > sum(low.count(c) for c in "іїєґ") else "uk"
     latin = fallback if fallback != "uk" else "en"
     low = text.lower()
     words = _WORD.findall(low)
@@ -174,45 +236,106 @@ class Piper:
         return None
 
     def voice_path(self, lang: str) -> Path:
+        """The voice Lanterna downloads by itself for this language (VOICES)."""
         return self.root / (VOICES.get(lang, VOICES["en"])[0].rsplit("/", 1)[1] + ".onnx")
 
-    def _config(self, lang: str) -> dict:
+    def model(self, key: str) -> Path:
+        return self.root / (key + ".onnx")
+
+    def installed(self, key: str) -> bool:
+        """This voice (a key of the catalog, or Lanterna's own voice of a language) is downloaded, both files."""
+        m = self.model(key)
+        known = key in CATALOG or key in {default_key(lg) for lg in VOICES}
+        return bool(key) and known and m.is_file() and m.with_suffix(".onnx.json").is_file()
+
+    def voices(self, lang: str) -> list[str]:
+        """The downloaded voices of this language, Lanterna's own first, then in the catalog's order."""
+        own = default_key(lang)
+        keys = [own] if own and self.installed(own) else []
+        return keys + [k for k, row in CATALOG.items() if row[1] == lang and k != own and self.installed(k)]
+
+    def _people(self, key: str) -> tuple:
+        if key in CATALOG:
+            return CATALOG[key][9]
+        ids = self._config(key).get("speaker_id_map") or {}
+        return tuple(sorted(ids, key=lambda n: ids[n])) if isinstance(ids, dict) and len(ids) > 1 else ()
+
+    def _config(self, key: str) -> dict:
         import json
         try:
-            return json.loads(self.voice_path(lang).with_suffix(".onnx.json").read_text(encoding="utf-8"))
+            return json.loads(self.model(key).with_suffix(".onnx.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
 
+    def choices(self, lang: str) -> list[str]:
+        """Every voice to choose from for this language: "key" for a voice of one person, "key#person" for each
+        person of a set (the Ukrainian ukrainian_tts holds Lada, Mykyta and Tetiana)."""
+        out = []
+        for key in self.voices(lang):
+            people = self._people(key)
+            out += [f"{key}#{who}" for who in people] if people else [key]
+        return out
+
     def speakers(self, lang: str) -> list[str]:
-        """The people this language's voice can speak as, in its own order ([] when it is one person or missing)."""
-        ids = self._config(lang).get("speaker_id_map") or {}
-        names = sorted((n for n in ids if isinstance(ids[n], int)), key=lambda n: ids[n]) if isinstance(ids, dict) else []
-        return names if len(names) > 1 else []
+        """The people in Lanterna's own voice of this language ([] when it is one person or not downloaded)."""
+        key = default_key(lang)
+        return list(self._people(key)) if key and self.installed(key) else []
+
+    def pick(self, lang: str, choice: str = "") -> tuple[str, str]:
+        """(key, person) to read this language with: the choice when it is downloaded and of this language
+        ("key", "key#person", or a person of Lanterna's own voice, as 1.1.11b19 kept it), else Lanterna's own
+        voice, else the first downloaded one. ("", "") when there is none."""
+        key, _, who = (choice or "").partition("#")
+        mine = self.voices(lang)
+        if key and key not in mine and not who and key not in CATALOG:   # b19 kept only the person's name
+            key, who = default_key(lang), key
+        if key not in mine:
+            key, who = (mine[0] if mine else ""), ""
+        people = self._people(key) if key else ()
+        return key, (who if who in people else (people[0] if people else ""))
 
     def has_voice(self, lang: str) -> bool:
-        """The voice for this language is downloaded (both of its files)."""
-        v = self.voice_path(lang)
-        return lang in VOICES and v.is_file() and v.with_suffix(".onnx.json").is_file()
+        """A voice of this language is downloaded."""
+        return bool(self.voices(lang))
 
     def status(self, lang: str) -> dict:
         with self._lock:
             job = dict(self._job)
         v = VOICES.get(lang, VOICES["en"])
         engine_mb = round(PIPER_FILES.get(sys.platform, ("", "", 0))[2] / 1e6)
-        return {"engine": self.binary() is not None, "voice": self.voice_path(lang).is_file()
-                and self.voice_path(lang).with_suffix(".onnx.json").is_file(),
+        return {"engine": self.binary() is not None, "voice": self.has_voice(lang),
                 "platform_ok": sys.platform in PIPER_FILES, "engine_mb": engine_mb, "voice_mb": round(v[2] / 1e6),
                 "phase": job.get("phase", "idle"), "done": job.get("done", 0), "total": job.get("total", 0),
-                "error": job.get("error", "")}
+                "error": job.get("error", ""), "key": job.get("key", "")}
 
     def setup(self, lang: str, http: httpx.Client | None = None) -> dict:
+        """Piper and Lanterna's own voice for this language."""
+        return self._start(lang if lang in VOICES else "en", lang, http)
+
+    def get(self, key: str, http: httpx.Client | None = None) -> dict:
+        """Downloads one voice of the catalog (and Piper itself, when it isn't here yet)."""
+        if key not in CATALOG:
+            return self.status("en")
+        return self._start(key, CATALOG[key][1], http)
+
+    def _start(self, what: str, lang: str, http: httpx.Client | None) -> dict:
         with self._lock:
             if self._job.get("phase") == "downloading":
                 return self.status(lang)
-            self._job = {"phase": "downloading", "done": 0, "total": 0, "error": ""}
+            key = default_key(what) if what in VOICES else what
+            self._job = {"phase": "downloading", "done": 0, "total": 0, "error": "", "key": key}
         self._cancel.clear()
-        threading.Thread(target=self._download_all, args=(lang, http), daemon=True).start()
+        threading.Thread(target=self._download_all, args=(what, http), daemon=True).start()
         return self.status(lang)
+
+    def remove(self, key: str) -> bool:
+        """Deletes a downloaded voice (its two files). Not while something is downloading."""
+        with self._lock:
+            if not self.installed(key) or self._job.get("phase") == "downloading":
+                return False
+        for f in (self.model(key), self.model(key).with_suffix(".onnx.json")):
+            f.unlink(missing_ok=True)
+        return True
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -221,19 +344,24 @@ class Piper:
         with self._lock:
             self._job.update(kw)
 
-    def _download_all(self, lang: str, http: httpx.Client | None) -> None:
+    def _download_all(self, what: str, http: httpx.Client | None) -> None:
+        """what: a language (Lanterna's own voice of it, from VOICES) or a key of the catalog."""
         from .voice import _safe_extract
-        lang = lang if lang in VOICES else "en"
-        path, osha, osize, jsha, jsize = VOICES[lang]
+        if what in VOICES:
+            path, osha, osize, jsha, jsize = VOICES[what]
+        else:
+            r = CATALOG[what]
+            path, osha, osize, jsha, jsize = catalog_path(what), r[5], r[6], r[7], r[8]
+        key = path.rsplit("/", 1)[1]
         todo = []
         if self.binary() is None:
             if sys.platform not in PIPER_FILES:
                 self._set(phase="error", error="platform")
                 return
             todo.append(("engine", *PIPER_FILES[sys.platform]))
-        if not self.voice_path(lang).is_file():
+        if not self.model(key).is_file():
             todo.append(("voice", _VOICES_AT + path + ".onnx", osha, osize))
-        if not self.voice_path(lang).with_suffix(".onnx.json").is_file():
+        if not self.model(key).with_suffix(".onnx.json").is_file():
             todo.append(("config", _VOICES_AT + path + ".onnx.json", jsha, jsize))
         self._set(total=sum(x[3] for x in todo))
         client = http or httpx.Client(timeout=httpx.Timeout(30, read=120), follow_redirects=True,
@@ -277,11 +405,14 @@ class Piper:
             part.unlink(missing_ok=True)
             raise SpeechError("network", "the downloaded file is not the expected one")
 
-    def say(self, text: str, lang: str, speaker: str = "", rate: str = "normal") -> bytes:
-        """The text as WAV bytes; speaker: one of speakers(lang) (else the voice's first), rate: one of RATES."""
-        exe, model = self.binary(), self.voice_path(lang)
-        if exe is None or not model.is_file():
+    def say(self, text: str, lang: str, voice: str = "", rate: str = "normal") -> bytes:
+        """The text as WAV bytes; voice: one of choices(lang) (else Lanterna's own voice of that language, else
+        the first downloaded one), rate: one of RATES."""
+        exe = self.binary()
+        key, who = self.pick(lang, voice)
+        if exe is None or not key:
             raise SpeechError("not_ready", "Piper or its voice is not downloaded yet")
+        model = self.model(key)
         fd, out = tempfile.mkstemp(suffix=".wav", prefix="lanterna-say-")
         import os
         os.close(fd)
@@ -289,10 +420,10 @@ class Piper:
             # Piper can't open a path with letters outside ASCII (a Windows user named «Міша»): it stops at once
             # with 0xC0000409 and says nothing. Windows' short form of the same paths has none.
             args = [short_path(exe), "--model", short_path(model), "--output_file", short_path(Path(out))]
-            conf = self._config(lang)
+            conf = self._config(key)
             ids = conf.get("speaker_id_map") or {}
-            if speaker and isinstance(ids, dict) and isinstance(ids.get(speaker), int):
-                args += ["--speaker", str(ids[speaker])]
+            if who and isinstance(ids, dict) and isinstance(ids.get(who), int):
+                args += ["--speaker", str(ids[who])]
             if RATES.get(rate, 1.0) != 1.0:
                 base = (conf.get("inference") or {}).get("length_scale", 1.0)
                 base = base if isinstance(base, (int, float)) and 0.3 <= base <= 3 else 1.0
@@ -311,6 +442,28 @@ class Piper:
             raise SpeechError("engine", "Piper took too long") from e
         finally:
             Path(out).unlink(missing_ok=True)
+
+
+def sample(key: str, person: str = "", http: httpx.Client | None = None) -> bytes:
+    """A short MP3 of this voice from Piper's own page of samples, to hear it before downloading (at most 2 MB)."""
+    row = CATALOG.get(key)
+    if row is None:
+        raise SpeechError("engine", "not a voice Lanterna knows")
+    people = row[9]
+    n = people.index(person) if person in people else 0
+    code = key.split("-", 1)[0]
+    url = f"{_SAMPLES_AT}{row[1]}/{code}/{row[3]}/{row[4]}/speaker_{n}.mp3"
+    client = http or httpx.Client(timeout=15, follow_redirects=False, headers={"User-Agent": "Lanterna"})
+    try:
+        r = client.get(url)
+        if r.status_code != 200 or len(r.content) > 2_000_000:
+            raise SpeechError("network", f"{r.status_code} for the sample")
+        return r.content
+    except httpx.HTTPError as e:
+        raise SpeechError("network", str(e)[:200]) from e
+    finally:
+        if http is None:
+            client.close()
 
 
 # ---------------------------------------------------------------- Windows' own voices

@@ -2448,6 +2448,7 @@ function fold(el) {
 
 // ---------------------------------------------------------------- reading answers aloud (Settings → Reading aloud)
 let speaking = null;           // {btn, audio} while something is being read
+const voicesView = { open: false, lang: "", getting: "" };   // Settings → More voices: open?, which language, downloading
 
 function speakable(text) {
   return String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/`([^`]*)`/g, "$1").replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
@@ -2509,6 +2510,20 @@ async function speak(text, btn, sample) {           // sample: a language, for S
   u.voice = voice; u.lang = voice.lang; u.onend = done; u.onerror = done;
   u.rate = WEB_RATE[S.settings.tts_rate] || 1;
   speechSynthesis.speak(u);
+}
+
+async function playSample(key, btn) {                // Settings → More voices: Piper's own sample of a voice
+  const was = speaking && speaking.btn === btn;
+  stopSpeaking();
+  if (was) return;
+  btn.innerHTML = icon("stop"); btn.classList.add("on");
+  speaking = { btn };
+  const done = () => { if (speaking && speaking.btn === btn) stopSpeaking(); };
+  const r = await api.tts_sample(key, "");
+  if (!speaking || speaking.btn !== btn) return;
+  if (!r.ok) { done(); return toast(t("Couldn't play the sample. Check the internet.")); }
+  const audio = new Audio("data:audio/mpeg;base64," + r.mp3);
+  speaking.audio = audio; audio.onended = done; audio.play().catch(done);
 }
 
 function addSay(el, text) {
@@ -3344,7 +3359,11 @@ function openSettings() {
           `<option value="${esc(c.id)}" ${c.id === x.chosen ? "selected" : ""}>${esc(c.name + sex(c.gender))}</option>`).join("")}</select>
         <button class="btn ghost small" data-try="${esc(x.lang)}">${icon("speak")} ${esc(t("Listen"))}</button></span></div>`).join("")
       + `<div class="row-field"><span>${esc(t("Speed"))}</span><select class="field" id="tts-rate">${[["slow", "Slower"], ["normal", "Normal"], ["fast", "Faster"]]
-          .map(([k, n]) => `<option value="${k}" ${k === (v.rate || "normal") ? "selected" : ""}>${esc(t(n))}</option>`).join("")}</select></div>`;
+          .map(([k, n]) => `<option value="${k}" ${k === (v.rate || "normal") ? "selected" : ""}>${esc(t(n))}</option>`).join("")}</select></div>`
+      + (v.engine === "piper" && v.piper.platform_ok ? `<details class="hf" id="tts-cat" ${voicesView.open ? "open" : ""}><summary>${icon("down", "i hf-caret")}<b>${t("More voices")}</b>
+          <small>${t("Men's and women's voices in {n} languages. Listen to one first, then download it (20–140 MB). Everything stays on this computer.", { n: 8 })}</small></summary>
+          <div class="hf-tools"><select class="field" id="tts-cat-lang" aria-label="${esc(t("Language"))}"></select></div>
+          <div id="tts-cat-list"></div></details>` : "");
     more.querySelectorAll("select[data-vlang]").forEach(sel => sel.onchange = async () => {
       stopSpeaking();
       paintTtsMore(await api.tts_pick(sel.dataset.vlang, sel.value));
@@ -3356,6 +3375,55 @@ function openSettings() {
       stopSpeaking();
       S = await api.save_settings({ tts_rate: e.target.value });
     };
+    const cat = $("#tts-cat", more);
+    if (cat) {
+      cat.ontoggle = () => { voicesView.open = cat.open; if (cat.open) paintVoices(); };
+      if (cat.open) paintVoices();
+    }
+  };
+  // Settings → Reading aloud → More voices: every Piper voice Lanterna offers, a sample before the download
+  const sexWord = g => g === "female" ? t("female voice") : g === "male" ? t("male voice") : "";
+  const paintVoices = async c => {
+    const box = $("#tts-cat-list", body), sel = $("#tts-cat-lang", body);
+    if (!box || !sel) return;
+    c = c || await api.tts_catalog();
+    if (!box.isConnected) return;
+    if (!c.langs.includes(voicesView.lang)) voicesView.lang = c.langs[0];
+    if (!sel.options.length) {
+      sel.innerHTML = c.langs.map(lg => `<option value="${lg}" ${lg === voicesView.lang ? "selected" : ""}>${esc(S.langs[lg] || { ru: "Русский" }[lg] || lg)} · ${c.voices.filter(x => x.lang === lg).length}</option>`).join("");
+      sel.onchange = () => { voicesView.lang = sel.value; stopSpeaking(); paintVoices(); };
+    }
+    const P = c.piper, busy = P.phase === "downloading";
+    box.innerHTML = c.voices.filter(x => x.lang === voicesView.lang).map(x => {
+      const sub = [x.people.length ? t("Voices: {n}", { n: x.people.length }) : sexWord(x.gender),
+        x.quality === "high" ? t("high quality") : "", t("{mb} MB", { mb: x.mb })].filter(Boolean).join(" · ");
+      const act = busy && P.key === x.key
+        ? `<span class="muted tts-dl"><span class="spinner"></span>${esc(t("{done} of {total} MB", { done: Math.round(P.done / 1e6), total: Math.round(P.total / 1e6) }))}</span>
+           <button class="btn ghost small" data-cancel>${esc(t("Cancel"))}</button>`
+        : x.installed ? `<span class="muted tts-dl">${icon("check")} ${esc(t("Downloaded"))}</span>
+           <button class="btn ghost small" data-del="${esc(x.key)}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete") + ": " + x.name)}">${icon("trash")}</button>`
+        : `<button class="btn small" data-get="${esc(x.key)}" ${busy ? "disabled" : ""}>${icon("save")} ${esc(t("Download"))}</button>`;
+      return `<div class="row tts-voice"><div class="grow"><b>${esc(x.name)}</b><small>${esc(sub)}</small></div>
+        <button class="btn ghost small" data-sample="${esc(x.key)}" title="${esc(t("Listen"))}" aria-label="${esc(t("Listen") + ": " + x.name)}">${icon("speak")}</button><span class="tts-act">${act}</span></div>`;
+    }).join("");
+    box.querySelectorAll("[data-sample]").forEach(b => b.onclick = () => playSample(b.dataset.sample, b));
+    box.querySelectorAll("[data-get]").forEach(b => b.onclick = async () => {
+      stopSpeaking(); voicesView.getting = b.dataset.get; paintVoices(await api.tts_get(b.dataset.get));
+    });
+    box.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { paintVoices(await api.tts_delete(b.dataset.del)); paintTts(); });
+    const cancel = $("[data-cancel]", box);
+    if (cancel) cancel.onclick = async () => { voicesView.getting = ""; await api.tts_setup_cancel(); setTimeout(() => paintVoices(), 400); };
+    if (busy) { setTimeout(() => { if (box.isConnected) paintVoices(); }, 800); return; }
+    const got = voicesView.getting;
+    if (got) {                                         // the voice just downloaded becomes this language's voice
+      voicesView.getting = "";
+      const x = c.voices.find(y => y.key === got);
+      if (x && x.installed) {
+        await api.tts_pick(x.lang, x.people.length ? `${x.key}#${x.people[0].id}` : x.key);
+        toast(t("{name} is ready. It reads this language now.", { name: x.people.length ? x.people[0].name : x.name }));
+        paintTts();
+      } else if (P.phase === "error") toast(t("The download didn't work. Check the internet and try again."));
+    }
   };
   const paintTts = async () => {
     const v = await api.tts_status(), box = $("#tts-piper", body);
