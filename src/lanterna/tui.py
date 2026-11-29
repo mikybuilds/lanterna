@@ -19,6 +19,8 @@ from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
 from textual.app import SystemCommand
 from textual.command import CommandPalette, DiscoveryHit, Hit, Hits, Provider
+from textual.content import Content
+from textual.markup import escape
 from textual.widgets import (Button, Checkbox, Collapsible, DataTable, Footer, Input, Label, ListItem, ListView, LoadingIndicator,
                              Markdown, OptionList, ProgressBar, Select, Static, TabbedContent, TabPane, TextArea)
 from textual.widgets.option_list import Option
@@ -101,6 +103,7 @@ ModalScreen { align: center middle; background: $background 70%; }
 #updrest { margin-top: 1; }
 #updbox .row { margin-top: 1; }
 #bugtext { height: 6; }
+#hptext { height: 6; }
 #bugpreview { height: auto; max-height: 10; padding: 0 1; background: $boost; color: $text-muted; }
 #bugbox .row { margin-top: 1; }
 .dialog { width: 80; max-width: 100%; height: auto; max-height: 90%; border: round $primary; background: $surface; padding: 1 2; }
@@ -528,6 +531,105 @@ class FolderScreen(NameScreen):
     @on(Button.Pressed, "#no")
     def action_no(self) -> None:
         self.dismiss(None)
+
+
+class HelperScreen(ModalScreen[dict]):
+    """One of the user's own helpers: a name, a sign, instructions and up to 3 example questions. Saves it (or
+    deletes it, after a yes) itself and returns {"act": "save", "helper": …} or {"act": "delete"}; {} = closed."""
+
+    BINDINGS = [Binding("escape", "close", show=False)]
+
+    def __init__(self, helper: dict | None = None):
+        super().__init__()
+        self.helper = helper or {}
+
+    def compose(self) -> ComposeResult:
+        from .roles import EXAMPLE_LIMIT, EXAMPLES, ICONS, NAME_LIMIT
+        lang, h = L(self.app), self.helper
+        ex = list(h.get("examples") or [])
+        with VerticalScroll(classes="dialog", id="helperbox"):
+            yield Label(t("Change the helper" if h else "New helper", lang), classes="h")
+            yield Label(t("Name", lang))
+            yield Input(h.get("name", ""), placeholder=t("For example: Chef", lang), max_length=NAME_LIMIT, id="hpname")
+            yield Label(t("Icon", lang))
+            yield Select([(f"{sign}  {t(ICON_NAMES[k], lang)}", k) for k, sign in ICONS.items()],
+                         value=h.get("icon") if h.get("icon") in ICONS else next(iter(ICONS)), allow_blank=False, id="hpicon")
+            yield Label(t("Instructions", lang))
+            yield Static(t(HELPER_HINT, lang), classes="muted", markup=False)
+            yield TextArea(h.get("text", ""), id="hptext")
+            yield Label(t("Example questions (optional)", lang))
+            yield Static(t("They show as buttons in a new chat with this helper.", lang), classes="muted")
+            for i in range(EXAMPLES):
+                yield Input(ex[i] if i < len(ex) else "", max_length=EXAMPLE_LIMIT, id=f"hpex{i}")
+            yield Static("", id="hperr", classes="bad", markup=False)
+            with Horizontal(classes="row"):
+                yield Button(t("Save", lang), id="yes", variant="primary")
+                if h:
+                    yield Button(t("Delete", lang), id="del", variant="error")
+                yield Button(t("Cancel", lang), id="no")
+
+    def on_mount(self) -> None:
+        self.query_one("#hpname", Input).focus()
+
+    @on(Button.Pressed, "#yes")
+    def _yes(self) -> None:
+        from .roles import EXAMPLES
+        lang = L(self.app)
+        r = self.app.api.save_helper({"id": self.helper.get("id", ""), "name": self.query_one("#hpname", Input).value,
+                                      "icon": self.query_one("#hpicon", Select).value,
+                                      "text": self.query_one("#hptext", TextArea).text,
+                                      "examples": [self.query_one(f"#hpex{i}", Input).value for i in range(EXAMPLES)]})
+        if not r["ok"]:
+            self.query_one("#hperr", Static).update(t(HELPER_ERRS[r["error"]], lang, n=r.get("max", 0)))
+            self.query_one("#hpname", Input).focus()
+            return
+        self.dismiss({"act": "save", "helper": r["helper"]})
+
+    @on(Button.Pressed, "#del")
+    def _del(self) -> None:
+        lang = L(self.app)
+
+        def done(yes: bool | None) -> None:
+            if yes:
+                self.app.api.delete_helper(self.helper["id"])
+                self.dismiss({"act": "delete"})
+        self.app.push_screen(ConfirmScreen(t("Delete the helper «{name}»? Chats with it go on without a role.", lang,
+                                             name=escape(self.helper.get("name", ""))), t("Delete", lang)), done)
+
+    @on(Button.Pressed, "#no")
+    def action_close(self) -> None:
+        self.dismiss({})
+
+
+# the names of the helpers' icons (the window says them to a screen reader; the terminal lists them by their sign)
+ICON_NAMES = {"role": "Person", "cap": "Study", "book": "Books", "globe": "Languages", "edit": "Writing", "bulb": "Ideas",
+              "chat": "Talk", "calc": "Math", "chart": "Numbers", "code": "Code", "palette": "Art", "music": "Music",
+              "camera": "Photos", "gamepad": "Games", "heart": "Health", "users": "Family", "calendar": "Plans",
+              "mail": "Letters", "wrench": "Repairs", "star": "Favourites"}
+HELPER_HINT = "Who it is, what it does and how it answers. For example: “You are a chef. Suggest simple recipes from what I have at home, with the steps and the time.”"
+HELPER_ERRS = {"name": "Give the helper a name.", "same": "You already have a helper with this name.",
+               "many": "You already have {n} helpers. Delete one first."}
+
+
+def helper_list(app, lang: str) -> None:
+    """Settings → Chats → My helpers: a new one, or one to change or delete."""
+    from .roles import ICONS
+    helpers = app.api.helpers()
+
+    def picked(hid: str) -> None:
+        if not hid:
+            return
+        h = next((x for x in helpers if x["id"] == hid), None)
+
+        def done(r: dict | None) -> None:
+            if r and r.get("act"):
+                app.notify(t("Saved", lang) if r["act"] == "save" else t("Deleted", lang), timeout=3)
+        app.push_screen(HelperScreen(h), done)
+    choices = [("+", "＋ " + t("New helper", lang))] + [(x["id"], f"{ICONS.get(x['icon'], '👤')} {escape(x['name'])}") for x in helpers]
+    app.push_screen(ChoiceScreen(t("My helpers", lang), choices, t(HELPERS_ABOUT, lang)), picked)
+
+
+HELPERS_ABOUT = "A helper is a role you write yourself: for example a chef, an English teacher or a fitness coach. Pick it for a chat with F6."
 
 
 class UpdateScreen(ModalScreen[None]):
@@ -1144,7 +1246,7 @@ PC_MODE_NOTE = {
     "full": "No cards: Lanterna does the changes at once. Every change is in What Lanterna did."}
 # a restored backup: each count in its form; empty memory, reminders and tasks are left out (the same as the window)
 RESTORED = (("{n} chats", "chats"), ("{n} messages", "messages"), ("{n} memory facts", "facts"),
-            ("{n} reminders", "reminders"), ("{n} regular tasks", "tasks"))
+            ("{n} reminders", "reminders"), ("{n} regular tasks", "tasks"), ("{n} helpers", "helpers"))
 
 
 class SettingsScreen(ModalScreen[str]):
@@ -1252,7 +1354,8 @@ class SettingsScreen(ModalScreen[str]):
                         yield Static(t("Tell Lanterna how to answer in every chat: about you, the tone, the length. For example: “Answer briefly. I study at a technical school, explain in simple words.”", lang), classes="muted")
                         yield TextArea(self.app.api.settings.instructions, id="instructions")
                         yield Button(t("Save", lang), id="instrsave")
-                        yield Static(t("F6 changes the role of the open chat: Tutor, Translator, Proofreader or none.", lang), classes="muted")
+                        yield Static(t("F6 picks the role of the open chat: Tutor, Translator, Proofreader, one of your own helpers or none.", lang), classes="muted")
+                        yield Button(t("My helpers", lang), id="helpers")
                         yield Static(t("F5 changes how long Lanterna thinks in the open chat: Quick, Medium or Long thinking.", lang), classes="muted")
                         yield Label(t("Working folder", lang), classes="h")
                         yield Static(t("Lanterna can look at the files in one folder you choose, and create or change files there (with a card first or at once, as the mode in Settings → Computer says). It never deletes anything and sees nothing outside this folder.", lang)
@@ -1587,7 +1690,7 @@ class SettingsScreen(ModalScreen[str]):
             r = self.app.api.backup_restore(p.name, base64.b64encode(p.read_bytes()).decode(), pw.value)
             pw.value = ""
             if r.get("ok"):
-                n = sum(r[k] for k in ("chats", "messages", "facts", "reminders", "tasks"))
+                n = sum(r.get(k, 0) for k in ("chats", "messages", "facts", "reminders", "tasks", "helpers"))
                 parts = [t(k, lang, n=r[f]) for i, (k, f) in enumerate(RESTORED) if i < 2 or r[f]]   # each in its form
                 self.app.notify(t("Restored: {list}.", lang, list=", ".join(parts)) if n
                                 else t("Nothing to restore: everything in this backup is already here.", lang), timeout=10)
@@ -1726,6 +1829,8 @@ class SettingsScreen(ModalScreen[str]):
         elif bid == "instrsave":
             self.app.api.save_settings({"instructions": self.query_one("#instructions", TextArea).text})
             self.app.notify(t("Saved", L(self.app)), timeout=3)
+        elif bid == "helpers":
+            helper_list(self.app, L(self.app))
         elif bid == "morningshow":
             self.app.notify(self.app.api.morning_preview(), title="☀️ " + t("Morning summary", L(self.app)),
                             timeout=20, markup=False)
@@ -2840,18 +2945,51 @@ class _ChatScreen(Screen):
         text = t("Hi, {name}! Ask me anything.", lang, name=name) if name else t("Hi! Ask me anything.", lang)
         log = self.query_one("#log", VerticalScroll)
         log.mount(Static(text, classes="welcome", markup=False))
-        ideas = (["Sort my Downloads", "Why is my computer slow?", "What's the weather tomorrow?",
-                  "Remind me in 20 minutes to take a break", "Explain something simply", "Help me plan my week"]
-                 if self.app.api.settings.pc_access else
-                 ["What's the weather tomorrow?", "Remind me in 20 minutes to take a break", "Explain something simply",
-                  "Help me plan my week", "Write a short message for me", "Give me an idea for today"])
-        # built whole, then mounted: adding children to a box that isn't mounted yet fails on slow machines
-        log.mount(Vertical(Label(t("Try one:", lang), classes="muted"),
-                           *(Button(t(idea, lang), id=f"idea{i}", classes="idea") for i, idea in enumerate(ideas)),
-                           Button("🛡 " + t("Is this a scam? Check a message or a link", lang), id="ideascam", classes="idea-fill"),
-                           classes="welcome sugg"))
+        log.mount(self._ideas())
         log.mount(Static(t("Enter sends · Ctrl+P: all commands · Ctrl+N: new chat · /file and a path: attach a file", lang),
                          classes="hint", markup=False))
+
+    def _ideas(self) -> Vertical:
+        """What to try in a new chat: a helper's own example questions when the new chat has one (a press puts the
+        question in the box), else things Lanterna can do. Built whole, then mounted: adding children to a box that
+        isn't mounted yet fails on slow machines."""
+        lang, api = L(self.app), self.app.api
+        role = getattr(self, "_new_role", "")
+        h = next((x for x in api.helpers() if x["id"] == role), None) if role else None
+        if h and h["examples"]:
+            return Vertical(Label(t("{name} answers in this chat. Try one:", lang, name=h["name"]), classes="muted", markup=False),
+                            *(Button(Content(ex), classes="idea-put") for ex in h["examples"]),   # the words as written
+                            classes="welcome sugg ideas")
+        ideas = (["Sort my Downloads", "Why is my computer slow?", "What's the weather tomorrow?",
+                  "Remind me in 20 minutes to take a break", "Explain something simply", "Help me plan my week"]
+                 if api.settings.pc_access else
+                 ["What's the weather tomorrow?", "Remind me in 20 minutes to take a break", "Explain something simply",
+                  "Help me plan my week", "Write a short message for me", "Give me an idea for today"])
+        return Vertical(Label(t("Try one:", lang), classes="muted"),
+                        *(Button(t(idea, lang), id=f"idea{i}", classes="idea") for i, idea in enumerate(ideas)),
+                        Button("🛡 " + t("Is this a scam? Check a message or a link", lang), id="ideascam", classes="idea-fill"),
+                        classes="welcome sugg ideas")
+
+    async def _paint_ideas(self) -> None:
+        """A new chat got another role: its ideas change with it (only while nothing is written in it yet). The old
+        box goes first: the new one has the same button ids."""
+        log = self.query_one("#log", VerticalScroll)
+        old = log.query(".ideas")
+        if self.tid is not None or not old:
+            return
+        box = old.first()
+        kids = list(log.children)
+        nxt = kids[kids.index(box) + 1] if kids.index(box) + 1 < len(kids) else None
+        await box.remove()
+        await (log.mount(self._ideas(), before=nxt) if nxt is not None else log.mount(self._ideas()))
+
+    @on(Button.Pressed, ".idea-put")
+    def _idea_put(self, ev: Button.Pressed) -> None:
+        """A helper's example question: it goes in the box, to send as it is or change first."""
+        box = self.query_one("#composer", Input)
+        box.value = str(ev.button.label)
+        box.focus()
+        box.cursor_position = len(box.value)
 
     @on(Button.Pressed, ".idea-fill")
     def _idea_fill(self, ev: Button.Pressed) -> None:
@@ -2914,18 +3052,37 @@ class _ChatScreen(Screen):
         self._watch(res["stream"])
 
     def action_next_role(self) -> None:
-        """F6: the open chat's role goes round: none → Tutor → Translator → Proofreader → none."""
-        from .roles import ROLES
-        order = ["", *ROLES]
-        lang = L(self.app)
+        """F6: the open chat's role from a list: none, Tutor, Translator, Proofreader, the user's own helpers, or a
+        new helper made right there. A new chat keeps the choice until its first message."""
+        from .roles import ICONS, ROLES
+        lang, api = L(self.app), self.app.api
+        cur = getattr(self, "_new_role", "") if self.tid is None else api.chat_role(self.tid)["role"]
+        mark = lambda rid: "  ✓" if rid == cur else ""                         # noqa: E731
+        choices = [("-", t("No role", lang) + mark(""))]
+        choices += [(rid, f"{r[1]} {t(r[0], lang)}{mark(rid)}") for rid, r in ROLES.items()]
+        choices += [(h["id"], f"{ICONS.get(h['icon'], '👤')} {escape(h['name'])}{mark(h['id'])}") for h in api.helpers()]
+        choices.append(("+", "＋ " + t("New helper", lang)))
+        self.app.push_screen(ChoiceScreen(t("Role of this chat", lang), choices,
+                                          t("Your own helpers: make, change or delete them in Settings → Chats.", lang)),
+                             self._role_picked)
+
+    def _role_picked(self, rid: str) -> None:
+        from .roles import ICONS, ROLES
+        if not rid:                                       # closed: nothing changes
+            return
+        if rid == "+":
+            self.app.push_screen(HelperScreen(), lambda r: self._role_picked(r["helper"]["id"]) if r and r.get("act") == "save" else None)
+            return
+        lang, api, role = L(self.app), self.app.api, "" if rid == "-" else rid
         if self.tid is None:
-            self._new_role = order[(order.index(getattr(self, "_new_role", "")) + 1) % len(order)]
-            role = self._new_role
+            self._new_role = role
+            self.call_later(self._paint_ideas)
         else:
-            role = order[(order.index(self.app.api.chat_role(self.tid)["role"]) + 1) % len(order)]
-            self.app.api.set_chat_role(self.tid, role)
-        self.app.notify(f"{ROLES[role][1]} {t(ROLES[role][0], lang)}" if role else t("No role", lang),
-                        title=t("Role of this chat", lang), timeout=4)
+            role = api.set_chat_role(self.tid, role).get("role", "")
+        h = None if not role or role in ROLES else next((x for x in api.helpers() if x["id"] == role), None)
+        self.app.notify(f"{ROLES[role][1]} {t(ROLES[role][0], lang)}" if role in ROLES
+                        else f"{ICONS.get(h['icon'], '👤')} {h['name']}" if h else t("No role", lang),
+                        title=t("Role of this chat", lang), timeout=4, markup=False)
 
     def action_next_depth(self) -> None:
         """F5: how long the open chat thinks goes round: Medium → Long → Quick → Medium."""

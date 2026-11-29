@@ -1042,6 +1042,39 @@ details.srcs-s li { margin: 3px 0; overflow-wrap: anywhere; }
 :is(.role-menu, .depth-menu) button[data-a][aria-checked="true"] .r-ic .i { color: var(--text); }
 #instructions { width: 100%; resize: vertical; min-height: 84px; padding: 10px 12px; font: inherit; line-height: 1.45; }
 
+/* your own helpers (1.1.11b16): their group in the role menu, the dialog that makes one, the rows in Settings and the
+   start of a new chat with one */
+.role-menu .fm-list { max-height: min(46vh, 380px); overflow-y: auto; scrollbar-gutter: stable; }
+.role-menu .fm-acts { padding-right: 10px; }       /* the list keeps 10px for its scrollbar: the rows below end at the same edge */
+.role-menu button[data-a]:focus-visible { outline-offset: -2px; }   /* inside the list: a ring outside would be cut off */
+.fm-group, .fm-acts { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.fm-label { padding: 6px 8px 2px; font: 500 11px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.dialog .cc-lbl { font-size: 11px; }
+.hp-form { display: grid; gap: 4px; }
+.hp-form .cc-lbl { margin: 12px 0 0; }
+.hp-form .cc-lbl:first-child { margin-top: 0; }
+.hp-form textarea { height: auto; min-height: 120px; resize: vertical; padding: 10px 12px; font: inherit; line-height: 1.45; }
+.hp-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.hp-left { font: 400 12px/1.4 var(--mono); color: var(--faint); }
+.hp-icons { display: grid; grid-template-columns: repeat(10, 36px); gap: 6px; }
+@media (max-width: 520px) { .hp-icons { grid-template-columns: repeat(auto-fill, 36px); } }
+.hp-icons button { width: 36px; height: 36px; display: grid; place-items: center; border-radius: var(--r1); border: 1px solid transparent; color: var(--muted);
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast); }
+.hp-icons button:hover { background: var(--surface-2); color: var(--text); }
+.hp-icons button[aria-checked="true"] { background: var(--surface-2); border-color: var(--text); color: var(--text); }
+.hp-icons .i { width: 18px; height: 18px; }
+.hp-ex + .hp-ex { margin-top: 4px; }
+.hp-form .sync-err { margin: 0; }
+.hp-form .sync-err:empty + .cc-lbl { margin-top: 8px; }   /* no message: its two grid gaps (4 + 4) make the usual 16 */
+#hp-del { margin-right: auto; }
+.hp-row .grow b .i { margin-right: 10px; }
+.hp-row .grow small { display: block; font: 400 13px/1.45 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-none { margin: 0; font-size: 13px; }
+.start-list.mine button { grid-template-columns: 28px 18px minmax(0, 1fr) 16px; align-items: start; padding-top: 14px; padding-bottom: 14px; }
+.start-list.mine :is(.n, .i, .go) { margin-top: 3px; }
+.start-list.mine .ex { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text);
+  font-size: 15px; line-height: 1.45; white-space: normal; }
+
 /* a picture copied a moment ago, offered in the quick window */
 .copied.pic .cp-pic { margin: 6px 0 8px; }
 .copied.pic .cp-pic img { display: block; max-width: 100%; max-height: 140px; border-radius: var(--r1); border: 1px solid var(--line-2); object-fit: contain; background: var(--bg-2); }

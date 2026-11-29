@@ -1,9 +1,15 @@
-"""The user's own instructions (for every chat) and a role for one chat: Tutor, Translator, Proofreader."""
+"""The user's own instructions (for every chat) and a role for one chat: Tutor, Translator, Proofreader, or one of the
+user's own helpers («My helpers», like GPTs or Gems: a name, an icon, instructions and up to 3 example questions).
+Helpers are made in the window or the terminal and live in the chat database, synced with the chats (store.py)."""
 from __future__ import annotations
 
-from .i18n import LANGS
+from .i18n import LANGS, t
 
 INSTRUCTIONS_LIMIT = 1500
+NAME_LIMIT = 40                  # a helper's name (as long as a folder's)
+EXAMPLE_LIMIT = 200              # one example question
+EXAMPLES = 3                     # example questions a helper may have
+MAX_HELPERS = 30
 
 # id -> (name shown in the app, icon, what the model is told)
 ROLES = {
@@ -23,14 +29,51 @@ ROLES = {
                     "list of the main changes. Don't answer the content of the text and don't rewrite more than needed."),
 }
 
+# The icons a helper may have: the window's own line icons (#i-… in ui/index.html), each with the sign the terminal
+# shows instead (it has no pictures). A new helper starts with the first one.
+ICONS = {"role": "👤", "cap": "🎓", "book": "📖", "globe": "🌐", "edit": "📝", "bulb": "💡", "chat": "💬",
+         "calc": "🧮", "chart": "📊", "code": "💻", "palette": "🎨", "music": "🎵", "camera": "📷", "gamepad": "🎮",
+         "heart": "🧡", "users": "👥", "calendar": "📅", "mail": "📨", "wrench": "🔧", "star": "⭐"}
+
 
 def clean_instructions(text) -> str:
     text = "\n".join(line.rstrip() for line in str(text or "").replace("\r", "").split("\n")).strip()
     return text[:INSTRUCTIONS_LIMIT]
 
 
-def clean_role(role) -> str:
-    return role if role in ROLES else ""
+def _line(text, limit: int) -> str:
+    return " ".join(str(text or "").split())[:limit].strip()
+
+
+def clean_helper(data) -> dict:
+    """A helper as it is kept: a name on one line (up to 40 characters), one of ICONS, instructions (up to 1500) and
+    up to 3 example questions on one line each (up to 200; empty ones are left out). The name may come out empty:
+    the caller refuses that. Used for what the window or the terminal sends and for what comes from another device."""
+    d = data if isinstance(data, dict) else {}
+    ex = d.get("examples")
+    ex = ex.split("\n") if isinstance(ex, str) else ex if isinstance(ex, (list, tuple)) else []
+    return {"name": _line(d.get("name"), NAME_LIMIT),
+            "icon": d.get("icon") if d.get("icon") in ICONS else next(iter(ICONS)),
+            "text": clean_instructions(d.get("text")),
+            "examples": [x for x in (_line(e, EXAMPLE_LIMIT) for e in list(ex)[:20]) if x][:EXAMPLES]}
+
+
+def clean_role(role, helpers=()) -> str:
+    """A built-in role's id, or the id of one of the user's helpers (`helpers`: their ids); anything else: no role."""
+    role = str(role or "")
+    return role if role in ROLES or role in helpers else ""
+
+
+def find(name, helpers: list[dict], lang: str = "en") -> str:
+    """`lanterna ask --role …`: a built-in role by its id or its name (in English or the app's language), or one of
+    the user's helpers by its name (any case) or id. "" = there is none such."""
+    want = " ".join(str(name or "").split()).casefold()
+    if not want:
+        return ""
+    for rid, (label, _, _) in ROLES.items():
+        if want in (rid, label.casefold(), t(label, lang).casefold()):
+            return rid
+    return next((h["id"] for h in helpers if want in (str(h["id"]).casefold(), str(h["name"]).casefold())), "")
 
 
 # How long the model thinks in one chat (the «Thinking» button under the message box, F5 in the terminal):
@@ -51,10 +94,22 @@ def clean_depth(depth) -> str:
     return depth if depth in DEPTHS else ""
 
 
-def system_note(instructions: str, role: str, lang: str = "en") -> str:
-    """What goes at the end of the system prompt ("" = nothing)."""
+def helper_note(helper: dict) -> str:
+    """What the model is told about one of the user's own helpers: its name, and the instructions the user wrote."""
+    head = f"In this chat you are «{helper.get('name') or 'Helper'}», a helper the user made for themselves."
+    text = str(helper.get("text") or "").strip()
+    if not text:
+        return head + " Act as its name says."
+    return head + " Follow the user's instructions for this helper (unless safety says otherwise):\n" + text
+
+
+def system_note(instructions: str, role, lang: str = "en") -> str:
+    """What goes at the end of the system prompt ("" = nothing). role: a built-in role's id, or one of the user's
+    helpers as a dict (store.helper)."""
     out = []
-    if role in ROLES:
+    if isinstance(role, dict):
+        out.append(helper_note(role))
+    elif role in ROLES:
         out.append(ROLES[role][2].format(lang=LANGS.get(lang, "English")))
     if instructions:
         out.append("The user's own instructions for every chat (follow them, unless a role above or safety says "

@@ -165,6 +165,7 @@ class Api:
     def __init__(self, store: Store | None = None, scheduler: bool = True):
         self.settings = Settings.load()
         self.store = store or Store()
+        self._roles_to_store()
         from . import gdrive, github
         self.actions = Actions()
         self._weak_told: set[tuple[int, str]] = set()   # (chat, model): the weak-model line was shown
@@ -1434,21 +1435,66 @@ class Api:
         return True
 
     # ---------------------------------------------------------------- a role for one chat, instructions for all
+    def _roles_to_store(self) -> None:
+        """Up to 1.1.11b15 a chat's role was a setting of this computer; now the chat keeps it (synced, like its
+        folder). Moved once; the setting is left empty."""
+        if not self.settings.chat_roles:
+            return
+        from .roles import ROLES
+        for key, role in self.settings.chat_roles.items():
+            try:
+                tid = int(key)
+            except ValueError:
+                continue
+            if tid > 0 and role in ROLES and self.store.thread(tid) and not self.store.role(tid):
+                self.store.set_role(tid, role)
+        self.settings.chat_roles = {}
+        self.settings.save()
+
     def chat_role(self, tid) -> dict:
-        return {"role": self.settings.chat_roles.get(str(int(tid or 0)), "")}
+        """The chat's role; a helper comes with its name, icon and example questions (a helper deleted meanwhile, on
+        this device or another one, is no role)."""
+        tid = int(tid or 0)
+        role = self.store.role(tid) if tid else ""
+        from .roles import ROLES
+        if not role or role in ROLES:
+            return {"role": role}
+        h = self.store.helper(role)
+        return {"role": h["id"], "name": h["name"], "icon": h["icon"], "examples": h["examples"]} if h else {"role": ""}
 
     def set_chat_role(self, tid, role: str = "") -> dict:
         from .roles import clean_role
-        key = str(int(tid or 0))
-        if key == "0" or not self.store.thread(int(key)):
+        tid = int(tid or 0)
+        if not tid or not self.store.thread(tid):
             return {"ok": False, "error": "no_chat"}
-        role = clean_role(role)
-        if role:
-            self.settings.chat_roles[key] = role
-        else:
-            self.settings.chat_roles.pop(key, None)
-        self.settings.save()
+        role = clean_role(role, {h["id"] for h in self.store.helpers()})
+        if role != self.store.role(tid):
+            self.store.set_role(tid, role)
         return {"ok": True, "role": role}
+
+    # the user's own helpers (Role → My helpers under the message box, Settings → Chats; F6 and Settings in the terminal)
+    def helpers(self) -> list[dict]:
+        return self.store.helpers()
+
+    def save_helper(self, data: dict) -> dict:
+        """Makes a helper (no "id") or changes one. Errors: "name" (none given), "same" (another helper has this
+        name), "many" (the most there may be)."""
+        from .roles import MAX_HELPERS, clean_helper
+        data = data if isinstance(data, dict) else {}
+        hid, h = str(data.get("id") or ""), clean_helper(data)
+        if not h["name"]:
+            return {"ok": False, "error": "name"}
+        mine = self.store.helpers()
+        if any(x["name"].casefold() == h["name"].casefold() and x["id"] != hid for x in mine):
+            return {"ok": False, "error": "same"}
+        if not any(x["id"] == hid for x in mine) and len(mine) >= MAX_HELPERS:
+            return {"ok": False, "error": "many", "max": MAX_HELPERS}
+        hid = self.store.save_helper(hid, **h)
+        return {"ok": True, "helper": self.store.helper(hid), "items": self.store.helpers()}
+
+    def delete_helper(self, hid: str) -> dict:
+        """Deletes a helper (here and, through sync, on the other devices); its chats go on without a role."""
+        return {"ok": self.store.delete_helper(str(hid or "")), "items": self.store.helpers()}
 
     # ---------------------------------------------------------------- how long the model thinks in one chat
     def chat_depth(self, tid) -> dict:
@@ -1468,8 +1514,10 @@ class Api:
         return {"ok": True, "depth": depth}
 
     def _instructions(self, tid: int) -> str:
-        from .roles import system_note
-        note = system_note(self.settings.instructions, self.settings.chat_roles.get(str(int(tid)), ""), self.settings.lang)
+        from .roles import ROLES, system_note
+        role = self.store.role(int(tid))
+        note = system_note(self.settings.instructions, role if role in ROLES else self.store.helper(role) or "",
+                           self.settings.lang)
         if int(tid) < 0:
             note = "\n\n".join(x for x in (note, "This is a private chat: nothing of it is saved after the user leaves it, and you have no memory about the user or their other chats here. Don't offer to remember anything.") if x)
         return note
