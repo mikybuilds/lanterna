@@ -40,7 +40,7 @@ MODES = {"ask": "Ask first", "semi": "Semi-automatic", "full": "Automatic"}
 
 
 def is_beta(version: str = __version__) -> bool:
-    """A test version ("1.1.11b8"): a pre-release, never offered as an update."""
+    """A test version ("1.1.11b8"): a pre-release, offered as an update only to test versions."""
     return bool(re.search(r"\d(a|b|rc)\d+$", version or ""))
 
 
@@ -55,7 +55,7 @@ def settings_map(lang: str = "en") -> str:
 def about(lang: str = "en", window: bool = True, platform: str = sys.platform, version: str = __version__) -> str:
     """Topic "lanterna": what it is, where it runs, installing and updating, the Settings tabs."""
     q = lambda s: _q(s, lang)                                                    # noqa: E731
-    test = ", a test version (beta): a pre-release on the Releases page, never offered as an update" \
+    test = ", a test version (beta): offered as an update only to test versions" \
         if is_beta(version) else ""
     here = ("Windows" if platform == "win32" else "Linux" if platform.startswith("linux") else platform) + \
         (", Lanterna's window app" if window else ", Lanterna's terminal app")
@@ -79,8 +79,8 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         "needs.",
         f"- Updates: Lanterna says when a new version is out ({q('Settings')} → {q('General')} → {q('Updates')}: "
         f"{q('Check for a new version when Lanterna starts')}); "
-        f"{q('Update now')} in that notice installs it, and the chats, settings and keys stay. On Linux it runs "
-        "`pipx upgrade lanterna`.",
+        f"{q('Update now')} in that notice updates it (on Windows only the changed "
+        "files); the chats, settings and keys stay. On Linux it runs `pipx upgrade lanterna`.",
         f"- Local models: {q('Settings')} → {q('General')} → {q('Local models')} (when the mode isn't Cloud) "
         f"suggests the ones that fit this computer, and {q('More models from Hugging Face')} lists any GGUF model "
         "people use now, as on huggingface.co, with a search, each file's size and whether it runs here; Ollama "
@@ -97,7 +97,8 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         "the bottom of that list makes one: a name, an icon, instructions (who it is and how it answers, up to 1500 "
         "characters) and up to 3 example questions, which a new chat with it shows as buttons. Helpers are changed "
         f"or deleted there or in {q('Settings')} → {q('Chats')} → {q('My helpers')}, and they go to the user's other "
-        "computers with sync. In the terminal: F6 (a list), and `lanterna ask --role <its name>`.",
+        "computers with sync. In the terminal: F6 (a list), and `lanterna ask --role <its name>`. A role described "
+        "in a chat becomes a helper by itself.",
         f"- This computer: {here}.",
         f"- {q('Settings')}, tab by tab: {settings_map(lang)}.",
     ])

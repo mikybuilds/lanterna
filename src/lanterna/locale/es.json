@@ -1887,5 +1887,13 @@
  "{p} answered, but not the way it should. The service may have changed or closed; try another one.": "{p} respondió, pero no como debería. Puede que el servicio haya cambiado o cerrado; prueba otro.",
  "{p}% of the disk": "{p} % del disco",
  "{term}: the full-screen app may look wrong. Use a terminal app like GNOME Terminal or Konsole.": "{term}: la app a pantalla completa puede verse mal. Usa una terminal como GNOME Terminal o Konsole.",
- "«{name}» answers in this chat.": "En este chat responde «{name}»."
+ "«{name}» answers in this chat.": "En este chat responde «{name}».",
+ "Lanterna downloads only the files that changed, checks each one, puts them in place and opens again by itself. Your chats, settings and keys stay as they are.": "Lanterna descarga solo los archivos que cambiaron, comprueba cada uno, los pone en su sitio y se abre de nuevo sola. Tus chats, ajustes y claves se quedan como están.",
+ "Lanterna downloads the update, checks it and installs it over this version. Lanterna is installed for all users here, so Windows asks for permission: choose Yes. Then Lanterna opens again. Your chats, settings and keys stay as they are.": "Lanterna descarga la actualización, la comprueba y la instala sobre esta versión. Aquí Lanterna está instalada para todos los usuarios, así que Windows pide permiso: elige Sí. Después Lanterna se abre de nuevo. Tus chats, ajustes y claves se quedan como están.",
+ "Checking which files changed…": "Compruebo qué archivos cambiaron…",
+ "Done. Lanterna opens again…": "Listo. Lanterna se abre de nuevo…",
+ "Windows asks for permission to install: choose Yes. Lanterna will close and open again.": "Windows pide permiso para instalar: elige Sí. Lanterna se cerrará y se abrirá de nuevo.",
+ "Downloading the changed files… {done} of {total} MB": "Descargando los archivos cambiados… {done} de {total} MB",
+ "Saved as your helper «{name}» and picked for this chat.": "Guardado como tu asistente «{name}» y elegido para este chat.",
+ "Your helper «{name}» is changed and picked for this chat.": "Tu asistente «{name}» ha cambiado y está elegido para este chat."
 }

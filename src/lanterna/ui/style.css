@@ -389,7 +389,7 @@ body.busy .chip i { background: var(--flame); }
 .msg.bot .body > * { flex: 0 0 100%; min-width: 0; }
 .msg.bot .body > .meta, .msg.bot .body > .say, .msg.bot .body > .copy-ans, .msg.bot .body > .last-act { flex: 0 0 auto; margin-top: 8px; }
 .msg.bot .body > .meta { flex-shrink: 1; }
-.msg.bot .body > details.sent, .msg.bot .body > .follow { order: 1; }
+.msg.bot .body > details.sent, .msg.bot .body > .follow, .msg.bot .body > .made-helper { order: 1; }
 .msg.bot .meta { margin-right: 8px; font: 400 .8em/1.4 var(--mono); color: var(--faint); overflow-wrap: anywhere; }   /* a long model name wraps in Chrome's side panel */
 .msg.bot .say, .msg.bot .copy-ans { width: 28px; height: 28px; border-radius: var(--r1); display: inline-grid; place-items: center; color: var(--faint);
   transition: color var(--t-fast), background var(--t-fast); }
@@ -413,8 +413,8 @@ body.busy .chip i { background: var(--flame); }
 .cc .btn.small, .ask .btn.small { height: 2.3em; padding: 0 .9em; font-size: .867em; }
 /* "Edit" under your last message, "Retry" and "Second opinion" under the answer: quiet text buttons */
 .user-act { display: flex; justify-content: flex-end; margin-top: -16px; }
-.last-act .btn.ghost, .btn.ghost.last-act { height: 32px; padding: 0 8px; font-size: 13px; color: var(--faint); border-color: transparent; background: none; }
-.last-act .btn.ghost:hover, .btn.ghost.last-act:hover { color: var(--text); background: var(--bg-2); }
+.last-act .btn.ghost, .btn.ghost.last-act, .made-helper .btn.ghost { height: 32px; padding: 0 8px; font-size: 13px; color: var(--faint); border-color: transparent; background: none; }
+.last-act .btn.ghost:hover, .btn.ghost.last-act:hover, .made-helper .btn.ghost:hover { color: var(--text); background: var(--bg-2); }
 .iconbtn { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r1); color: var(--muted); transition: color var(--t-fast), background var(--t-fast); }
 .iconbtn:hover { color: var(--text); background: var(--bg-2); }
 .iconbtn svg { width: 18px; height: 18px; }
@@ -456,6 +456,11 @@ body.quick .chip:not([hidden]) + #q-shot { margin-left: 6px; }
 .row-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .row-field select { max-width: 220px; }
 .chip:not([hidden]) + #save-chat { margin-left: 6px; }
+/* the answer saved a helper from what the user described (helper_save) */
+.made-helper { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: .867em; animation: fade-in var(--t-base) ease backwards; }
+.made-helper > .i { flex: none; width: 1.15em; height: 1.15em; color: var(--faint); }
+.made-helper > span { min-width: 0; }
+.made-helper .btn { flex: none; }
 /* ideas for the next question */
 .follow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .follow .btn { white-space: normal; text-align: left; height: auto; min-height: 30px; padding: 5px 10px; color: var(--muted); animation: rise var(--t-base) var(--ease) backwards; }
@@ -874,6 +879,7 @@ body.quick .under { display: flex; }
   border-radius: var(--r2); background: var(--bg-2); }
 .upd-cmd code { flex: 1; font: 400 13px/1.45 var(--mono); user-select: all; overflow-wrap: anywhere; }
 .upd-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.upd .upd-actions { justify-content: flex-end; }   /* a wrapped line keeps the main button on the right, as in every dialog */
 .update { min-height: 32px; margin: -8px auto 16px; display: flex; gap: 10px; align-items: center; justify-content: center; font-size: 14px; color: var(--muted); }
 .update svg { width: 16px; height: 16px; color: var(--green); }
 
@@ -893,6 +899,7 @@ body.quick .under { display: flex; }
 .sync-open .sync-p { margin: 6px 0 0; display: block; }
 .btn.danger { color: var(--red); }
 .upd-auto { margin: 0 0 14px; line-height: 1.55; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.upd-tx { flex: 1; min-width: 0; }   /* a long phase wraps next to its spinner, not under it */
 .upd-bar { flex-basis: 100%; height: 8px; background: var(--line); overflow: hidden; }
 .upd-bar i { display: block; height: 100%; background: var(--flame); transition: width var(--t-slow) var(--ease); }
 .upd-hand { margin: 0 0 14px; color: var(--muted); }

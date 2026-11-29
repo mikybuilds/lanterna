@@ -1878,5 +1878,13 @@
  "{p} answered, but not the way it should. The service may have changed or closed; try another one.": "{p} hat geantwortet, aber nicht wie erwartet. Der Dienst hat sich vielleicht geändert oder wurde eingestellt; versuch einen anderen.",
  "{p}% of the disk": "{p} % des Laufwerks",
  "{term}: the full-screen app may look wrong. Use a terminal app like GNOME Terminal or Konsole.": "{term}: Die Vollbild-App sieht eventuell falsch aus. Nutze ein Terminal wie GNOME Terminal oder Konsole.",
- "«{name}» answers in this chat.": "In diesem Chat antwortet „{name}“."
+ "«{name}» answers in this chat.": "In diesem Chat antwortet „{name}“.",
+ "Lanterna downloads only the files that changed, checks each one, puts them in place and opens again by itself. Your chats, settings and keys stay as they are.": "Lanterna lädt nur die geänderten Dateien, prüft jede, setzt sie ein und öffnet sich von selbst wieder. Deine Chats, Einstellungen und Schlüssel bleiben, wie sie sind.",
+ "Lanterna downloads the update, checks it and installs it over this version. Lanterna is installed for all users here, so Windows asks for permission: choose Yes. Then Lanterna opens again. Your chats, settings and keys stay as they are.": "Lanterna lädt das Update, prüft es und installiert es über diese Version. Lanterna ist hier für alle Benutzer installiert, darum fragt Windows nach der Erlaubnis: Wähle Ja. Dann öffnet sich Lanterna wieder. Deine Chats, Einstellungen und Schlüssel bleiben, wie sie sind.",
+ "Checking which files changed…": "Prüfe, welche Dateien sich geändert haben…",
+ "Done. Lanterna opens again…": "Fertig. Lanterna öffnet sich wieder…",
+ "Windows asks for permission to install: choose Yes. Lanterna will close and open again.": "Windows fragt nach der Erlaubnis zum Installieren: Wähle Ja. Lanterna schließt sich und öffnet sich wieder.",
+ "Downloading the changed files… {done} of {total} MB": "Lade die geänderten Dateien… {done} von {total} MB",
+ "Saved as your helper «{name}» and picked for this chat.": "Als dein Helfer „{name}“ gespeichert und für diesen Chat gewählt.",
+ "Your helper «{name}» is changed and picked for this chat.": "Dein Helfer „{name}“ ist geändert und für diesen Chat gewählt."
 }

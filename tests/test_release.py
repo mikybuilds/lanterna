@@ -25,7 +25,7 @@ def test_update_check_reads_latest_release_only():
         seen.append((req.method, req.url.path, req.content))
         return httpx.Response(200, json={"tag_name": "v9.0.0"})
 
-    r = updates.check(transport=httpx.MockTransport(h))
+    r = updates.check(transport=httpx.MockTransport(h), tests=False)
     assert r["newer"] and r["latest"] == "9.0.0" and r["url"].startswith(HOMEPAGE)
     assert seen == [("GET", "/repos/" + "/".join(HOMEPAGE.split("/")[-2:]) + "/releases/latest", b"")]
 
@@ -38,7 +38,7 @@ def test_update_check_is_quiet_when_offline_or_unpublished():
         raise httpx.ConnectError("offline")
 
     for h in (missing, offline):
-        r = updates.check(transport=httpx.MockTransport(h))
+        r = updates.check(transport=httpx.MockTransport(h), tests=False)
         assert r["latest"] == "" and r["newer"] is False
 
 
@@ -50,7 +50,7 @@ def test_update_check_reads_notes_and_downloads():
         return httpx.Response(200, json={"tag_name": "v0.2.0", "body": CHANGELOG_BODY, "assets": [
             {"name": "Lanterna-Setup-0.2.0.exe", "browser_download_url": HOMEPAGE + "/releases/download/v0.2.0/Lanterna-Setup-0.2.0.exe"}]})
 
-    r = updates.check(transport=httpx.MockTransport(h))
+    r = updates.check(transport=httpx.MockTransport(h), tests=False)
     assert r["notes"] == ["Update notice", "Faster start"]
     assert updates.release_notes(CHANGELOG_BODY, "0.1.0") == ["Old thing"]
     assert updates.release_notes(CHANGELOG_BODY, "0.1") == []          # whole version only, no prefix match

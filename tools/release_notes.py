@@ -27,6 +27,6 @@ if __name__ == "__main__":
     notes = section(text, version)
     if not notes and any(c.isalpha() for c in version):          # a test version (1.1.6b1): what is not released yet
         body = section(text, "Unreleased")
-        notes = (f"## {version} — test version\n\nFor testing before the release; the app doesn't offer it as an "
-                 "update.\n" + body.split("\n", 1)[1]) if body else ""
+        notes = (f"## {version} — test version\n\nFor testing before the release; Lanterna offers it as an update "
+                 "only to test versions.\n" + body.split("\n", 1)[1]) if body else ""
     sys.stdout.write(notes)

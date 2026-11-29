@@ -84,6 +84,6 @@ def test_check_reads_the_api_address():
     data = {"tag_name": "v9.9.9", "body": "## 9.9.9 — x\n\n**Fixed**\n- **Bold title:** text with `code` and [a link](https://x)\n",
             "assets": [{"name": NAME, "browser_download_url": f"{HOMEPAGE}/releases/download/v9.9.9/{NAME}", "url": API,
                         "digest": "sha256:" + "0" * 64}]}
-    info = updates.check(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data)))
+    info = updates.check(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data)), tests=False)
     assert info["api_assets"] == {NAME: API}
     assert info["notes"] == ["Bold title: text with code and a link"]

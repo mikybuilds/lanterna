@@ -1887,5 +1887,13 @@
  "{p} answered, but not the way it should. The service may have changed or closed; try another one.": "{p} a répondu, mais pas comme prévu. Le service a peut-être changé ou fermé ; essaies-en un autre.",
  "{p}% of the disk": "{p} % du disque",
  "{term}: the full-screen app may look wrong. Use a terminal app like GNOME Terminal or Konsole.": "{term} : l'app plein écran peut mal s'afficher. Utilise un terminal comme GNOME Terminal ou Konsole.",
- "«{name}» answers in this chat.": "Dans ce chat, c'est « {name} » qui répond."
+ "«{name}» answers in this chat.": "Dans ce chat, c'est « {name} » qui répond.",
+ "Lanterna downloads only the files that changed, checks each one, puts them in place and opens again by itself. Your chats, settings and keys stay as they are.": "Lanterna télécharge seulement les fichiers modifiés, vérifie chacun, les met en place et se rouvre toute seule. Tes discussions, réglages et clés restent tels quels.",
+ "Lanterna downloads the update, checks it and installs it over this version. Lanterna is installed for all users here, so Windows asks for permission: choose Yes. Then Lanterna opens again. Your chats, settings and keys stay as they are.": "Lanterna télécharge la mise à jour, la vérifie et l'installe par-dessus cette version. Ici, Lanterna est installée pour tous les utilisateurs, donc Windows demande l'autorisation : choisis Oui. Ensuite Lanterna se rouvre. Tes discussions, réglages et clés restent tels quels.",
+ "Checking which files changed…": "Je vérifie quels fichiers ont changé…",
+ "Done. Lanterna opens again…": "C'est fait. Lanterna se rouvre…",
+ "Windows asks for permission to install: choose Yes. Lanterna will close and open again.": "Windows demande l'autorisation d'installer : choisis Oui. Lanterna va se fermer et se rouvrir.",
+ "Downloading the changed files… {done} of {total} MB": "Téléchargement des fichiers modifiés… {done} sur {total} Mo",
+ "Saved as your helper «{name}» and picked for this chat.": "Enregistré comme ton assistant « {name} » et choisi pour cette discussion.",
+ "Your helper «{name}» is changed and picked for this chat.": "Ton assistant « {name} » est modifié et choisi pour cette discussion."
 }

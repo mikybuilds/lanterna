@@ -1947,5 +1947,13 @@
  "{p} answered, but not the way it should. The service may have changed or closed; try another one.": "{p} odpowiedział, ale nie tak, jak powinien. Usługa mogła się zmienić albo zostać zamknięta; spróbuj innej.",
  "{p}% of the disk": "{p}% dysku",
  "{term}: the full-screen app may look wrong. Use a terminal app like GNOME Terminal or Konsole.": "{term}: aplikacja pełnoekranowa może wyglądać źle. Użyj terminala, np. GNOME Terminal lub Konsole.",
- "«{name}» answers in this chat.": "W tym czacie odpowiada „{name}”."
+ "«{name}» answers in this chat.": "W tym czacie odpowiada „{name}”.",
+ "Lanterna downloads only the files that changed, checks each one, puts them in place and opens again by itself. Your chats, settings and keys stay as they are.": "Lanterna pobierze tylko zmienione pliki, sprawdzi każdy, wstawi je na miejsce i sama otworzy się ponownie. Twoje czaty, ustawienia i klucze zostaną bez zmian.",
+ "Lanterna downloads the update, checks it and installs it over this version. Lanterna is installed for all users here, so Windows asks for permission: choose Yes. Then Lanterna opens again. Your chats, settings and keys stay as they are.": "Lanterna pobierze aktualizację, sprawdzi ją i zainstaluje na tę wersję. Tutaj Lanterna jest zainstalowana dla wszystkich użytkowników, więc Windows poprosi o zgodę: wybierz Tak. Potem Lanterna otworzy się ponownie. Twoje czaty, ustawienia i klucze zostaną bez zmian.",
+ "Checking which files changed…": "Sprawdzam, które pliki się zmieniły…",
+ "Done. Lanterna opens again…": "Gotowe. Lanterna otwiera się ponownie…",
+ "Windows asks for permission to install: choose Yes. Lanterna will close and open again.": "Windows prosi o zgodę na instalację: wybierz Tak. Lanterna zamknie się i otworzy ponownie.",
+ "Downloading the changed files… {done} of {total} MB": "Pobieram zmienione pliki… {done} z {total} MB",
+ "Saved as your helper «{name}» and picked for this chat.": "Zapisano jako twojego pomocnika „{name}” i wybrano dla tego czatu.",
+ "Your helper «{name}» is changed and picked for this chat.": "Twój pomocnik „{name}” jest zmieniony i wybrany dla tego czatu."
 }
