@@ -1682,9 +1682,15 @@ class Api:
         from . import speech
         if engine == "piper":
             out = []
-            for sid in self._piper.speakers(lang):
-                uk, latin, gender = speech.SPEAKERS.get(sid, ("", sid.replace("_", " ").title(), ""))
-                out.append({"id": sid, "name": uk if uk and self.settings.lang == "uk" else latin, "gender": gender})
+            for cid in self._piper.choices(lang):
+                key, _, who = cid.partition("#")
+                name, gender, mood = speech.voice_label(key, who, self.settings.lang == "uk")
+                out.append({"id": cid, "name": name + (" · " + t(mood, self.settings.lang) if mood else ""),
+                            "gender": gender, "quality": speech.CATALOG[key][4]})
+            names = [c["name"] for c in out]
+            for c in out:                    # Mykyta of the set and Mykyta on his own: the clearer one says so
+                if names.count(c["name"]) > 1 and c["quality"] == "high":
+                    c["name"] += " · " + t("high quality", self.settings.lang)
             return out
         if engine == "system":
             out = []
@@ -1697,7 +1703,10 @@ class Api:
 
     def _tts_voice(self, engine: str, lang: str) -> str:
         """The voice the user picked for this engine and language, while it is still there ("" = the first)."""
+        from . import speech
         v = (self.settings.tts_voices or {}).get(f"{engine}:{lang}", "")
+        if engine == "piper" and v and "#" not in v and v not in speech.CATALOG:     # 1.1.11b19 kept the person only
+            v = f"{speech.default_key(lang)}#{v}"
         return v if v and any(c["id"] == v for c in self._tts_choices(engine, lang)) else ""
 
     def tts_voices(self) -> list[dict]:
@@ -1706,7 +1715,7 @@ class Api:
         from . import speech
         engine = self.settings.tts
         if engine == "piper":
-            langs = [lg for lg in speech.VOICES if self._piper.has_voice(lg)]
+            langs = [lg for lg in speech.CATALOG_LANGS if self._piper.has_voice(lg)]
         elif engine == "system":
             langs = sorted({c.split("-")[0].lower() for _n, c in speech.windows_voices()})
         else:
@@ -1727,6 +1736,48 @@ class Api:
             self.settings.save()
         return self.tts_status()
 
+    def tts_catalog(self) -> dict:
+        """Settings → Reading aloud → More voices: every Piper voice Lanterna offers, with what is downloaded.
+        {"voices": [{"key", "lang", "name", "gender", "quality", "mb", "installed", "own", "people"}], "langs",
+        "piper": the download's state}. A set of people has its people instead of one name and gender."""
+        from . import speech
+        ui, cyr = self.settings.lang, self.settings.lang == "uk"
+        rows = []
+        for key, row in speech.CATALOG.items():
+            people = []
+            for who in row[9]:
+                name, gender, mood = speech.voice_label(key, who, cyr)
+                people.append({"id": who, "name": name + (" · " + t(mood, ui) if mood else ""), "gender": gender})
+            name, gender, _mood = speech.voice_label(key, "", cyr)
+            if people:
+                name = ", ".join(p["name"] for p in people) if len(people) <= 4 else speech.set_label(key)
+                gender = ""
+            rows.append({"key": key, "lang": row[1], "name": name, "gender": gender, "quality": row[4],
+                         "mb": round((row[6] + row[8]) / 1e6), "installed": self._piper.installed(key),
+                         "own": key == speech.default_key(row[1]), "people": people})
+        langs = sorted(speech.CATALOG_LANGS, key=lambda lg: lg != ui)
+        return {"voices": rows, "langs": langs, "piper": self._piper.status(ui)}
+
+    def tts_get(self, key: str) -> dict:
+        """Downloads one more Piper voice (and Piper itself when it isn't here yet)."""
+        self._piper.get(str(key or ""))
+        return self.tts_catalog()
+
+    def tts_delete(self, key: str) -> dict:
+        """Deletes a downloaded Piper voice; reading then uses another voice of that language."""
+        self._piper.remove(str(key or ""))
+        return self.tts_catalog()
+
+    def tts_sample(self, key: str, person: str = "") -> dict:
+        """A short sample of a voice from Piper's own page, to hear it before downloading it."""
+        import base64
+
+        from . import speech
+        try:
+            return {"ok": True, "mp3": base64.b64encode(speech.sample(str(key or ""), str(person or ""))).decode()}
+        except speech.SpeechError as e:
+            return {"ok": False, "error": e.kind}
+
     def tts_setup(self) -> dict:
         """Settings → Reading aloud → Download: Piper and the voice for the interface language (pinned, checked)."""
         return self._piper.setup(self.settings.lang)
@@ -1738,6 +1789,8 @@ class Api:
         """The language to read words in: the text's own when a voice for it is here (has(lang)), else the window's."""
         from . import speech
         lang = speech.text_lang(words, self.settings.lang)
+        if lang == "ru" and not has("ru"):              # no Russian voice: a Ukrainian one reads Cyrillic best
+            lang = "uk"
         return lang if lang == self.settings.lang or has(lang) else self.settings.lang
 
     def tts_say(self, text: str) -> dict:

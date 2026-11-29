@@ -104,6 +104,8 @@ def test_no_unexpected_domains_in_sources():
                "registry.ollama.ai",
                # local voice input: whisper.cpp models (pinned files, checked by SHA-256)
                "huggingface.co",
+               # Settings → More voices: Piper's own short samples, fetched only when Listen is pressed
+               "rhasspy.github.io",
                # optional Google sign-in and sync to the user's own Drive (hidden app folder)
                "accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com",
                # ready-made MCP servers: where to get Node.js or uv (links the user opens, never fetched)
