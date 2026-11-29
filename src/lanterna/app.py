@@ -1562,6 +1562,12 @@ class Api:
     def tts_setup_cancel(self) -> None:
         self._piper.cancel()
 
+    def _voice_lang(self, words: str, has) -> str:
+        """The language to read words in: the text's own when a voice for it is here (has(lang)), else the window's."""
+        from . import speech
+        lang = speech.text_lang(words, self.settings.lang)
+        return lang if lang == self.settings.lang or has(lang) else self.settings.lang
+
     def tts_say(self, text: str) -> dict:
         """The window's 🔊: the answer as WAV (base64) for the page to play — Windows' voices or Piper."""
         import base64
@@ -1572,12 +1578,14 @@ class Api:
             return {"ok": False, "error": "empty"}
         try:
             if self.settings.tts == "piper":
-                wav = self._piper.say(words, self.settings.lang)
+                wav = self._piper.say(words, self._voice_lang(words, self._piper.has_voice))
             elif self.settings.tts == "system":
-                wav = speech.windows_say(words, self.settings.lang)
+                wav = speech.windows_say(words, self._voice_lang(words, speech.has_windows_voice))
             else:
                 return {"ok": False, "error": "off"}
         except speech.SpeechError as e:
+            if e.kind == "platform":          # the page reads it with the browser's voices, in the text's language
+                return {"ok": False, "error": e.kind, "lang": speech.text_lang(words, self.settings.lang)}
             return {"ok": False, "error": e.kind}
         return {"ok": True, "wav": base64.b64encode(wav).decode()}
 
@@ -1591,11 +1599,11 @@ class Api:
             return {"ok": False, "error": "off" if words else "empty"}
         try:
             if self.settings.tts == "piper":
-                speech.play(self._piper.say(words, self.settings.lang))
+                speech.play(self._piper.say(words, self._voice_lang(words, self._piper.has_voice)))
             elif sys.platform == "win32":
-                speech.play(speech.windows_say(words, self.settings.lang))
+                speech.play(speech.windows_say(words, self._voice_lang(words, speech.has_windows_voice)))
             else:
-                speech.system_say(words, self.settings.lang)
+                speech.system_say(words, speech.text_lang(words, self.settings.lang))
         except speech.SpeechError as e:
             return {"ok": False, "error": e.kind}
         return {"ok": True}
