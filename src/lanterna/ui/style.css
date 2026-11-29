@@ -117,6 +117,8 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .field { width: 100%; height: 40px; padding: 0 12px; border-radius: var(--r1); border: 1px solid var(--edge); background: var(--surface);
   outline: none; transition: border-color var(--t-fast); }
 .field:focus { border-color: var(--text); }
+.field[aria-invalid="true"] { border-color: var(--red); }           /* the edge is a field's focus sign: */
+.field[aria-invalid="true"]:focus { outline: 1px solid var(--red); outline-offset: 0; }   /* 2px red while focused */
 .field::placeholder { color: var(--faint); }
 .badge { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--r1); border: 1px solid var(--line-2);
   font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
@@ -424,7 +426,7 @@ body.busy .chip i { background: var(--flame); }
 .task-when { display: flex; gap: 8px; flex-wrap: wrap; }
 .task-when .field { flex: 1 1 140px; }
 .task-form .btn { align-self: flex-start; }
-.mcp-row { align-items: flex-start; }
+.row.mcp-row { align-items: flex-start; }
 .mcp-row small { overflow-wrap: anywhere; }
 .mcp-tools { margin-top: 6px; }
 .mcp-sub { margin: 16px 0 4px; font-weight: 600; font-size: 14px; }
@@ -434,7 +436,8 @@ body.busy .chip i { background: var(--flame); }
 .mcp-added .i { width: 16px; height: 16px; color: var(--green); }
 .mcp-warn { color: var(--amber); }
 .mcp-tools > summary { cursor: pointer; font-size: 13px; }
-.mcp-tools .check small { font-family: inherit; font-size: 13px; }
+.row .grow .mcp-tools .check small { font-family: inherit; font-size: 13px; line-height: 1.45; }
+.mcp-home { margin: 8px 0 4px; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .mcp-risk ul { margin: 8px 0 4px; padding-left: 20px; line-height: 1.5; }
 .mcp-risk li { margin: 6px 0; }
 .mcp-risk pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -680,6 +683,7 @@ body.quick .under { display: flex; }
 /* ---------------------------------------------------------------- dialogs */
 .veil { position: fixed; inset: 0; background: var(--veil); display: grid; place-items: center; padding: 24px; z-index: 10; animation: fade var(--t-base) ease; }
 @keyframes fade { from { opacity: 0; } }
+.dialog:focus-visible { outline: none; }             /* the dialog itself is no control: only its name is said */
 .dialog { width: 100%; max-width: 560px; max-height: calc(100vh - 48px); overflow: auto; background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r2);
   box-shadow: var(--pop); animation: dlg-in var(--t-base) var(--ease) backwards; }
 @keyframes dlg-in { from { opacity: 0; transform: translateY(8px); } }
@@ -847,6 +851,8 @@ body.quick .under { display: flex; }
 .hf-go { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; cursor: pointer; }
 .check input { flex: none; margin: 2px 0 0; accent-color: var(--text); width: 16px; height: 16px; }
+.check:has(input:disabled) { cursor: default; }
+.check input:disabled { opacity: .45; }
 .check b { font-weight: 500; }
 .check small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
 .picks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
@@ -1074,8 +1080,7 @@ body.private .newpriv { border-color: var(--text); color: var(--text); backgroun
 .cn-card { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: var(--r2); border: 1px solid var(--line-2); min-width: 0;
   transition: background var(--t-fast), border-color var(--t-fast), opacity var(--t-fast); }
 .cn-card:hover { background: var(--surface-2); border-color: var(--edge); }
-.cn-card.closed { opacity: .7; cursor: pointer; }
-.cn-card.closed:hover { opacity: 1; }
+.cn-card.closed { cursor: pointer; }
 /* a service's logo or letter on a neutral tile: no brand colours behind it */
 .cn-logo { flex: 0 0 auto; width: 40px; height: 40px; border-radius: var(--r1); display: grid; place-items: center; font: 600 18px/1 var(--font);
   color: var(--text); background: var(--bg-2); border: 1px solid var(--line); }
@@ -1083,6 +1088,7 @@ body.private .newpriv { border-color: var(--text); color: var(--text); backgroun
 .cn-txt b { font-weight: 600; display: block; overflow-wrap: anywhere; }
 .cn-txt small { font-size: 13px; line-height: 1.45; }
 .cn-about { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cn-card.closed .cn-about { -webkit-line-clamp: 3; }  /* beside its badge: the name of what to use instead must show */
 .cn-ok { display: inline-flex; vertical-align: -2px; margin-left: 2px; }
 .cn-ok .i { width: 14px; height: 14px; color: var(--muted); }
 .cn-add { flex: 0 0 auto; width: 32px; height: 32px; border-radius: var(--r1); display: grid; place-items: center; background: var(--surface); border: 1px solid var(--line-2);

@@ -1724,6 +1724,33 @@ class Api:
             return {"ok": False, "error": f"{e.__class__.__name__}: {e}"}
         return {"ok": True, "id": sid, **self.connectors()}
 
+    def connector_add_home(self, address: str, token: str) -> dict:
+        """Connectors → Home Assistant: its address and a long-lived token the user made in it. Both are checked
+        first; then its own MCP server is added. Every change in the home asks (mcp.reads_only)."""
+        from . import connectors, mcp
+        if not self.mcp.cfg["enabled"]:
+            return {"ok": False, "error": "off"}
+        try:
+            base, url = connectors.home_address(address)
+        except ValueError:
+            return {"ok": False, "error": "address"}
+        token = " ".join(str(token or "").split())
+        if token.lower().startswith("bearer "):
+            token = token[7:].strip()
+        if not token:
+            return {"ok": False, "error": "token"}
+        why = connectors.home_check(base, url, token)
+        if why:
+            return {"ok": False, "error": why}
+        try:
+            sid = self.mcp.add("Home Assistant", "http", url, headers={"Authorization": "Bearer " + token},
+                               catalog="home-assistant", home=True)
+        except mcp.McpError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:                                # noqa: BLE001  (secure store unavailable)
+            return {"ok": False, "error": f"{e.__class__.__name__}: {e}"}
+        return {"ok": True, "id": sid, **self.connectors()}
+
     def connector_add_entry(self, entry: dict, values: dict | None = None) -> dict:
         """Adds a server found in the public registry. A web one: Lanterna asks it how to sign in (browser sign-in,
         none, or a key the user gives); a program: npx / uvx with the values it needs (kept in the vault)."""
@@ -3220,6 +3247,8 @@ def card_text(kind: str, d: dict, lang: str) -> str:
     elif kind == "mcp_call":
         lines.append(t("MCP server: {s}", lang, s=d.get("server", "")) + " · " +
                      t("a web address" if d.get("kind") == "http" else "a program on this computer", lang))
+        if d.get("home"):
+            lines.append(t("This changes something in your home.", lang))
         lines.append(t("What goes to the server:", lang))
     elif kind in ("write_new", "pc_write") and d.get("doc"):
         lines.append(t("a LibreOffice document (headings, lists and bold become real formatting)" if d["doc"] == "odt"

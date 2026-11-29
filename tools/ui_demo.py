@@ -413,6 +413,10 @@ class Demo:
                 {"provider": "gemini", "service": "Google Gemini", "model": "gemini-2.5-flash", "used": 250, "refused": 3,
                  "limit": 250, "left": [], "resting": 5 * HOUR, "at": 0}]
 
+    def connector_add_home(self, address: str, token: str) -> dict:
+        """Connectors → Home Assistant: the demo has no home, so it answers like a real one without its MCP server."""
+        return {"ok": False, "error": "mcp_off"}
+
     def limit_now(self) -> dict:
         return {"label": MODEL, "used": 212, "limit": 1000, "left": 788, "reset_in": 9 * HOUR, "approx": False,
                 "period": "day"}

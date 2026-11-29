@@ -2733,20 +2733,59 @@ function windowKeys() {
 }
 
 // ---------------------------------------------------------------- dialogs
+// the same element after its page drew itself again: its tag and its data-… attributes, and which of the elements
+// that have them it was (a service in the popular row has the same + in its category too); null when it has none
+function spotOf(el, root = document) {
+  const d = el && el.attributes ? [...el.attributes].filter(a => a.name.startsWith("data-")) : [];
+  if (!d.length) return null;
+  const key = el.tagName.toLowerCase() + d.map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
+  return { key, nth: [...root.querySelectorAll(key)].indexOf(el) };
+}
+function spotAgain(spot, root = document) {
+  if (!spot) return null;
+  const all = root.querySelectorAll(spot.key);
+  return all[spot.nth] || all[0] || null;
+}
+
 function dialog(title, html, onClose) {
-  const v = h(`<div class="veil"><div class="dialog" role="dialog" aria-label="${esc(title)}"><header><h2>${esc(title)}</h2><button aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">${icon("x")}</button></header>${html}</div></div>`);
+  const v = h(`<div class="veil"><div class="dialog" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(title)}"><header><h2>${esc(title)}</h2><button aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">${icon("x")}</button></header>${html}</div></div>`);
+  const before = document.activeElement, spot = spotOf(before);   // where the focus goes back to
+  let gone = false;
+  const done = () => {                                   // however it goes (×, Escape, d.remove()): keys and focus back
+    if (gone) return;
+    gone = true;
+    document.removeEventListener("keydown", keys);
+    const back = before && before.isConnected ? before : spotAgain(spot);   // or its new copy
+    if (back && back.focus && !v.contains(back)) back.focus();
+  };
+  const remove = v.remove.bind(v);
+  v.remove = () => { done(); remove(); };
   const close = () => {                                  // it sinks away for a moment, then it is gone
     if (v.classList.contains("closing")) return;
-    document.removeEventListener("keydown", esc_);
     v.classList.add("closing");
-    setTimeout(() => v.remove(), CALM.matches ? 0 : 190);
+    done();
+    setTimeout(remove, CALM.matches ? 0 : 190);
     onClose && onClose();
   };
-  const esc_ = e => { if (e.key === "Escape") close(); };
+  const keys = e => {                                    // only the dialog on top answers
+    if (v !== [...document.querySelectorAll(".veil:not(.closing)")].pop()) return;
+    if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close(); return; }
+    if (e.key !== "Tab") return;                         // Tab goes round inside it, never to the window behind
+    const f = [...v.querySelectorAll("button, [href], input, select, textarea, summary, [tabindex]:not([tabindex='-1'])")]
+      .filter(x => !x.disabled && x.getClientRects().length);
+    if (!f.length) return;
+    const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && (i === -1 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }
+  };
   v.onclick = e => { if (e.target === v) close(); };
   v.querySelector("header button").onclick = close;
-  document.addEventListener("keydown", esc_);
+  v.close = close;
+  document.addEventListener("keydown", keys);
   document.body.append(v);
+  // the dialog itself takes the focus (a screen reader says its name), unless it focused a field of its own;
+  // Tab then goes to its first control, so Enter never presses a button by surprise
+  setTimeout(() => { if (!gone && !v.contains(document.activeElement)) v.querySelector(".dialog").focus(); }, 0);
   return v;
 }
 
@@ -3161,8 +3200,9 @@ function openSettings() {
       const state = !s.on ? t("Off") : s.state === "ready" ? t("{n} tools", { n: s.tools.length })
         : s.state === "error" ? t("Didn't start: {error}", { error: s.error }) : t("Starting…");
       const tools = s.on && s.tools.length ? `<details class="mcp-tools"><summary class="faint">${esc(t("Tools: tick the ones that may run without asking"))}</summary>
-        ${s.tools.map(x => `<label class="check"><input type="checkbox" data-allow="${esc(s.id)}" value="${esc(x.name)}" ${s.allow.includes(x.name) ? "checked" : ""}>
-          <span><b>${esc(x.name)}</b>${x.description ? `<small>${esc(x.description)}</small>` : ""}</span></label>`).join("")}</details>` : "";
+        ${s.home ? `<p class="mcp-home">${esc(t("Tools that change something in your home always ask first. Only the ones that just look can run without asking."))}</p>` : ""}
+        ${s.tools.map(x => { const asks = s.home && !x.reads; return `<label class="check"${asks ? ` title="${esc(t("It changes something in your home: Lanterna asks every time."))}"` : ""}><input type="checkbox" data-allow="${esc(s.id)}" value="${esc(x.name)}" ${s.allow.includes(x.name) ? "checked" : ""} ${asks ? "disabled" : ""}>
+          <span><b>${esc(x.name)}</b>${x.description ? `<small>${esc(x.description)}</small>` : ""}</span></label>`; }).join("")}</details>` : "";
       const pin = s.unpinned ? `<small class="plain mcp-warn">${esc(t("No version fixed: each start may run newer code that nobody checked. Add @version to the package to fix it."))}</small>`
         : s.preset && s.version ? `<small class="plain faint">${esc(t("Version {v}", { v: s.version }))}</small>` : "";
       const newer = s.newer ? `<button class="btn ghost small" data-newer="${esc(s.id)}">${esc(t("Update to {v}", { v: s.newer }))}</button>` : "";
@@ -3316,7 +3356,7 @@ function openSettings() {
 // ---------------------------------------------------------------- MCP: the risk window and the "add this?" check
 // ---------------------------------------------------------------- Connectors: Yours · Browse (a directory, like Claude's)
 let connTab = "browse";
-const CONN_POPULAR = ["mail", "gdrive-builtin", "notion", "github-builtin", "canva", "atlassian", "linear", "asana",
+const CONN_POPULAR = ["mail", "gdrive-builtin", "notion", "github-builtin", "home-assistant", "canva", "atlassian", "linear", "asana",
   "dropbox", "zapier", "airtable", "miro", "clickup", "stripe", "supabase", "vercel"];
 
 const LOGO_ALIAS = { gdrive: "gdrive-builtin", github: "github-builtin" };
@@ -3357,18 +3397,20 @@ function openConnectors(tab) {
 
   // the catalog comes in English: descriptions (and the names of the built-in ones) in the window's language
   const local = r => { (r.catalog || []).forEach(c => { if (c.builtin) c.name = t(c.name); if (c.about) c.about = t(c.about); }); return r; };
-  const load = async () => { C = local(await api.connectors()); return C; };
+  let raw = "";                                         // the last answer as it came: a refresh draws again only if it changed
+  const load = async () => { const r = await api.connectors(); raw = JSON.stringify(r); C = local(r); return C; };
+  const keyOf = el => el && body.contains(el) ? spotOf(el, body) : null;   // the same card or button after a new drawing
   const mcpOn = fn => C.mcp.enabled ? fn() : mcpRisks(async () => { await api.mcp_enable(true); await load(); fn(); });
   const settingsAt = () => { v.remove(); setTab = "pc"; openSettings(); };
 
   const card = c => {
-    const closed = c.auth === "closed";
+    const closed = c.auth === "closed", alt = closed && c.instead && C.catalog.find(x => x.id === c.instead);
     const right = closed ? `<span class="cn-badge">${t("Unavailable")}</span>`
       : c.added ? `<span class="cn-badge on">${t("Added")}</span>`     // a word: the tick after a name means "official"
       : `<button class="cn-add" data-add="${esc(c.id)}" title="${esc(t("Add"))}" aria-label="${esc(t("Add"))} ${esc(c.name)}">${icon("plus")}</button>`;
-    return `<div class="cn-card${closed ? " closed" : ""}" data-c="${esc(c.id)}">${connLogo(c.name, c.id)}
+    return `<div class="cn-card${closed ? " closed" : ""}" data-c="${esc(c.id)}"${closed ? ' role="button" tabindex="0"' : ""}>${connLogo(c.name, c.id)}
       <div class="cn-txt"><b>${esc(c.name)}${c.official && !closed ? `&nbsp;<span class="cn-ok" title="${esc(t("Made by the service itself"))}">${icon("check")}</span>` : ""}</b>
-        <small class="cn-about">${esc(closed ? t(c.why) : c.about)}</small>
+        <small class="cn-about">${esc(alt ? t("Use {name} instead.", { name: alt.name }) : closed ? t(c.why) : c.about)}</small>
         <small class="faint">${esc(t("Made by {who}", { who: c.by }))}</small></div>${right}</div>`;
   };
   const regCard = (e, i) => `<div class="cn-card reg" data-r="${i}">${connLogo(e.name)}
@@ -3424,7 +3466,10 @@ function openConnectors(tab) {
     const ask = $("#cn-ask", body);
     if (ask) ask.onclick = () => { v.remove(); askLanterna(t("I want you to work with {q}. How can I connect it to you? If there is no connector, suggest another way.", { q: query })); };
     body.querySelectorAll("[data-add]").forEach(b => b.onclick = e => { e.stopPropagation(); add(C.catalog.find(c => c.id === b.dataset.add)); });
-    body.querySelectorAll(".cn-card.closed").forEach(el => el.onclick = () => whyClosed(C.catalog.find(c => c.id === el.dataset.c)));
+    body.querySelectorAll(".cn-card.closed").forEach(el => {
+      el.onclick = () => whyClosed(C.catalog.find(c => c.id === el.dataset.c));
+      el.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.onclick(); } };
+    });
     body.querySelectorAll("[data-radd]").forEach(b => b.onclick = e => { e.stopPropagation(); addEntry(reg.items[+b.dataset.radd]); });
   }
 
@@ -3495,18 +3540,32 @@ function openConnectors(tab) {
 
   function paint() {
     if (!alive || !C) return;
+    const f = document.activeElement, at = keyOf(f);     // the keyboard stays where it was
     head.querySelectorAll("[data-ct]").forEach(b => b.classList.toggle("on", b.dataset.ct === connTab));
     if (connTab === "yours") paintYours(); else paintBrowse();
+    if (at && !body.contains(f)) {                       // gone from this tab (an added service is in Yours): the tab itself
+      const g = spotAgain(at, body) || head.querySelector(`[data-ct="${connTab}"]`);
+      if (g) g.focus();
+    }
+    later();
+  }
+  function later() {
     clearTimeout(timer);
     const busy = C.mcp.servers.some(s => s.signing || s.state === "starting");
     timer = setTimeout(refresh, busy ? 1200 : 4000);
   }
-  async function refresh() { if (!alive) return; await load(); paint(); }
+  async function refresh() {                             // an answer that didn't come keeps the page and tries again
+    if (!alive) return;
+    const was = raw;
+    try { await load(); } catch (e) { return later(); }
+    if (raw !== was) paint(); else later();
+  }
 
   function add(c) {
     if (!c) return;
     if (c.builtin === "mail") return openMail(refresh);
     if (c.builtin) return settingsAt();
+    if (c.auth === "home") return mcpOn(() => homeDialog(c));
     mcpOn(async () => {
       const r = await api.connector_add(c.id);
       if (!r.ok) return toast(t(r.error === "off" ? "MCP servers are off." : r.error));
@@ -3514,6 +3573,51 @@ function openConnectors(tab) {
       if (c.auth === "oauth") toast(t("A sign-in page for {name} opened in your browser. Sign in there and come back.", { name: c.name }));
       connTab = "yours"; paint();
     });
+  }
+
+  // Home Assistant: its address at home and a token made in it; Lanterna checks both before adding it
+  function homeDialog(c) {
+    const d = dialog(t("Connect Home Assistant"), `<section class="mcp-risk">
+      <ol class="keysteps">
+        <li>${esc(t("In Home Assistant: Settings → Devices & services → Add integration → «Model Context Protocol Server»."))}</li>
+        <li>${esc(t("Settings → Voice assistants → Expose: tick the devices Lanterna may see and control."))}</li>
+        <li>${esc(t("Your profile → Security → Long-lived access tokens → Create token. Copy it here."))}</li></ol>
+      <label class="cn-field"><b>${esc(t("Address of Home Assistant"))}</b><input class="field" id="ha-a" type="text" value="http://homeassistant.local:8123" autocomplete="off" spellcheck="false"></label>
+      <label class="cn-field"><b>${esc(t("Token"))}</b><input class="field" id="ha-t" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="muted">${esc(t("The token is kept in the system's secure store. Lanterna asks before every change in your home."))}</p>
+      <p class="sync-err" id="ha-err" role="alert"></p>
+      <div class="dlg-btns"><button class="btn ghost small" id="ha-no">${t("Cancel")}</button><button class="btn primary small" id="ha-ok">${t("Connect")}</button></div></section>`);
+    const addr = $("#ha-a", d), tok = $("#ha-t", d), err = $("#ha-err", d);
+    const errs = { address: "Type the address of your Home Assistant, like http://homeassistant.local:8123 or http://192.168.1.20:8123. Plain http works only inside your home network.",
+      token: "Home Assistant didn't accept the token. Make a new long-lived access token and paste all of it.",
+      mcp_off: "Home Assistant answers, but its MCP server is off. Add the «Model Context Protocol Server» integration (step 1) and try again.",
+      down: "Home Assistant didn't answer at this address. Check that this computer is on the same network and the address is right." };
+    const ok = $("#ha-ok", d);
+    const fail = (text, field) => {                      // the field it is about gets the red edge and is read with it
+      err.textContent = text;
+      if (!field) return;
+      field.setAttribute("aria-invalid", "true"); field.setAttribute("aria-describedby", "ha-err"); field.focus();
+    };
+    const fresh = f => { f.removeAttribute("aria-invalid"); f.removeAttribute("aria-describedby"); };
+    const go = async () => {
+      if (ok.disabled) return;
+      [addr, tok].forEach(fresh);
+      if (!addr.value.trim()) return fail(t(errs.address), addr);
+      if (!tok.value.trim()) return fail(t("Paste the long-lived access token you made in Home Assistant (step 3)."), tok);
+      ok.disabled = true; err.textContent = "";
+      const r = await api.connector_add_home(addr.value.trim(), tok.value);
+      ok.disabled = false;
+      if (!r.ok) return fail(t(errs[r.error] || (r.error === "off" ? "MCP servers are off." : r.message || r.error)),
+        r.error === "address" || r.error === "down" ? addr : r.error === "token" ? tok : null);
+      d.remove(); C = local(r); toast(t("Added {name}.", { name: c.name })); connTab = "yours"; paint();
+    };
+    $("#ha-no", d).onclick = () => d.close();
+    ok.onclick = go;
+    [addr, tok].forEach(f => {
+      f.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+      f.oninput = () => fresh(f);                        // typing in it takes the red edge away
+    });
+    tok.focus();
   }
 
   function whyClosed(c) {
@@ -4239,6 +4343,7 @@ function actCard(c) {
     extra = `<pre class="cc-prev">${esc(d.command || "")}</pre><div class="cc-meta">${esc(t("It can be turned back on the same way."))}</div>`;
   } else if (c.kind === "mcp_call") {
     meta.push(t("MCP server: {s}", { s: d.server || "" }), t(d.kind === "http" ? "a web address" : "a program on this computer"));
+    if (d.home) extra = `<div class="cc-meta">${esc(t("This changes something in your home."))}</div>`;
     meta.push(t("What goes to the server:"));
   } else if (c.kind === "sys_look") {
     extra = `<pre class="cc-prev">${esc((d.changes || []).map(x => `${t(x.label)}: ${t(x.from) || "—"} → ${t(x.to)}`).join("\n"))}</pre>

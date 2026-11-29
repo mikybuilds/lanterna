@@ -2236,6 +2236,29 @@ _T.update({
     "recommended": {"uk": "рекомендовано", "it": "consigliato"},
 })
 
+# A smart home through Home Assistant (1.1.11b13)
+_T.update({
+    "Smart home": {"uk": "Розумний дім", "it": "Casa intelligente"},
+    "Turn lights, switches, blinds and heating on and off and see their state in your own Home Assistant. Lanterna asks before every change.": {"uk": "Вмикай і вимикай світло, розетки, штори й опалення та дивись їхній стан у своєму Home Assistant. Lanterna питає перед кожною зміною.", "it": "Accendi e spegni luci, prese, tapparelle e riscaldamento e vedi il loro stato nel tuo Home Assistant. Lanterna chiede prima di ogni modifica."},
+    "Google doesn't let other apps control Google Home devices. Use Home Assistant: it is free, works with most smart devices, and Lanterna connects to it.": {"uk": "Google не дає іншим застосункам керувати пристроями Google Home. Скористайся Home Assistant: він безкоштовний, працює з більшістю розумних пристроїв, і Lanterna до нього підключається.", "it": "Google non permette ad altre app di controllare i dispositivi Google Home. Usa Home Assistant: è gratuito, funziona con la maggior parte dei dispositivi smart e Lanterna si collega a lui."},
+    "Tools that change something in your home always ask first. Only the ones that just look can run without asking.": {"uk": "Інструменти, що змінюють щось у твоєму домі, завжди спершу питають. Без питання можуть працювати лише ті, що тільки дивляться.", "it": "Gli strumenti che cambiano qualcosa in casa tua chiedono sempre prima. Solo quelli che guardano soltanto possono andare senza chiedere."},
+    "This changes something in your home.": {"uk": "Це змінює щось у твоєму домі.", "it": "Questo cambia qualcosa in casa tua."},
+    "Paste the long-lived access token you made in Home Assistant (step 3).": {"uk": "Встав довгостроковий токен доступу з Home Assistant (крок 3).", "it": "Incolla il token di accesso di lunga durata creato in Home Assistant (passo 3)."},
+    "Use {name} instead.": {"uk": "Натомість скористайся {name}.", "it": "Usa invece {name}."},
+    "Connect Home Assistant": {"uk": "Підключити Home Assistant", "it": "Collega Home Assistant"},
+    "In Home Assistant: Settings → Devices & services → Add integration → «Model Context Protocol Server».": {"uk": "У Home Assistant: Налаштування → Пристрої та служби → Додати інтеграцію → «Model Context Protocol Server».", "it": "In Home Assistant: Impostazioni → Dispositivi e servizi → Aggiungi integrazione → «Model Context Protocol Server»."},
+    "Settings → Voice assistants → Expose: tick the devices Lanterna may see and control.": {"uk": "Налаштування → Голосові асистенти → вкладка «Expose»: познач пристрої, які Lanterna може бачити й вмикати.", "it": "Impostazioni → Assistenti vocali → Esponi: spunta i dispositivi che Lanterna può vedere e controllare."},
+    "Your profile → Security → Long-lived access tokens → Create token. Copy it here.": {"uk": "Твій профіль → Безпека → Довгострокові токени доступу → Створити токен. Скопіюй його сюди.", "it": "Il tuo profilo → Sicurezza → Token di accesso di lunga durata → Crea token. Copialo qui."},
+    "Address of Home Assistant": {"uk": "Адреса Home Assistant", "it": "Indirizzo di Home Assistant"},
+    "Token": {"uk": "Токен", "it": "Token"},
+    "The token is kept in the system's secure store. Lanterna asks before every change in your home.": {"uk": "Токен зберігається в захищеному сховищі системи. Lanterna питає перед кожною зміною у твоєму домі.", "it": "Il token è conservato nell'archivio sicuro del sistema. Lanterna chiede prima di ogni modifica in casa tua."},
+    "Type the address of your Home Assistant, like http://homeassistant.local:8123 or http://192.168.1.20:8123. Plain http works only inside your home network.": {"uk": "Введи адресу свого Home Assistant, наприклад http://homeassistant.local:8123 або http://192.168.1.20:8123. Звичайний http працює лише у твоїй домашній мережі.", "it": "Scrivi l'indirizzo del tuo Home Assistant, come http://homeassistant.local:8123 o http://192.168.1.20:8123. Il semplice http funziona solo nella rete di casa."},
+    "Home Assistant didn't accept the token. Make a new long-lived access token and paste all of it.": {"uk": "Home Assistant не прийняв токен. Створи новий довгостроковий токен доступу й встав його повністю.", "it": "Home Assistant non ha accettato il token. Crea un nuovo token di accesso di lunga durata e incollalo tutto."},
+    "Home Assistant answers, but its MCP server is off. Add the «Model Context Protocol Server» integration (step 1) and try again.": {"uk": "Home Assistant відповідає, але його MCP-сервер вимкнено. Додай інтеграцію «Model Context Protocol Server» (крок 1) і спробуй ще раз.", "it": "Home Assistant risponde, ma il suo server MCP è spento. Aggiungi l'integrazione «Model Context Protocol Server» (passo 1) e riprova."},
+    "Home Assistant didn't answer at this address. Check that this computer is on the same network and the address is right.": {"uk": "Home Assistant не відповів за цією адресою. Перевір, що цей комп'ютер у тій самій мережі і що адреса правильна.", "it": "Home Assistant non ha risposto a questo indirizzo. Controlla che questo computer sia nella stessa rete e che l'indirizzo sia giusto."},
+    "It changes something in your home: Lanterna asks every time.": {"uk": "Це змінює щось у твоєму домі: Lanterna питає щоразу.", "it": "Cambia qualcosa in casa tua: Lanterna chiede ogni volta."},
+})
+
 # Folders for chats in the list on the left (1.1.11b11)
 _T.update({
     "Folders": {"uk": "Папки", "it": "Cartelle"},

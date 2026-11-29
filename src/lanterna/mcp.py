@@ -40,6 +40,44 @@ FIRST_START = 180.0                   # a ready-made server: npx / uvx may first
 CALL_TIMEOUT = 90.0
 _NAME = re.compile(r"[^a-z0-9]+")
 _WEB = re.compile(r"^(https)://\S+$|^(http)://(localhost|127\.0\.0\.1)(:\d+)?(/\S*)?$")   # http only on this PC
+# Home Assistant at home (Connectors → Home Assistant) is the one connector that may use plain http, and only to a
+# device of the home network: a home server has no certificate, and the address is the one the user typed
+_HOME_NAME = re.compile(r"^[a-z0-9-]+$|\.(local|lan|home|home\.arpa|internal|localdomain)$")
+# Home Assistant's own tools that only look (its Assist tools, as the "Model Context Protocol Server" integration
+# shares them). Every other tool of a home server asks each time: its other tools change something, and so does
+# every script it shares, whatever the script is called ("get_ready_for_bed" turns the lights off).
+HOME_READS = frozenset({"GetLiveContext", "GetDateTime", "HassGetState", "HassGetCurrentDate", "HassGetCurrentTime",
+                        "HassGetWeather", "HassClimateGetTemperature", "HassTimerStatus", "HassShoppingListLastItems",
+                        "todo_get_items", "calendar_get_events"})
+
+
+def home_url_ok(url: str) -> bool:
+    """https anywhere, or http to this computer or another device at home: 192.168.x.x, 10.x.x.x, 172.16-31.x.x,
+    fd…, 100.64-127.x.x (Tailscale), homeassistant.local, a name without dots. Never with a password in it."""
+    import ipaddress
+    import urllib.parse
+    try:
+        u = urllib.parse.urlsplit(str(url or "").strip())
+        host, _port = (u.hostname or "").lower(), u.port
+    except ValueError:
+        return False
+    if not host or u.username or u.password or u.scheme not in ("http", "https"):
+        return False
+    if u.scheme == "https":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return bool(_HOME_NAME.search(host))
+    if ip.is_unspecified or ip.is_multicast:
+        return False
+    return ip.is_loopback or ip.is_private or ip in ipaddress.ip_network("100.64.0.0/10")
+
+
+def reads_only(tool: str) -> bool:
+    """A tool of Home Assistant that only looks (GetLiveContext, HassGetState…): the only kind a home server may run
+    without asking. By its exact name, never by a word in it: HassListAddItem has "List" in it and adds to a list."""
+    return str(tool or "") in HOME_READS
 
 
 class McpError(Exception):
@@ -284,8 +322,9 @@ class _Stdio:
 
 
 class _Http:
-    def __init__(self, url: str, headers: dict, http: httpx.Client | None = None, token: Callable[[bool], str] | None = None):
-        if not _WEB.match(url):
+    def __init__(self, url: str, headers: dict, http: httpx.Client | None = None, token: Callable[[bool], str] | None = None,
+                 home: bool = False):
+        if not _WEB.match(url) and not (home and home_url_ok(url)):
             raise McpError("Use an https:// address (http:// only for localhost).")
         self.url, self.session, self._own, self.token = url, "", http is None, token
         self.client = http or httpx.Client(timeout=httpx.Timeout(20, read=CALL_TIMEOUT), follow_redirects=False)
@@ -389,7 +428,8 @@ class Server:
                             raise SignInNeeded("sign in first")
                         client = self._http or httpx.Client(timeout=30, follow_redirects=False)
                         token = lambda force: oauth.access(self.id, client, force)   # noqa: E731
-                    self._conn = _Http(self.conf.get("url", ""), sec["headers"], self._http, token)
+                    self._conn = _Http(self.conf.get("url", ""), sec["headers"], self._http, token,
+                                       home=bool(self.conf.get("home")))
                 else:
                     cmd = list(self.conf.get("command") or [])
                     if not cmd:
@@ -545,12 +585,12 @@ class Hub:
                         "where": c.get("url", "") if c.get("kind") == "http" else " ".join(c.get("command") or []),
                         "state": srv.state if srv else "off", "error": srv.error if srv else "",
                         "allow": list(c.get("allow") or []), "has_secret": bool(keys.stored_key(f"mcp-{c['id']}")),
-                        "auth": c.get("auth", ""), "catalog": c.get("catalog", ""),
+                        "auth": c.get("auth", ""), "catalog": c.get("catalog", ""), "home": bool(c.get("home")),
                         "signing": c["id"] in self.signing and not self.signing[c["id"]].get("error"),
                         "sign_url": self.signing.get(c["id"], {}).get("url", ""),
                         "sign_error": self.signing.get(c["id"], {}).get("error", ""),
-                        "tools": [{"name": t["name"], "description": str(t.get("description") or "")[:200]}
-                                  for t in (srv.tools if srv else [])]})
+                        "tools": [{"name": t["name"], "description": str(t.get("description") or "")[:200],
+                                   "reads": reads_only(t["name"])} for t in (srv.tools if srv else [])]})
         return {"enabled": self.cfg["enabled"], "warned": self.cfg["warned"], "servers": out}
 
     def presets(self, node_major: Callable[[], int] = _node_major) -> list[dict]:
@@ -650,18 +690,20 @@ class Hub:
             srv.state = "signin"
 
     def add(self, name: str, kind: str, where: str, env: dict | None = None, headers: dict | None = None,
-            auth: str = "", catalog: str = "") -> str:
+            auth: str = "", catalog: str = "", home: bool = False) -> str:
         self.cfg = load()
         if len(self.cfg["servers"]) >= MAX_SERVERS:
             raise McpError(f"Up to {MAX_SERVERS} servers.")
         name = " ".join(str(name or "").split())[:40]
         sid = _slug(name, 16) + "-" + uuid.uuid4().hex[:4]
         if kind == "http":
-            if not _WEB.match(where.strip()):
+            if not _WEB.match(where.strip()) and not (home and home_url_ok(where)):
                 raise McpError("Use an https:// address (http:// only for localhost).")
             conf = {"id": sid, "name": name or where.split("/")[2], "kind": "http", "url": where.strip(), "on": True, "allow": []}
             if auth == "oauth":
                 conf["auth"] = "oauth"
+            if home:                                 # a smart home: every change asks, http only at home
+                conf["home"] = True
         else:
             cmd = split_command(where) if isinstance(where, str) else [str(x) for x in where]
             if not cmd:
@@ -681,8 +723,8 @@ class Hub:
             if c["id"] == sid:
                 if "on" in fields:
                     c["on"] = bool(fields["on"])
-                if "allow" in fields:
-                    c["allow"] = sorted({str(x) for x in fields["allow"]})
+                if "allow" in fields:                  # at home only looking may run without asking
+                    c["allow"] = sorted({str(x) for x in fields["allow"] if not c.get("home") or reads_only(str(x))})
         save(self.cfg)
         self.start()
 
@@ -731,7 +773,7 @@ class Hub:
         if not srv or not conf:
             return "Error: that MCP server was removed."
         label = f"MCP server '{srv.name}', tool '{tool}'"
-        if tool in (conf.get("allow") or []):
+        if tool in (conf.get("allow") or []) and (not conf.get("home") or reads_only(tool)):
             return self._wrap(label, srv.call(tool, args))
         sink = getattr(self.actions._local, "sink", None)
         if sink is None:
@@ -743,7 +785,9 @@ class Hub:
             box["text"] = srv.call(tool, args)
             return "ok"
         a = self.actions.propose("mcp_call", {"name": f"{srv.name}: {tool}", "server": srv.name, "tool": tool,
-                                              "kind": conf.get("kind", "stdio"), "preview": shown[:1500],
+                                              "kind": conf.get("kind", "stdio"),
+                                              "home": bool(conf.get("home")) and not reads_only(tool),
+                                              "preview": shown[:1500],
                                               "chars": len(shown)}, go)
         a.noted = True                                         # the answer itself tells what came back
         until = time.time() + min(WAIT_OK, a.ttl)
