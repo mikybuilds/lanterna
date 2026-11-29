@@ -488,3 +488,101 @@ def _remove(p: Path) -> None:
         p.unlink()
     except OSError:
         pass
+
+
+# ---------------------------------------------------------------------------------------------------- captions
+# "What is this video about?": the words of a video from its captions (its own, or the site's automatic ones), without
+# downloading the video. yt-dlp reads the list of captions, takes one language and writes only that file.
+SUB_LIMIT = 30_000                      # characters the model gets (about 25 minutes of talk)
+SUB_TIMEOUT = 120
+_CUE_TIME = re.compile(r"^(?:(\d+):)?(\d{1,2}):(\d{2})[.,]\d{3}\s+-->")
+_TAGS = re.compile(r"<[^>]*>")
+
+
+def pick_track(info: dict, want: str) -> tuple[str, bool] | None:
+    """(language, automatic) of the captions to read: the video's own ones first (in the user's language, the
+    video's, English, any), then the site's automatic ones in the video's own language, then translated ones."""
+    own = {k: v for k, v in (info.get("subtitles") or {}).items() if v and k != "live_chat"}
+    auto = {k: v for k, v in (info.get("automatic_captions") or {}).items() if v}
+    spoken = str(info.get("language") or "").split("-")[0].lower()
+
+    def first(keys, *bases):
+        for base in bases:
+            if not base:
+                continue
+            for k in keys:
+                if k.lower() == base or k.lower().startswith(base + "-"):
+                    return k
+        return None
+    k = first(own, want, spoken, "en") or next(iter(own), None)
+    if k:
+        return k, False
+    orig = [k for k in auto if k.lower().endswith("-orig")]
+    k = orig[0] if orig else first(auto, spoken) or first(auto, want, "en")
+    return (k, True) if k else None
+
+
+def vtt_text(vtt: str) -> str:
+    """WebVTT → the words, with the time [m:ss] about every minute. Automatic captions repeat each line as it
+    scrolls: a line already said is said once."""
+    out, last, said, mark = [], -60, set(), ""
+    for block in re.split(r"\r?\n\r?\n", vtt.replace("﻿", "")):
+        lines = [x.strip() for x in block.splitlines() if x.strip()]
+        at = next((i for i, x in enumerate(lines) if "-->" in x), -1)
+        if at < 0:
+            continue
+        m = _CUE_TIME.match(lines[at])
+        sec = (int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))) if m else last
+        for raw in lines[at + 1:]:
+            line = " ".join(_TAGS.sub("", raw).replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
+                            .replace("&gt;", ">").split())
+            if not line or line in said:
+                continue
+            said.add(line)
+            if len(said) > 400:                          # only the recent lines repeat
+                said = {line}
+            if sec - last >= 60:
+                h, rest = divmod(sec, 3600)
+                mark = f"[{h}:{rest // 60:02d}:{rest % 60:02d}]" if h else f"[{rest // 60}:{rest % 60:02d}]"
+                out.append(("\n" if out else "") + mark)
+                last = sec
+            out.append(line)
+    return " ".join(out).replace(" \n", "\n").strip()
+
+
+def captions(exe: str, url: str, want: str, folder: Path, run: Callable[..., tuple[int, str]] | None = None) -> dict:
+    """{"title", "channel", "seconds", "lang", "auto", "text", "cut"} for one video. VideoError when yt-dlp can't
+    read the link ("…" its words) or the video has no captions ("no captions")."""
+    run = run or _run_quiet
+    code, out = run([exe, *COMMON, "-J", "--skip-download", "--no-playlist", "--no-warnings", "--", url], PROBE_TIMEOUT)
+    start = out.find("{")
+    try:
+        info = json.loads(out[start:out.rfind("}") + 1]) if code == 0 and start >= 0 else None
+    except ValueError:
+        info = None
+    if not isinstance(info, dict):
+        raise VideoError(_first_error(out) or "yt-dlp couldn't read the link")
+    track = pick_track(info, (want or "").split("-")[0].lower())
+    if not track:
+        raise VideoError("no captions")
+    lang, auto = track
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("sub*"):
+        old.unlink(missing_ok=True)
+    code, out = run([exe, *COMMON, "--skip-download", "--no-playlist", "--no-warnings",
+                     "--write-auto-subs" if auto else "--write-subs", "--sub-langs", re.escape(lang) + "$",
+                     "--sub-format", "vtt/srt/best", "-o", str(folder / "sub"), "--", url],
+                    SUB_TIMEOUT)
+    files = sorted(f for f in folder.glob("sub*") if f.suffix.lower() in (".vtt", ".srt"))   # no FFmpeg needed
+    if not files:
+        raise VideoError(_first_error(out) or "no captions")
+    text = vtt_text(files[0].read_text(encoding="utf-8", errors="replace"))
+    for f in folder.glob("sub*"):
+        f.unlink(missing_ok=True)
+    if not text:
+        raise VideoError("no captions")
+    seconds = info.get("duration")
+    return {"title": str(info.get("title") or info.get("id") or "")[:200],
+            "channel": str(info.get("channel") or info.get("uploader") or "")[:100],
+            "seconds": int(seconds) if isinstance(seconds, (int, float)) else 0,
+            "lang": lang, "auto": auto, "text": text[:SUB_LIMIT], "cut": len(text) > SUB_LIMIT}

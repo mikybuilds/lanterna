@@ -2100,6 +2100,7 @@ _T.update({
     "Saved:": {
         "uk": "Збережено:",
         "it": "Salvato:"},
+    "Reading what the video says: {x}": {"uk": "Читаю, що каже відео: {x}", "it": "Leggo cosa dice il video: {x}"},
     "Downloading from {x}": {
         "uk": "Завантажую з {x}",
         "it": "Scarico da {x}"},
