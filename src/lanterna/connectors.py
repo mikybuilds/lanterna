@@ -171,6 +171,10 @@ _READY = [
      "Run your Make scenarios as tools."),
     ("pipedream", "Pipedream", "Pipedream", "automation", "https://remote.mcp.pipedream.net", "oauth",
      "Use thousands of app APIs through Pipedream."),
+    # the user's own Home Assistant (its address is theirs): its "Model Context Protocol Server" integration, with a
+    # long-lived token the user makes in it (Connectors → Home Assistant asks for both)
+    ("home-assistant", "Home Assistant", "Home Assistant", "home", "", "home",
+     "Turn lights, switches, blinds and heating on and off and see their state in your own Home Assistant. Lanterna asks before every change."),
     ("basecamp", "Basecamp", "37signals", "productivity", "https://mcp.basecamp.com/mcp", "oauth",
      "Work with projects, to-dos, messages and schedules in Basecamp."),
     ("craft", "Craft", "Craft", "productivity", "https://mcp.craft.do/my/mcp", "oauth",
@@ -267,6 +271,8 @@ _READY = [
 
 # In Claude's list, but these services only let apps they approved sign in (checked 8 November 2026).
 _CLOSED = [
+    ("google-home", "Google Home", "Google", "home", "home-assistant",
+     "Google doesn't let other apps control Google Home devices. Use Home Assistant: it is free, works with most smart devices, and Lanterna connects to it."),
     ("gmail", "Gmail", "Google", "communication", "mail",
      "Google lets only apps it has checked use its Gmail connector. Use Mail instead: it works with Gmail through an app password."),
     ("gcal", "Google Calendar", "Google", "communication", "",
@@ -308,7 +314,7 @@ _CLOSED = [
 CATEGORIES = {"productivity": "Productivity", "communication": "Mail and meetings", "files": "Files",
               "design": "Design", "development": "Development", "data": "Data and analytics", "finance": "Finance",
               "sales": "Sales and websites", "research": "Search and research", "automation": "Automation",
-              "travel": "Travel"}
+              "travel": "Travel", "home": "Smart home"}
 
 CATALOG: list[dict] = [
     {"id": i, "name": n, "by": b, "cat": c, "url": u, "auth": a.split(":")[0] if a.startswith("builtin") else a,
@@ -320,6 +326,61 @@ CATALOG: list[dict] = [
     for i, n, b, c, alt, w in _CLOSED
 ]
 BY_ID = {c["id"]: c for c in CATALOG}
+
+
+# ---------------------------------------------------------------- Home Assistant (the user's own, at home)
+def home_address(text: str) -> tuple[str, str]:
+    """What the user typed ("homeassistant.local:8123", "http://192.168.1.20:8123/", an https address) → (Home
+    Assistant's address, the address of its MCP server). ValueError when it can't be one (mcp.home_url_ok)."""
+    from .mcp import home_url_ok
+    s = str(text or "").strip()
+    if not s or len(s) > 300 or any(ch.isspace() for ch in s):
+        raise ValueError("address")
+    if "://" not in s:
+        s = "http://" + s
+    u = urllib.parse.urlsplit(s)
+    try:
+        u.port                                               # noqa: B018  (a port over 65535 is ValueError)
+    except ValueError:
+        raise ValueError("address") from None
+    if u.query or u.fragment:
+        raise ValueError("address")
+    path = u.path.rstrip("/")
+    for tail in ("/api/mcp", "/mcp_server/sse", "/api"):
+        if path.endswith(tail):
+            path = path[:-len(tail)]
+            break
+    base = urllib.parse.urlunsplit((u.scheme, u.netloc, path, "", ""))
+    if not home_url_ok(base):
+        raise ValueError("address")
+    return base, base + "/api/mcp"
+
+
+def home_check(base: str, url: str, token: str, client: httpx.Client | None = None) -> str:
+    """"" when Home Assistant answers at base with this token and its MCP server is on; else why not: "token" (it
+    refuses the token), "mcp_off" (no Model Context Protocol Server integration), "down" (no answer there)."""
+    from .mcp import PROTOCOL
+    own = client is None
+    client = client or httpx.Client(timeout=12, follow_redirects=False)
+    head = {"Authorization": "Bearer " + token, "User-Agent": f"Lanterna/{__version__}"}
+    try:
+        r = client.get(base + "/api/", headers=head)
+        if r.status_code in (401, 403):
+            return "token"
+        if r.status_code != 200:
+            return "down"
+        r = client.post(url, headers={**head, "Accept": "application/json, text/event-stream"},
+                        json={"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                              "params": {"protocolVersion": PROTOCOL, "capabilities": {},
+                                         "clientInfo": {"name": "Lanterna", "version": __version__}}})
+        if r.status_code == 404:
+            return "mcp_off"
+        return "" if r.status_code < 400 else "token" if r.status_code in (401, 403) else "down"
+    except httpx.HTTPError:
+        return "down"
+    finally:
+        if own:
+            client.close()
 
 
 def find(q: str) -> list[dict]:
