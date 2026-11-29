@@ -46,8 +46,8 @@ def _parts(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", str(v or ""))[:3]) or (0,)
 
 
-def newer(latest: str, current: str = __version__) -> bool:
-    return _parts(latest) > _parts(current)
+def newer(latest: str, current: str | None = None) -> bool:
+    return _parts(latest) > _parts(__version__ if current is None else current)
 
 
 def beta(version: str | None = None) -> bool:

@@ -19,6 +19,7 @@ import threading
 import zipfile
 import tarfile
 from pathlib import Path
+from typing import Callable
 
 import httpx
 
@@ -93,8 +94,29 @@ def text_lang(text: str, fallback: str) -> str:
     return best if score[best] >= 2 and score[best] > score[latin] else latin
 
 
+def short_path(path: Path, short: Callable[[str], str] | None = None) -> str:
+    """Windows: the path in its short (8.3) form when it has letters outside ASCII, like a user folder «Міша»
+    (C:\\Users\\29F1~1\\…): programs such as Piper can't open the long one. Elsewhere, or with no short form
+    (turned off on that disk), the path as it is. Only the folder is shortened: Piper finds a voice's
+    settings by adding ".json" to the voice file's name, so «…medium.onnx» must keep its long name."""
+    s = str(path)
+    if s.isascii() or (sys.platform != "win32" and short is None):
+        return s
+    if not path.name.isascii():
+        return (short or _win_short)(s) or s
+    folder = (short or _win_short)(str(path.parent)) or str(path.parent)
+    return str(Path(folder) / path.name)
+
+
+def _win_short(s: str) -> str:
+    import ctypes
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetShortPathNameW(s, buf, len(buf))
+    return buf.value if 0 < n < len(buf) else ""
+
+
 class SpeechError(Exception):
-    """kind: platform | not_ready | engine | network | cancelled | no_player"""
+    """kind: platform | not_ready | engine | network | cancelled | no_player | path"""
 
     def __init__(self, kind: str, message: str = ""):
         super().__init__(message or kind)
@@ -233,9 +255,16 @@ class Piper:
         import os
         os.close(fd)
         try:
+            # Piper can't open a path with letters outside ASCII (a Windows user named «Міша»): it stops at once
+            # with 0xC0000409 and says nothing. Windows' short form of the same paths has none.
+            args = [short_path(exe), "--model", short_path(model), "--output_file", short_path(Path(out))]
+            where = short_path(exe.parent)
+            if sys.platform == "win32" and not all(a.isascii() for a in [*args, where]):
+                raise SpeechError("path", "Piper can't open a folder whose name has letters outside ASCII, and "
+                                  "Windows has no short name for it")
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            r = subprocess.run([str(exe), "--model", str(model), "--output_file", out], input=text.encode("utf-8"),
-                               capture_output=True, timeout=300, creationflags=flags, cwd=str(exe.parent))
+            r = subprocess.run(args, input=text.encode("utf-8"),
+                               capture_output=True, timeout=300, creationflags=flags, cwd=where)
             if r.returncode != 0:
                 raise SpeechError("engine", r.stderr.decode("utf-8", "replace")[-300:])
             return Path(out).read_bytes()
