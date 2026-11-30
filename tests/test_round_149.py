@@ -211,7 +211,7 @@ def test_the_check_finds_the_hidden_videos_and_the_mods(tmp_path):
     assert "Newest log: local/Saved/Logs/Stalker2.log" in out and "Error lines in the newest log:" in out
     assert "- LogD3D12RHI: Error: GPU crashed or D3D Device Removed." in out and "- LogWindows: Error: Fatal error!" in out
     assert "Places (for fix_list / fix_read and the fixes):" in out and "- shader caches (fix_cache): nvidia_cache" in out
-    assert "- local: %USERPROFILE%" in out and str(w.user) not in out          # the user's folder is taken out
+    assert re.search("- local: /?%USERPROFILE%", out) and str(w.user) not in out   # ("/": on Linux) the user's folder is taken out
     ps = [args for args, _env in log.runs]
     assert ps == [["powershell", "-NoProfile", "-NonInteractive", "-Command", fixit.PS_PROGRAM]]   # it only reads
 
