@@ -109,7 +109,8 @@ flowchart TB
 | Connectors | `mcp.py`, `connectors.py`, `oauth.py`, `github.py`, `gdrive.py`, `mail.py` | MCP servers (Home Assistant at home too), the catalog, sign-in pages, pushes to GitHub, files in Drive, IMAP / SMTP |
 | Data | `store.py`, `config.py`, `keys.py`, `sync.py`, `backup.py`, `export.py` | SQLite, settings, the vault, encrypted sync and backups |
 | Privacy helpers | `sensitive.py`, `sent.py` | Warns before a card number or password goes to an online model; shows what each reply sent |
-| System | `shell.py`, `autostart.py`, `wake.py`, `notify.py`, `updates.py`, `doctor.py` | Tray and hotkey, start with Windows, reminders when the app is closed, notifications, updates, self-check |
+| Voice | `speech.py`, `piper_voices.py`, `voice.py` | Reading aloud (Windows' voices, speech-dispatcher, Piper and its catalog of pinned voices, made by `tools/piper_catalog.py`) and voice input |
+| System | `shell.py`, `autostart.py`, `wake.py`, `notify.py`, `updates.py`, `doctor.py` | Tray and hotkey, start with Windows, reminders when the app is closed, notifications, updates (on Windows only the files that changed), self-check |
 
 ## Decisions and why
 
@@ -176,7 +177,8 @@ that was found on a real computer and the test that keeps it from coming back.
 - the exact install steps from the README on clean Ubuntu 22.04 and 24.04, including the update path.
 
 `.github/workflows/release.yml` runs the tests again, builds the Windows installer and publishes it with its SHA-256.
-The app checks that hash before it installs an update.
+It also publishes `files.json`, the list of the app's files with their SHA-256, for updates by files. The app checks the
+hashes before it installs an update.
 
 ## Where to start reading
 

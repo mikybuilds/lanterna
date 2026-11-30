@@ -1,7 +1,7 @@
-"""Round 168 (1.1.11b20): many more voices for reading aloud.
+"""Round 168 (1.1.11): many more voices for reading aloud.
 
-Settings → Reading aloud → More voices lists every Piper voice Lanterna offers: 63 of them in 8 languages, 105
-people (Ukrainian: Lada, Mykyta, Oleksa, Tetiana, and the set of Lada, Mykyta and Tetiana; 27 English voices,
+Settings → Reading aloud → More voices lists every Piper voice Lanterna offers: 61 of them in 8 languages, 103
+people (Ukrainian: Lada, Mykyta, Oleksa, Tetiana, and the set of Lada, Mykyta and Tetiana; 25 English voices,
 Russian ones too). Each one can be heard first (Piper's own sample page), downloaded (pinned to one revision,
 each file checked by SHA-256) and deleted; a new one becomes its language's voice. Every downloaded voice and
 every person of a set is in the Voice list. A Russian text is read by a Russian voice when there is one.
@@ -192,11 +192,47 @@ def test_the_window_may_call_it_and_says_it_in_every_language():
     js = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
     for call in ("api.tts_catalog(", "api.tts_get(", "api.tts_delete(", "api.tts_sample("):
         assert call in js
-    assert 'id="ttsmore-' in (ROOT / "tui.py").read_text(encoding="utf-8") or 'id=f"ttsmore-{i}"' in (ROOT / "tui.py").read_text(encoding="utf-8")
+    assert 'id="ttsmoreget"' in (ROOT / "tui.py").read_text(encoding="utf-8")
     words = ["More voices", "Voices: {n}", "high quality", "{mb} MB", "{done} of {total} MB",
              "Downloaded", "Couldn't play the sample. Check the internet.", "{name} is ready. It reads this language now.",
-             "More voices for {lang}:", *speech.MOODS,
+             *speech.MOODS,
              "Men's and women's voices in {n} languages. Listen to one first, then download it (20–140 MB). Everything stays on this computer."]
     for w in words:
         for lang in ["uk", "it", "de", "es", "fr", "pl"]:
             assert i18n.catalog(lang).get(w), (w, lang)
+
+
+def test_voices_for_a_newer_piper_are_left_out():
+    """Tried on the real Piper 2023.11.14-2: it stops with 0xC0000409 on their settings (phonemes of two characters)."""
+    assert not [k for k in speech.CATALOG if k.startswith(("en_US-mike-", "it_IT-serena-"))]
+
+
+def test_the_terminal_lists_the_voices_and_takes_a_new_one(tmp_path, monkeypatch):
+    import asyncio
+
+    from textual.widgets import Select
+
+    from lanterna import tui
+    api = _api(tmp_path, monkeypatch)
+    _have(api._piper, "en_US-lessac-medium")
+    api.save_settings({"tts": "piper", "lang": "en", "onboarded": True})
+
+    def get(key, http=None):
+        _have(api._piper, key)
+        api._piper._job = {"phase": "ready", "key": key}
+
+    monkeypatch.setattr(api._piper, "get", get)
+
+    async def run():
+        app = tui.LanternaApp(api)
+        async with app.run_test(size=(110, 40)) as pilot:
+            await pilot.pause()
+            app.push_screen(tui.SettingsScreen())
+            await pilot.pause()
+            assert app.screen.query_one("#ttsmore", Select).value == "en_GB-alan-medium"
+            app.screen.query_one("#ttsmoreget").press()
+            for _ in range(5):
+                await pilot.pause()
+
+    asyncio.run(run())
+    assert api.settings.tts_voices["piper:en"] == "en_GB-alan-medium"

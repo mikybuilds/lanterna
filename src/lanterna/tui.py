@@ -1400,9 +1400,8 @@ class SettingsScreen(ModalScreen[str]):
                         self._tts_mine = next((x for x in st["voices"] if x["lang"] == lang), None)
                         if self._tts_mine:              # the people this language's voice can speak as (Piper's Lada, Mykyta, Tetiana)
                             yield Static(t("Voice:", lang), classes="muted")
-                            with Horizontal(classes="modes"):
-                                for i, c in enumerate(self._tts_mine["choices"]):
-                                    yield Button(("● " if c["id"] == self._tts_mine["chosen"] else "") + c["name"], id=f"ttsvoice-{i}")
+                            yield Select([(c["name"], c["id"]) for c in self._tts_mine["choices"]], id="ttsvoice",
+                                         value=self._tts_mine["chosen"], allow_blank=False)
                         if st["engine"] != "off":
                             yield Static(t("Speed:", lang), classes="muted")
                             with Horizontal(classes="modes"):
@@ -1413,10 +1412,10 @@ class SettingsScreen(ModalScreen[str]):
                             cat = self.app.api.tts_catalog()
                             self._tts_more = [x for x in cat["voices"] if x["lang"] == lang and not x["installed"]]
                             if self._tts_more:
-                                yield Static(t("More voices for {lang}:", lang, lang=LANGS.get(lang, lang)), classes="muted")
-                                with Horizontal(classes="modes"):
-                                    for i, x in enumerate(self._tts_more):
-                                        yield Button(f"⬇ {x['name']} ({t('{mb} MB', lang, mb=x['mb'])})", id=f"ttsmore-{i}")
+                                yield Static(t("More voices", lang) + ":", classes="muted")
+                                yield Select([(f"{x['name']} ({t('{mb} MB', lang, mb=x['mb'])})", x["key"]) for x in self._tts_more],
+                                             id="ttsmore", allow_blank=False)
+                                yield Button(t("Download", lang), id="ttsmoreget")
                         yield Checkbox(t("Read each new answer aloud", lang), self.app.api.settings.tts_auto, id="ttsauto")
                 with TabPane(t("Computer and tools", lang), id="st-pc"):
                     with VerticalScroll(classes="setpane"):
@@ -1727,6 +1726,17 @@ class SettingsScreen(ModalScreen[str]):
         info, get = self.query_one("#ttsinfo", Static), self.query_one("#ttsget", Button)
         P = v["piper"]
         get.display = False
+        got = getattr(self, "_tts_getting", "")
+        if got and P["phase"] != "downloading":          # the voice just downloaded becomes this language's voice
+            self._tts_getting = ""
+            x = next((y for y in self.app.api.tts_catalog()["voices"] if y["key"] == got), None)
+            if x and x["installed"]:
+                self.app.api.tts_pick(x["lang"], f"{got}#{x['people'][0]['id']}" if x["people"] else got)
+                self.app.notify(t("{name} is ready. It reads this language now.", lang, name=x["name"]))
+                self.dismiss("reopen")
+                return
+            if P["phase"] == "error":
+                self.app.notify(t("The download didn't work. Check the internet and try again.", lang), severity="warning")
         if v["engine"] == "system":
             info.update(t("The voices already on your computer. Nothing to download, works offline.", lang))
         elif v["engine"] != "piper":
@@ -1873,11 +1883,9 @@ class SettingsScreen(ModalScreen[str]):
         elif bid == "ttsget":
             self.app.api.tts_setup()
             self._paint_tts()
-        elif bid.startswith("ttsvoice-") and self._tts_mine:
-            self.app.api.tts_pick(self._tts_mine["lang"], self._tts_mine["choices"][int(bid[9:])]["id"])
-            self.dismiss("reopen")
-        elif bid.startswith("ttsmore-") and getattr(self, "_tts_more", None):
-            self.app.api.tts_get(self._tts_more[int(bid[8:])]["key"])
+        elif bid == "ttsmoreget":
+            self._tts_getting = str(self.query_one("#ttsmore", Select).value)
+            self.app.api.tts_get(self._tts_getting)
             self._paint_tts()
         elif bid.startswith("ttsrate-"):
             self.app.api.save_settings({"tts_rate": bid[8:]})
@@ -1918,6 +1926,12 @@ class SettingsScreen(ModalScreen[str]):
             self.app.push_screen(LocalScreen())
         elif bid == "close":
             self.action_close()
+
+    @on(Select.Changed, "#ttsvoice")
+    def _tts_voice(self, ev: Select.Changed) -> None:
+        if self._tts_mine and str(ev.value) != self._tts_mine["chosen"]:
+            self._tts_mine["chosen"] = str(ev.value)
+            self.app.api.tts_pick(self._tts_mine["lang"], str(ev.value))
 
     @on(Checkbox.Changed, "#ttsauto")
     def _tts_auto(self, ev: Checkbox.Changed) -> None:

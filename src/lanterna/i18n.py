@@ -422,7 +422,6 @@ _T.update({
     "Downloaded": {"uk": "Завантажено", "it": "Scaricata"},
     "Couldn't play the sample. Check the internet.": {"uk": "Не вдалося прослухати зразок. Перевір інтернет.", "it": "Non sono riuscito a riprodurre l'esempio. Controlla Internet."},
     "{name} is ready. It reads this language now.": {"uk": "{name}: готово. Тепер цей голос читає цією мовою.", "it": "{name}: pronta. Ora legge in questa lingua."},
-    "More voices for {lang}:": {"uk": "Більше голосів ({lang}):", "it": "Altre voci ({lang}):"},
     "amused": {"uk": "весело", "it": "divertito"},
     "angry": {"uk": "сердито", "it": "arrabbiato"},
     "disgusted": {"uk": "з огидою", "it": "disgustato"},
