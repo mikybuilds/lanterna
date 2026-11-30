@@ -553,11 +553,11 @@ def test_addresses_and_scripts():
 
 
 def test_files_go_to_sites_only_from_the_users_folders_and_after_a_card():
-    t, fb, asked = _tools("full", files=(r"D:\Docs\cv.pdf",))
+    t, fb, asked = _tools("full", files=("D:/Docs/cv.pdf",))
     assert t.upload("e9", r"C:\Windows\system32\config\SAM").startswith("Error: only a file")
     assert "upload" not in fb.calls
-    t, fb, asked = _tools("semi", files=(r"D:\Docs\cv.pdf",))
-    assert "Gave cv.pdf" in t.upload("e9", r"D:\Docs\cv.pdf")
+    t, fb, asked = _tools("semi", files=("D:/Docs/cv.pdf",))
+    assert "Gave cv.pdf" in t.upload("e9", "D:/Docs/cv.pdf")
     assert asked[0]["reason"] == "upload" and asked[0]["file"] == "cv.pdf"
 
 
