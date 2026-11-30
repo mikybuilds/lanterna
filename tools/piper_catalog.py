@@ -6,7 +6,8 @@ rhasspy/piper-voices on Hugging Face, each file with its SHA-256 and size.
 It reads voices.json at that revision, keeps the best quality of each voice (the one Lanterna downloads by itself
 for a language keeps its own), leaves out sets of more than 18 people with no names (a person in them is a number),
 takes each .onnx's SHA-256 from Hugging Face's own record of the file and downloads each .onnx.json (a few KB) to
-hash it. Nothing else is downloaded.
+hash it. Nothing else is downloaded. A voice made for a newer Piper (its phonemes are more than one character, like
+en_US-mike-medium and it_IT-serena) is left out: the Piper Lanterna uses stops at once on it.
 """
 from __future__ import annotations
 
@@ -31,9 +32,9 @@ GENDER = {
     "lada": "f", "mykyta": "m", "oleksa": "m", "tetiana": "f",
     "alan": "m", "alba": "f", "cori": "f", "jenny_dioco": "f", "northern_english_male": "m",
     "southern_english_female": "f", "amy": "f", "bryce": "m", "danny": "m", "hfc_female": "f", "hfc_male": "m",
-    "joe": "m", "john": "m", "kathleen": "f", "kristin": "f", "lessac": "f", "ljspeech": "f", "mike": "m",
+    "joe": "m", "john": "m", "kathleen": "f", "kristin": "f", "lessac": "f", "ljspeech": "f",
     "norman": "m", "reza_ibrahim": "m", "ryan": "m",
-    "paola": "f", "riccardo": "m", "serena": "f",
+    "paola": "f", "riccardo": "m",
     "eva_k": "f", "karlsson": "m", "kerstin": "f", "pavoque": "m", "ramona": "f", "thorsten": "m",
     "daniela": "f", "carlfm": "m", "davefx": "m", "ald": "m",
     "gilles": "m", "siwis": "f", "tom": "m",
@@ -73,7 +74,11 @@ def main() -> int:
                 .raise_for_status().json()}
         lfs = info[onnx]["lfs"]
         raw = c.get(base + onnx + ".json").raise_for_status().content
-        ids = json.loads(raw).get("speaker_id_map") or {}
+        conf = json.loads(raw)
+        if any(len(ph) > 1 for ph in conf.get("phoneme_id_map", {})):
+            print(v["key"], "needs a newer Piper: left out")
+            continue
+        ids = conf.get("speaker_id_map") or {}
         people = tuple(sorted(ids, key=lambda s: ids[s])) if len(ids) > 1 else ()
         g = GENDER.get(name, "")
         genders = "".join((g.get(p, "") or "-") if isinstance(g, dict) else (g or "-") for p in people) if people else g

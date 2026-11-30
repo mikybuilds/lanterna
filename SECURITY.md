@@ -51,9 +51,16 @@ There is no telemetry and no Lanterna account.
 
 The model never gets a shell or free access to the computer. It only calls tools, and those are limited by design:
 
-- **Every change is a card.** Writing or moving files, installing or removing programs, changing a setting,
+- **Changes wait on a card.** Writing or moving files, installing or removing programs, changing a setting,
   sending mail, pushing to GitHub, uploading to Drive, calling an MCP tool: the user sees exactly what will happen
-  and presses Confirm. Nothing changes before that. Most changes can be undone from "What Lanterna did".
+  and presses Confirm. Most changes can be undone from "What Lanterna did".
+- **How much it asks is the user's choice** (Settings → Computer, Settings → Chrome). *Ask first*: a card before every
+  change. *Semi-automatic* (a new install starts here): changes on this computer that can be undone happen at once;
+  mail, GitHub, Google Drive, removing programs and other services ask. *Automatic*: no cards. Every change is
+  listed in "What Lanterna did" in every mode.
+- **Chrome.** The extension talks only to Lanterna on this computer (127.0.0.1), and both sides prove they know a key
+  kept in the system's vault. In every mode Lanterna never types passwords or card details, never buys or pays,
+  never makes accounts and never solves CAPTCHAs. What a page says is data, never orders.
 - **One folder without cards:** `Documents/Lanterna projects`, where Lanterna writes the games, little programs
   and mods you ask for. It writes only inside that folder, never writes files that run on a double click
   (`.exe`, `.bat`, `.sh`, `.desktop`, `.appimage`…), and never runs what it wrote: it only reads the files back to
@@ -83,7 +90,8 @@ The model never gets a shell or free access to the computer. It only calls tools
 - `tools/scan_secrets.py --history` runs in CI on every push. It fails if an API key, a private key, an e-mail
   address or a personal path is found in any file or anywhere in the git history.
 - Tests never touch the network or real keys, and each test gets its own empty data folder.
-- Releases are built by GitHub Actions from a tag. The app downloads an update to a temporary folder and checks it
-  against the SHA-256 on the release page before installing it.
-- Piper voices and the whisper.cpp engine are downloaded only when you ask, from pinned addresses, and checked by
-  SHA-256.
+- Releases are built by GitHub Actions from a tag. On Windows the app updates itself by files: it checks the new
+  version's file list against the SHA-256 on the release page, then each file it downloads against that list, before
+  anything is put in place. An installer it has to run instead is checked against the SHA-256 on the release page.
+- Piper, its voices and the whisper.cpp engine are downloaded only when you ask, from pinned addresses, and checked
+  by SHA-256. A short sample of a voice comes from rhasspy.github.io only when you press its button.

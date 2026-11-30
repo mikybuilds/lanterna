@@ -136,7 +136,7 @@ def test_the_window_and_terminal_have_the_choices():
     js = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
     assert "api.tts_pick(" in js and "api.tts_try(" in js and 'id="tts-rate"' in js and "WEB_RATE[S.settings.tts_rate]" in js
     tui = (ROOT / "tui.py").read_text(encoding="utf-8")
-    assert 'id=f"ttsvoice-{i}"' in tui and 'id=f"ttsrate-{k}"' in tui and 'id="ttstry"' in tui
+    assert 'id="ttsvoice"' in tui and 'id=f"ttsrate-{k}"' in tui and 'id="ttstry"' in tui
     for s in ["Speed", "Slower", "Normal", "Faster", "Listen", "Voice: {lang}", "female voice", "male voice", "Voice:", "Speed:"]:
         for lang in ["uk", "it", "de", "es", "fr", "pl"]:
             assert i18n.catalog(lang).get(s), (s, lang)
