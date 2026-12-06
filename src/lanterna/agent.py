@@ -220,10 +220,12 @@ def view(raw: str) -> dict:
     return {"kind": o["kind"], "topic": o.get("topic") if o.get("topic") in TOPICS else ""}
 
 
-def ask(router, messages: list[dict]) -> tuple[str, str]:
+def ask(get_router, messages: list[dict]) -> tuple[str, str]:
     """One request for a check: the best online model that is free now (a local one when there is no other).
+    get_router() gives the router (made only now: no keys and no Ollama raise here, and the check says nothing).
     Returns (the answer, the model's name); ("", "") when none answered."""
     from .providers import PROVIDERS, ProviderError
+    router = get_router()
     order = router.available()
     cloud = sorted((c for c in order if not PROVIDERS[c.provider].local), key=lambda c: c.provider == "gemini")
     for c in (cloud or order)[:2]:

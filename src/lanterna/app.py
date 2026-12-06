@@ -3304,8 +3304,8 @@ class Api:
             ctx, allowed = agent.context(self.store, s, now, {s.morning_thread, s.agent_thread}, mail)
             if not allowed and not mail and not self.store.facts():
                 return ""                                  # nothing to look at: no request at all
-            reply, model = agent.ask(self._get_router(), [{"role": "system", "content": agent.SYSTEM},
-                                                          {"role": "user", "content": ctx}])
+            reply, model = agent.ask(self._get_router, [{"role": "system", "content": agent.SYSTEM},
+                                                        {"role": "user", "content": ctx}])
         except Exception as e:                              # noqa: BLE001  no keys, no internet: next time
             bugreport.remember_error(type(e).__name__, str(e))
             return ""

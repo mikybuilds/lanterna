@@ -26,6 +26,10 @@ def _api(tmp_path, monkeypatch):
     monkeypatch.setattr(appmod, "notify", lambda *a: said.append(a))
     a = Api(store=Store(tmp_path / "t.db"), scheduler=False)
     a._notified = said
+
+    def no_models(refresh=False):                  # as on a computer with no keys and no Ollama (CI)
+        raise RuntimeError("no models")
+    monkeypatch.setattr(a, "_get_router", no_models)
     return a
 
 
@@ -324,3 +328,9 @@ def test_a_check_never_sends_a_card_number_or_a_password_from_a_chat(tmp_path, m
     asked = _model(monkeypatch, "SKIP")
     a._agent_check(D.now())
     assert "4242 4242 4242 4242" not in asked[0] and "Sup3rSecret" not in asked[0] and "#%d «Bank»" % th in asked[0]
+
+
+def test_with_no_models_at_all_a_check_just_says_nothing(tmp_path, monkeypatch):
+    a = _api(tmp_path, monkeypatch)
+    a.store.add_fact("Likes chess.")
+    assert a._agent_check(D(2026, 12, 6, 10, 5)) == ""                       # the router's error stays inside
