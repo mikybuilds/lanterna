@@ -53,13 +53,16 @@ def _time(s: float) -> str:
 
 
 def report(version: str, runs: list[tuple[str, dict]], checks: list[str], screens: dict | None, run_url: str,
-           commit: str = "", now: dt.datetime | None = None) -> dict:
+           commit: str = "", now: dt.datetime | None = None, info: list[tuple[str, dict | None]] = ()) -> dict:
+    """info: systems shown for information only (macOS): their failures don't stop a version; None = no results."""
     ids = set().union(*(r["ids"] for _, r in runs)) if runs else set()
     return {
         "version": version, "commit": commit, "run": run_url,
         "date": (now or dt.datetime.now(dt.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "tests": len(ids), "test_files": len({i.split("::")[0] for i in ids}),
         "runs": [{"where": label, **{k: v for k, v in r.items() if k != "ids"}} for label, r in runs],
+        "information_only": [{"where": label, **({k: v for k, v in r.items() if k != "ids"} if r else {"finished": False})}
+                             for label, r in info],
         "all_passed": all(r["failed"] == 0 for _, r in runs) and (not screens or screens["problems"] == 0),
         "checks": checks, "terminal_screens": screens or {},
     }
@@ -74,6 +77,13 @@ def markdown(rep: dict) -> str:
              "| Where | Tests | Passed | Failed | Skipped | Time |", "|---|---:|---:|---:|---:|---:|"]
     for r in rep["runs"]:
         lines.append(f"| {r['where']} | {r['tests']} | {r['passed']} | {r['failed']} | {r['skipped']} | {_time(r['seconds'])} |")
+    for r in rep.get("information_only") or []:
+        where = f"{r['where']} (for information)"
+        lines.append(f"| {where} | {r['tests']} | {r['passed']} | {r['failed']} | {r['skipped']} | {_time(r['seconds'])} |"
+                     if r.get("finished", True) else f"| {where} | — | — | — | — | didn't finish |")
+    if rep.get("information_only"):
+        lines += ["", "A version comes out only when every test passes on Windows and Ubuntu. Lanterna isn't made for "
+                  "macOS yet: its row is there to show what would break, and a failure there doesn't stop a version."]
     extra = [f"{c} ✓" for c in rep["checks"]]
     sc = rep.get("terminal_screens") or {}
     if sc.get("screens"):
@@ -89,6 +99,7 @@ def markdown(rep: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("runs", nargs="*", help='"label=junit.xml"')
+    ap.add_argument("--info", action="append", default=[], help='"label=junit.xml" shown for information only')
     ap.add_argument("--version", required=True)
     ap.add_argument("--json", type=Path)
     ap.add_argument("--md", type=Path, help="write the Markdown here too (UTF-8, whatever the console's encoding)")
@@ -101,8 +112,15 @@ def main(argv: list[str] | None = None) -> int:
     for item in a.runs:
         label, _, path = item.rpartition("=")
         runs.append((label, read_junit(Path(path))))
+    info = []
+    for item in a.info:
+        label, _, path = item.rpartition("=")
+        try:
+            info.append((label, read_junit(Path(path))))
+        except (OSError, ET.ParseError):                       # its tests never finished: shown, not counted
+            info.append((label, None))
     screens = read_screens(a.screens) if a.screens and a.screens.exists() else None
-    rep = report(a.version, runs, a.check, screens, a.run, a.commit)
+    rep = report(a.version, runs, a.check, screens, a.run, a.commit, info=info)
     if a.screens and not (screens and screens["languages"]):         # asked for, but the screens never ran
         rep["all_passed"] = False
     if a.json:

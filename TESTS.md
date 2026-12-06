@@ -1,8 +1,8 @@
 # How Lanterna is tested
 
 Every version of Lanterna, test versions too, is built only after all its tests pass on four systems:
-Windows with Python 3.10 and 3.12, and Ubuntu with Python 3.10 and 3.12. If one test fails anywhere, there is no
-release.
+Windows with Python 3.10 and 3.12, and Ubuntu with Python 3.10 and 3.12. If one test fails on any of them, there is
+no release. The tests also run on macOS, for information only (Lanterna isn't made for macOS yet).
 
 **The numbers of each version** are at the end of its [release notes](../../releases), under «Tests of this
 version»: how many tests ran on each system, how many passed, failed or were skipped, how long it took, and the
@@ -49,7 +49,7 @@ Said plainly, so nobody reads more into the numbers than is there:
 | Downloading voices (Piper) and speech recognition (whisper.cpp) | By hand. |
 | Real accounts (Gmail, Google Drive, GitHub, Home Assistant, calendars) | Never in CI. The tests use fakes of these services. |
 | Linux other than Ubuntu | Fedora by hand on a laptop, not for every version. |
-| macOS | Not tested at all yet. |
+| macOS | The tests run on macOS too, for information only: a failure there doesn't stop a version. The app itself hasn't been tried on a Mac yet. |
 
 ## Run them yourself
 

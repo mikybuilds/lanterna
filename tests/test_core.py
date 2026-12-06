@@ -129,7 +129,9 @@ def test_no_unexpected_domains_in_sources():
                # fetched; the calendar itself is fetched only from the link the user pastes)
                "calendar.google.com", "www.icloud.com", "outlook.live.com",
                # Connectors → Home Assistant: examples of an address at home (the user types their own)
-               "homeassistant.local", "192.168.1.20"}
+               "homeassistant.local", "192.168.1.20",
+               # the README's badges: pictures GitHub shows on the project page (the app never fetches them)
+               "img.shields.io"}
     # Connectors: each ready-made connector's own address (checked, made by that service) is reached only after the
     # user adds it; listed in one place, connectors.py, and nowhere else
     from lanterna import connectors

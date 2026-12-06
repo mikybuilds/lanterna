@@ -2035,5 +2035,7 @@
  "Always ask, in any mode: pushing, publishing or deploying code, deleting files, anything outside the project's folder.": "Demandent toujours, dans tous les modes : push, publication ou déploiement de code, suppression de fichiers, tout ce qui est hors du dossier du projet.",
  "Code mode": "Mode Code",
  "Code mode is off.": "Le mode Code est désactivé.",
- "Undo the last code changes": "Annuler les dernières modifications du code"
+ "Undo the last code changes": "Annuler les dernières modifications du code",
+ "Get test versions": "Recevoir les versions de test",
+ "Test versions come before a release, to try new things early. They can have bugs. Your chats, settings and keys stay as they are.": "Les versions de test sortent avant une version finale, pour essayer les nouveautés plus tôt. Elles peuvent avoir des bugs. Tes chats, réglages et clés restent tels quels."
 }

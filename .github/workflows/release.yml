@@ -22,7 +22,10 @@ jobs:
           - { os: ubuntu-latest, python: "3.10", label: "Ubuntu · Python 3.10" }
           - { os: ubuntu-latest, python: "3.12", label: "Ubuntu · Python 3.12" }
           - { os: windows-latest, python: "3.10", label: "Windows · Python 3.10" }
+          # Lanterna isn't made for macOS yet: its tests run for information, and a failure there doesn't stop a version
+          - { os: macos-latest, python: "3.12", label: "macOS · Python 3.12", info: true }
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.info == true }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -116,7 +119,8 @@ jobs:
           python tools/ci_report.py --version $env:VERSION --commit "${{ github.sha }}" --run $url `
             --json dist\Lanterna-tests.json --screens results\screens\screens.txt `
             --check "a scan of every file and the whole history for keys and personal data" `
-            --check "the built Lanterna.exe starts and checks itself" --md tests.md @runs
+            --check "the built Lanterna.exe starts and checks itself" --md tests.md @runs `
+            --info "macOS · Python 3.12=results/junit-macos-latest-3.12/junit.xml"
           if ($LASTEXITCODE -ne 0) { throw "the tests' numbers say something failed" }
           Get-Content tests.md -Encoding utf8 | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - name: Publish the release

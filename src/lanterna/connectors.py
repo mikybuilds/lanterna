@@ -271,7 +271,7 @@ _READY = [
      "Create folders and save files in your Google Drive, after you confirm."),
 ]
 
-# In Claude's list, but these services only let apps they approved sign in (checked 8 November 2026).
+# Asked for often, but these services only let apps they approved sign in (checked 8 November 2026).
 _CLOSED = [
     ("google-home", "Google Home", "Google", "home", "home-assistant",
      "Google doesn't let other apps control Google Home devices. Use Home Assistant: it is free, works with most smart devices, and Lanterna connects to it."),

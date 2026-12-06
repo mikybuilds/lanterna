@@ -2,7 +2,7 @@
 
 A game, a little program, a mod, a long text: the model first makes a plan with the plan tool (3-8 short steps in
 the user's language), then works through it and marks each step as soon as it is finished. The window and the
-terminal show it as a list over the message box (done, now, next), the way Claude shows its tasks. The plan is kept
+terminal show it as a list over the message box (done, now, next). The plan is kept
 with the chat, so a big task goes on in the next answer when the user writes "go on".
 
 Kept as {"steps": [{"text": …, "done": bool}], "project": "<folder in Lanterna projects>" or ""}; the step being

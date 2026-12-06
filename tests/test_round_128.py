@@ -1,5 +1,5 @@
 """More ready-made connectors (each checked: the address answers, Lanterna can register itself, the sign-in page
-opens), and the Browse page shows every category at once, like Claude's directory."""
+opens), and the Browse page shows every category at once."""
 import json
 from pathlib import Path
 

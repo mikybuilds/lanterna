@@ -1,4 +1,4 @@
-"""Round 172 (1.1.12b5): code mode, Lanterna as a coder "максимально близько до тебе" (like Claude Code).
+"""Round 172 (1.1.12b5): code mode, Lanterna as a coder "максимально близько до тебе".
 
 The user's choices: any project folder they pick (only inside it), a «Code» mode in the chat with the plan, diffs and
 command output, Lanterna's own undo points (never the user's git history), and three things that always ask even in

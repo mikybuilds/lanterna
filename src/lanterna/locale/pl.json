@@ -2095,5 +2095,7 @@
  "Always ask, in any mode: pushing, publishing or deploying code, deleting files, anything outside the project's folder.": "Zawsze pytają, w każdym trybie: push, publikacja lub wdrożenie kodu, usuwanie plików, wszystko poza folderem projektu.",
  "Code mode": "Tryb Kod",
  "Code mode is off.": "Tryb Kod jest wyłączony.",
- "Undo the last code changes": "Cofnij ostatnie zmiany w kodzie"
+ "Undo the last code changes": "Cofnij ostatnie zmiany w kodzie",
+ "Get test versions": "Otrzymuj wersje testowe",
+ "Test versions come before a release, to try new things early. They can have bugs. Your chats, settings and keys stay as they are.": "Wersje testowe wychodzą przed wydaniem, żeby wcześniej wypróbować nowości. Mogą mieć błędy. Czaty, ustawienia i klucze zostają bez zmian."
 }

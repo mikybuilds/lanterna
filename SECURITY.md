@@ -85,6 +85,34 @@ The model never gets a shell or free access to the computer. It only calls tools
 - **MCP servers** are made by other people. They are off until you turn them on after a warning, each one is added
   by hand, and a server that runs as a program runs with your rights. Only add servers you trust.
 
+## Threat model
+
+Who or what could try to misuse Lanterna, what stops it, and what is honestly left. The rule behind all of it: the
+model can be fooled, so no protection depends on the model behaving well. The protections are in the code.
+
+| Who or what | What it could try | What stops it | What is left |
+|---|---|---|---|
+| Text with hidden instructions in a web page, a mail, a file, a calendar event, a project's notes or a tool's answer (prompt injection) | Make Lanterna send mail, push code, delete files, open a page on your home network or pass on your data | Changes wait for your Confirm on a card, and pushing, publishing, deleting files and anything outside the project's folder ask in every mode. Pages on this computer or the home network are never opened. Secret files (`.env`, keys) are never read. Tests feed such instructions to a model that obeys them and check that nothing happens without a card (`tests/test_injection.py`) | The Semi-automatic mode (the default) lets only changes that can be undone happen without a card. The Automatic mode shows no cards at all, so there a fooled model could also send mail or push to GitHub: every change is in "What Lanterna did", but a sent letter can't be taken back. A fooled model can still say something wrong in its answer |
+| The model service you use | Read what goes to it | It gets only what an answer needs, listed under each answer ("What went to the model"); card numbers, passwords and keys in your message are pointed out before sending; Local mode sends nothing | What you send is under that service's terms |
+| An MCP server made by someone else | Do anything a program you run can do | Off until you turn it on after a warning, added by hand, each tool call asks first | A server that runs as a program runs with your rights: add only ones you trust |
+| A web page or program talking to Lanterna on this computer | Use Lanterna's window or the Chrome connection | Both listen only on 127.0.0.1. The window's calls need a random token; the Chrome extension and Lanterna prove to each other that they know a key kept in the system's vault | — |
+| A command the coder runs (code mode) | Harm the computer or reach outside the project | It runs only in the project's folder; formatting disks, turning off the computer's protection and the like are never run; pushing, publishing, deleting and anything outside the folder ask in every mode | Commands run with your rights, and what a command changes can't be undone by Lanterna (its own undo covers the files it edited) |
+| Someone who gets your synced copy or a backup | Read your chats and memory | Encrypted on your computer with AES-256-GCM and a key made from your password; API keys are not in backups | Without a sync password, the copy is as safe as your Google account |
+| A fake or changed version of Lanterna | Get you to run something else | Releases are built by GitHub Actions from the code in this repository; the app checks every update file against the SHA-256 on the release page before using it | The Windows files aren't code-signed yet, so Windows warns about them; check a download yourself (below) |
+| Malware or another person already using your Windows or Linux account | Read the vault, the chats, everything | Out of Lanterna's reach: they act as you | Keep the computer's own protection on |
+
+## Checking a download
+
+Each file on the [releases page](../../releases) shows its SHA-256 next to it. To check the file you downloaded,
+in PowerShell:
+
+```powershell
+Get-FileHash .\Lanterna-Setup-1.1.11.exe -Algorithm SHA256
+```
+
+On Linux: `sha256sum Lanterna-Setup-1.1.11.exe`. The long number must be the same as on the release page. The app
+does this by itself for every update.
+
 ## How the project protects itself
 
 - `tools/scan_secrets.py --history` runs in CI on every push. It fails if an API key, a private key, an e-mail

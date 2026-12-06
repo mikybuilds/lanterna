@@ -67,7 +67,7 @@ def test_api_update_steps_are_translated_and_can_be_turned_off(tmp_path, monkeyp
     from lanterna.store import Store
     monkeypatch.setenv("LANTERNA_HOME", str(tmp_path))
     calls = []
-    monkeypatch.setattr(updates, "check", lambda: calls.append(1) or {
+    monkeypatch.setattr(updates, "check", lambda tests=None: calls.append(1) or {
         "current": "0.1.0", "latest": "0.2.0", "newer": True, "url": "u", "notes": [], "assets": {}})
     monkeypatch.setattr(updates, "install_kind", lambda: "installer")
     a = Api(store=Store(tmp_path / "t.db"), scheduler=False)
@@ -98,7 +98,7 @@ def test_scanner_catches_keys_mails_and_paths():
     kinds = {f.split(": ")[1] for f in s.scan_text(sample, "x")}
     assert {"Groq key", "Google API key", "OpenRouter key", "GitHub token", "e-mail address", "personal path",
             "private key"} <= kinds
-    assert not s.scan_text("Co-Authored-By: Claude <noreply" + "@" + "anthropic.com>", "x")
+    assert not s.scan_text("Co-Authored-By: Someone <noreply" + "@" + "users.noreply.github.com>", "x")
 
 
 def test_installer_and_release_files_agree():

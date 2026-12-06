@@ -2506,3 +2506,8 @@ _T.update({                                   # code mode (coder.py), 1.1.12b5
     "Commands and changes go on by themselves; only what always asks shows a card.": {"uk": "Команди й зміни йдуть самі; картка — лише для того, що питає завжди.", "it": "Comandi e modifiche vanno da soli; solo ciò che chiede sempre mostra una scheda."},
     "Always ask, in any mode: pushing, publishing or deploying code, deleting files, anything outside the project's folder.": {"uk": "Завжди питають, у будь-якому режимі: push, публікація чи деплой коду, видалення файлів, усе поза папкою проєкту.", "it": "Chiedono sempre, in ogni modalità: push, pubblicazione o deploy del codice, eliminazione di file, tutto ciò che è fuori dalla cartella del progetto."},
 })
+
+_T.update({                                   # updates: test versions on request, 1.1.12b9
+    "Get test versions": {"uk": "Отримувати тестові версії", "it": "Ricevi le versioni di prova"},
+    "Test versions come before a release, to try new things early. They can have bugs. Your chats, settings and keys stay as they are.": {"uk": "Тестові версії виходять перед релізом, щоб раніше спробувати нове. У них можуть бути помилки. Чати, налаштування й ключі лишаються як є.", "it": "Le versioni di prova escono prima di una release, per provare prima le novità. Possono avere dei bug. Chat, impostazioni e chiavi restano come sono."},
+})

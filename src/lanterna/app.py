@@ -19,6 +19,7 @@ from .chat import (MAX_HISTORY, KEEP_RECENT, Conversation, Questions, Redo, Tool
                    is_card_note, learn_facts, summarize, summary_due)
 from .files import FileError, prepare
 from .config import Settings
+from .updates import beta as updates_beta
 from .discovery import get_models
 from .i18n import LANGS, catalog, t
 from .providers import PROVIDERS, Client, ProviderError, Thought, cloudflare_key
@@ -290,7 +291,7 @@ class Api:
     def state(self) -> dict:
         s = self.settings
         return {
-            "version": __version__, "author": AUTHOR, "homepage": HOMEPAGE, "platform": sys.platform,
+            "version": __version__, "beta": updates_beta(), "author": AUTHOR, "homepage": HOMEPAGE, "platform": sys.platform,
             "settings": asdict(s), "langs": LANGS, "first": FIRST_CHOICES, "strings": catalog(s.lang),
             "providers": [{"id": p.id, "name": p.name, "key_url": p.key_url, "local": p.local, "note": p.note,
                            "key_hint": p.key_hint,
@@ -299,7 +300,7 @@ class Api:
             "model": self._router.current.label if self._router and self._router.current else "",
         }
 
-    _BOOLS = {"onboarded", "auto_cloud", "update_check", "warn_private", "sync_asked", "pc_access", "tidy_weekly", "space_help",
+    _BOOLS = {"onboarded", "auto_cloud", "update_check", "update_tests", "warn_private", "sync_asked", "pc_access", "tidy_weekly", "space_help",
               "local_fallback", "ai_titles", "follow_ups", "compact_chats", "ask_first", "auto_memory", "tray", "tray_told",
               "hotkey_moved", "copied_text", "morning", "tts_auto", "remind_closed", "modes_linked", "browser_on",
               "agent_on", "agent_notify"}
@@ -1171,7 +1172,7 @@ class Api:
     def check_update(self) -> dict:
         """Latest release, plus what to do to update this copy (steps in the interface language)."""
         from . import updates
-        res = updates.check()
+        res = updates.check(tests=self.settings.update_tests)     # None: as this copy is (a test version: yes)
         if res.get("newer"):
             lang = self.settings.lang
             how = updates.how_to(updates.install_kind(), res["latest"], res.get("assets"))

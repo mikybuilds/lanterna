@@ -3,7 +3,9 @@
 <h1 align="center">Lanterna</h1>
 <p align="center">A friendly AI assistant that runs on <b>free cloud models</b> — or on <b>your own local models</b> if your PC is strong enough.<br>
 <sub>by mikybuilds · MIT licence</sub></p>
-<p align="center"><a href="TESTS.md"><img src="https://github.com/mikybuilds/lanterna/actions/workflows/release.yml/badge.svg" alt="Tests of the latest version"></a></p>
+<p align="center"><a href="TESTS.md"><img src="https://github.com/mikybuilds/lanterna/actions/workflows/release.yml/badge.svg" alt="Tests of the latest version"></a>
+<a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/mikybuilds/lanterna?label=version" alt="Latest version"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/mikybuilds/lanterna" alt="MIT licence"></a></p>
 
 > **Status: stable, version 1.x** (the latest is on the [Releases](../../releases/latest) page). Windows window app and a full-screen terminal app for Linux, with memory, reminders, web search, weather, files and photos, a working folder per chat, help with your computer (folders, programs, safe settings), Google Drive and GitHub connectors, free-model discovery with fallback, and optional local models through Ollama. Bugs and ideas are welcome in [issues](../../issues).
 
@@ -150,7 +152,7 @@ Lanterna offers **Sign in with Google** right after you pick the language (you c
 
 ## Connectors
 
-**Connectors** (sidebar) has two tabs, like the directory in Claude:
+**Connectors** (sidebar) has two tabs:
 
 - **Browse**: about 120 ready-made connectors from the services themselves — Notion, Linear, Jira and Confluence, Asana, monday.com, ClickUp, Basecamp, Airtable, Miro, Canva, Whimsical, Dropbox, Stripe, PayPal, Supabase, Vercel, DigitalOcean, Postman, Sentry, Zapier, Make and more — every category on one page, with search. Press **+**: the service's own sign-in page opens in your browser, and you choose there what Lanterna may do. Searching also looks through the public MCP Registry (servers anyone can publish; shown separately, with who made them).
 - **Yours**: what you connected — Mail, Google Drive, GitHub and the connectors you added — with sign-in, on/off, the list of tools, **Sign out** and **Remove**.
@@ -235,7 +237,7 @@ Lanterna comes with a Chrome extension. With it Lanterna works in your Chrome, i
 - **Ask about a snip (Windows)**: Win+Shift+S, then the quick-question hotkey: Explain, Translate or Ask about the picture.
 - **Private chat** (🕶, F7 in the terminal app): never written to disk, synced or backed up, no memory used, gone when you leave it.
 - **Encrypted weekly backups** (Settings → Chats → Backups): one AES-256 file a week in Documents\Lanterna backups, the last 4 kept; restore on any computer with the password.
-- **Games, little programs and game mods** ("make me a snake game", "a Minecraft datapack with a new recipe", "a program that renames my photos by date"): when the request is short, Lanterna first asks a few questions, then makes a task list over the message box, like Claude's (the steps, the one it is on now, the ones done) and works through it, up to 12 rounds of tool use per answer; "go on" continues. The files go straight to Documents\Lanterna projects\<project>, without Confirm cards, and nowhere else. Lanterna never runs them, it only checks them for mistakes (Python is compiled, not run; pages, JSON and brackets are checked). Files a double click could run (.exe, .bat, .js, .sh…) are never written: a web game keeps its script inside the HTML file. The 📁 button on the task list opens the folder.
+- **Games, little programs and game mods** ("make me a snake game", "a Minecraft datapack with a new recipe", "a program that renames my photos by date"): when the request is short, Lanterna first asks a few questions, then makes a task list over the message box (the steps, the one it is on now, the ones done) and works through it, up to 12 rounds of tool use per answer; "go on" continues. The files go straight to Documents\Lanterna projects\<project>, without Confirm cards, and nowhere else. Lanterna never runs them, it only checks them for mistakes (Python is compiled, not run; pages, JSON and brackets are checked). Files a double click could run (.exe, .bat, .js, .sh…) are never written: a web game keeps its script inside the HTML file. The 📁 button on the task list opens the folder.
 - **What is this video about?** Send a link with a question ("what is this video about?", "sum it up", "where does he talk about prices?"), and Lanterna reads the video's captions instead of downloading it: its own ones, or the site's automatic ones in the language spoken in it. The answer gives times like [12:30], so you can jump to the place. It uses yt-dlp too (the same card installs it the first time). A video without captions can't be read this way, and Lanterna says so.
 - **Godot games and websites with a design** ("a 2D platformer in Godot", "a site for my bakery"): Lanterna starts from its own starter files, which already work, and builds what you asked for on them: a Godot 4 project (2D or 3D, with a level and a player that runs and jumps), a site with one style file that holds the whole look (colors, a dark theme, type sizes, spacing, cards, buttons, forms), or a canvas game with a score. Godot's files are checked too, without Godot: words from Godot 3 that Godot 4 no longer knows, mixed tabs and spaces, a scene that points to a file or an id that isn't there. The check also notes what isn't a mistake but matters: a page that shows tiny on a phone, text hard to read, a picture without a description, placeholder text, a library a Python program needs. To play a Godot game, install Godot 4 (free, godotengine.org) and import the project's folder.
 - **MCP servers (advanced, off by default)**: add outside tools — a program on this computer or an https:// address, or one of four ready-made servers with a fixed version (files or Git in a folder you pick, a web browser, step-by-step thinking). Turning it on first shows the risks, adding a server shows the exact command, and every tool call waits for Confirm unless you allow that tool.
@@ -294,13 +296,15 @@ How keys are stored, what leaves your computer and how to report a security prob
 
 Open **About → Report a bug** (or **Settings → Found a bug?**, or `lanterna bug` in a terminal). Write what happened; Lanterna adds the version, the system, the mode and the last errors — never chats, memory, keys or your name, and you can untick that. You see the exact text, then open it as a [GitHub issue](../../issues) or copy it. Sending it by e-mail from your own mail app is coming soon.
 
+Questions and ideas go to [Discussions](../../discussions). A security problem goes privately through the Security tab: see [SECURITY.md](SECURITY.md). To change something yourself: [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Good to know
 
 Free limits are set by each provider and may change. macOS is not tested yet.
 
 ## Development
 
-How the code is put together, with a diagram and the path of one message: [ARCHITECTURE.md](ARCHITECTURE.md). Every version is built only after its tests pass on Windows and Ubuntu; the numbers are at the end of each release's notes. What is tested and what isn't: [TESTS.md](TESTS.md).
+How the code is put together, with a diagram and the path of one message: [ARCHITECTURE.md](ARCHITECTURE.md). Every version is built only after its tests pass on Windows and Ubuntu; the numbers are at the end of each release's notes. What is tested and what isn't: [TESTS.md](TESTS.md). How to send a change: [CONTRIBUTING.md](CONTRIBUTING.md). Who could misuse Lanterna and what stops them: the threat model in [SECURITY.md](SECURITY.md#threat-model).
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate

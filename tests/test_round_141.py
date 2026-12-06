@@ -1,4 +1,4 @@
-"""Round 141: rules for how every model thinks, a task plan shown like Claude's task list, and Lanterna's own
+"""Round 141: rules for how every model thinks, a task plan shown over the message box, and Lanterna's own
 project folder for games, little programs and game mods (Documents/Lanterna projects)."""
 import asyncio
 import json

@@ -2249,7 +2249,7 @@ async function paintAuto() {
   autoTimer = setTimeout(paintAuto, 30000);
 }
 
-// The task plan of a big job (a game, a program, a mod): its steps over the message box, like Claude's task list.
+// The task plan of a big job (a game, a program, a mod): its steps over the message box.
 // ✓ done, the step Lanterna is on (it glows while the answer is coming), then the next ones. × hides it.
 let planFolded = false, planFor = 0;
 function paintPlan(view, working = false) {
@@ -3187,6 +3187,8 @@ function openSettings() {
       <h4 style="margin-top:22px">${t("Updates")}</h4>
       <label class="check" style="margin-top:0"><input type="checkbox" id="upd-check" ${S.settings.update_check !== false ? "checked" : ""}>
         <span><b>${t("Check for a new version when Lanterna starts")}</b><small>${t("A plain request to the project's release page, nothing about you.")}</small></span></label>
+      <label class="check"><input type="checkbox" id="upd-tests" ${(S.settings.update_tests ?? S.beta) ? "checked" : ""}>
+        <span><b>${t("Get test versions")}</b><small>${t("Test versions come before a release, to try new things early. They can have bugs. Your chats, settings and keys stay as they are.")}</small></span></label>
       <h4 style="margin-top:22px">${t("Account and sync")}</h4>
       <div id="sync"></div>
       <h4 style="margin-top:22px">${t("Connectors")}</h4>
@@ -3346,6 +3348,8 @@ function openSettings() {
     });
     const uc = $("#upd-check", body);
     uc.onchange = async () => { S = await api.save_settings({ update_check: uc.checked }); };
+    const ut = $("#upd-tests", body);
+    ut.onchange = async () => { S = await api.save_settings({ update_tests: ut.checked }); };
     $("#set-bug", body).onclick = () => openBugReport();
     $("#set-conn", body).onclick = () => { v.remove(); openConnectors(); };
     syncPanel($("#sync", body));
@@ -3637,7 +3641,7 @@ function openSettings() {
 }
 
 // ---------------------------------------------------------------- MCP: the risk window and the "add this?" check
-// ---------------------------------------------------------------- Connectors: Yours · Browse (a directory, like Claude's)
+// ---------------------------------------------------------------- Connectors: Yours · Browse (a directory)
 let connTab = "browse";
 const CONN_POPULAR = ["mail", "gdrive-builtin", "notion", "github-builtin", "home-assistant", "canva", "atlassian", "linear", "asana",
   "dropbox", "zapier", "airtable", "miro", "clickup", "stripe", "supabase", "vercel"];
@@ -3709,7 +3713,7 @@ function openConnectors(tab) {
     return query.toLowerCase().split(/\s+/).every(w => hay.includes(w));
   };
 
-  // the start page, like Claude's directory: the popular ones, then every category with its first few
+  // the start page: the popular ones, then every category with its first few
   const inCat = k => { const l = C.catalog.filter(c => c.cat === k); return [...l.filter(c => c.auth !== "closed"), ...l.filter(c => c.auth === "closed")]; };
   const catSection = (k, n) => {
     const l = inCat(k);

@@ -81,7 +81,7 @@ def test_every_version_is_built_after_the_tests_on_four_systems():
 
 def test_tests_md_and_the_readme_tell_it_plainly():
     tests_md = (ROOT / "TESTS.md").read_text(encoding="utf-8")
-    for words in ("no telemetry", "macOS | Not tested at all yet", "CI has no keys, on purpose", "Lanterna-tests.json"):
+    for words in ("no telemetry", "The app itself hasn't been tried on a Mac yet", "CI has no keys, on purpose", "Lanterna-tests.json"):
         assert words in tests_md, words
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "actions/workflows/release.yml/badge.svg" in readme and "[TESTS.md](TESTS.md)" in readme

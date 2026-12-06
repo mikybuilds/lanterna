@@ -29,6 +29,7 @@ from pathlib import Path
 
 from . import AUTHOR, __version__, mathtext
 from .app import Api, action_title, card_text
+from .updates import beta as updates_beta
 from .cli import FIRST_CHOICES
 from .i18n import LANGS, t
 from .providers import CF_NEED_ACCOUNT, PROVIDERS
@@ -1323,6 +1324,9 @@ class SettingsScreen(ModalScreen[str]):
                         yield Label(t("Updates", lang), classes="h")
                         yield Checkbox(t("Check for a new version when Lanterna starts", lang), self.app.api.settings.update_check, id="updcheck")
                         yield Static(t("A plain request to the project's release page, nothing about you.", lang), classes="muted")
+                        tests = self.app.api.settings.update_tests
+                        yield Checkbox(t("Get test versions", lang), updates_beta() if tests is None else tests, id="updtests")
+                        yield Static(t("Test versions come before a release, to try new things early. They can have bugs. Your chats, settings and keys stay as they are.", lang), classes="muted")
                 with TabPane(t("Models", lang), id="st-models"):
                     with VerticalScroll(classes="setpane"):
                         yield Label(t("Keys", lang), classes="h")
@@ -2052,6 +2056,10 @@ class SettingsScreen(ModalScreen[str]):
     @on(Checkbox.Changed, "#updcheck")
     def _update_check(self, ev: Checkbox.Changed) -> None:
         self.app.api.save_settings({"update_check": ev.value})
+
+    @on(Checkbox.Changed, "#updtests")
+    def _update_tests(self, ev: Checkbox.Changed) -> None:
+        self.app.api.save_settings({"update_tests": ev.value})
 
     @on(Checkbox.Changed, "#autocloud")
     def _auto_cloud(self, ev: Checkbox.Changed) -> None:
