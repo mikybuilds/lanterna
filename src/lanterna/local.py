@@ -54,8 +54,17 @@ def _caps(c: httpx.Client, name: str) -> list[str] | None:
         return None
 
 
+def is_cloud(name: str, item: dict | None = None) -> bool:
+    """One of Ollama's cloud models (gpt-oss:120b-cloud, kimi-k3:cloud): it runs on ollama.com and is paid per token
+    (ollama.com/pricing, checked 06.12.2026: no free plan, no spending cap). Lanterna never spends money, so it
+    never counts or uses one as local."""
+    item = item or {}
+    tag = str(name or "").lower().rpartition(":")[2]
+    return bool(item.get("remote_host") or item.get("remote_model")) or tag == "cloud" or tag.endswith("-cloud")
+
+
 def installed() -> list[LocalModel]:
-    """Models already downloaded into Ollama. Empty when Ollama is not running."""
+    """Models already downloaded into Ollama, without its paid cloud models. Empty when Ollama is not running."""
     try:
         with _client() as c:
             r = c.get("api/tags")
@@ -63,7 +72,7 @@ def installed() -> list[LocalModel]:
             out = []
             for m in items:
                 name = m.get("name") or m.get("model") or ""
-                if not name:
+                if not name or is_cloud(name, m):
                     continue
                 caps = _caps(c, name)
                 if caps is not None:

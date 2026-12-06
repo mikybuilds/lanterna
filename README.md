@@ -262,6 +262,8 @@ Downloads start only when you press **Download (X GB)**, with progress shown. In
 
 **Any model from Hugging Face.** Below the suggestions, **More models from Hugging Face** lists the GGUF models people use now, as on huggingface.co (trending, most downloaded, most liked, recently updated), with a search. Each model says whether it runs fast on the graphics card, slower in memory, or is too big for this computer; **Choose a size** shows its files with their sizes and picks the usual one (Q4_K_M) when it fits. Ollama downloads the file itself (`hf.co/<user>/<repo>:<file>`). Nothing is asked of Hugging Face until you open the list, and only your search words go there, without an account. In the terminal: `lanterna local search qwen`.
 
+**Not Ollama's cloud models.** Models with "cloud" in the name (like `gpt-oss:120b-cloud`) don't run on your computer: they run on ollama.com and are paid per token (ollama.com/pricing has no free plan). Lanterna never spends money, so it skips them even when they show up in your Ollama.
+
 <p align="center"><img src="docs/screen-local.png" width="640" alt="Local models: hardware check and recommended models"></p>
 <p align="center"><img src="docs/screen-modes.png" width="420" alt="Mode setting: Cloud, Local, Auto"> <img src="docs/screen-terminal-local.png" width="420" alt="Local models in the terminal app"></p>
 

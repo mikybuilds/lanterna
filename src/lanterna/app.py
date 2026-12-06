@@ -1258,7 +1258,7 @@ class Api:
     def pull_model(self, name: str) -> dict:
         """Starts a download. Only called when the user presses Download."""
         name = str(name or "").strip()
-        if not _MODEL_NAME.match(name):
+        if not _MODEL_NAME.match(name) or local.is_cloud(name):     # cloud models are paid: never
             return {"ok": False, "error": "name"}
         if not local.version():
             return {"ok": False, "error": "ollama"}
