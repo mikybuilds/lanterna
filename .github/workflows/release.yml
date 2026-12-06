@@ -12,7 +12,52 @@ permissions:
   contents: write
 
 jobs:
+  # The tests on the other systems first: a version is built only when they all pass. Their results (JUnit XML)
+  # become the public numbers in the release notes and Lanterna-tests.json (tools/ci_report.py).
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.10", label: "Ubuntu · Python 3.10" }
+          - { os: ubuntu-latest, python: "3.12", label: "Ubuntu · Python 3.12" }
+          - { os: windows-latest, python: "3.10", label: "Windows · Python 3.10" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q --junitxml=junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ matrix.os }}-${{ matrix.python }}
+          path: junit.xml
+          retention-days: 30
+
+  # Every screen of the terminal app in every language opens, shows no error and has no untranslated English.
+  screens:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python tools/tui_shots.py --out tui-shots > screens.txt
+      - run: cat screens.txt
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: screens.txt
+          retention-days: 30
+
   windows:
+    needs: [tests, screens]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +69,7 @@ jobs:
       - name: Tests and secrets scan
         run: |
           pip install -e ".[dev]"
-          python -m pytest -q
+          python -m pytest -q --junitxml=junit-windows-3.12.xml
           if ($LASTEXITCODE -ne 0) { throw "tests failed" }     # pwsh doesn't stop on a failed program by itself
           python tools/scan_secrets.py --history
           if ($LASTEXITCODE -ne 0) { throw "secrets scan failed" }
@@ -56,6 +101,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
           # the zip and the list were written by tools/update_pack.py (the app takes single files out of the zip)
           if (-not (Test-Path "dist\Lanterna-$env:VERSION-files.json")) { throw "no list of files" }
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+      - name: The tests' numbers (for the release notes, the run's summary and Lanterna-tests.json)
+        shell: pwsh
+        run: |
+          $runs = @("Windows · Python 3.12=junit-windows-3.12.xml",
+                    "Ubuntu · Python 3.10=results\junit-ubuntu-latest-3.10\junit.xml",
+                    "Ubuntu · Python 3.12=results\junit-ubuntu-latest-3.12\junit.xml",
+                    "Windows · Python 3.10=results\junit-windows-latest-3.10\junit.xml")
+          $url = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          python tools/ci_report.py --version $env:VERSION --commit "${{ github.sha }}" --run $url `
+            --json dist\Lanterna-tests.json --screens results\screens\screens.txt `
+            --check "a scan of every file and the whole history for keys and personal data" `
+            --check "the built Lanterna.exe starts and checks itself" --md tests.md @runs
+          if ($LASTEXITCODE -ne 0) { throw "the tests' numbers say something failed" }
+          Get-Content tests.md -Encoding utf8 | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - name: Publish the release
         shell: pwsh
         env:
@@ -63,8 +125,11 @@ jobs:
         run: |
           python tools/release_notes.py $env:VERSION > notes.md      # only this version's part of CHANGELOG.md
           if ((Get-Item notes.md).Length -lt 20) { throw "no CHANGELOG.md entry for $env:VERSION" }
+          # the numbers after the notes, under their own "## " heading: the app's update card reads only the notes
+          "`n" | Out-File -Append -Encoding utf8 notes.md
+          Get-Content tests.md -Encoding utf8 | Out-File -Append -Encoding utf8 notes.md
           $files = @("dist\Lanterna-Setup-$env:VERSION.exe", "dist\Lanterna-$env:VERSION-portable-windows.zip",
-                     "dist\Lanterna-$env:VERSION-files.json")
+                     "dist\Lanterna-$env:VERSION-files.json", "dist\Lanterna-tests.json")
           if ($env:VERSION -match '[a-z]') {          # a test version: a pre-release, offered only to test versions
             gh release create "${{ github.ref_name }}" @files --title "Lanterna $env:VERSION (test version)" --notes-file notes.md --prerelease
           } else {

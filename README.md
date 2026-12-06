@@ -3,6 +3,7 @@
 <h1 align="center">Lanterna</h1>
 <p align="center">A friendly AI assistant that runs on <b>free cloud models</b> — or on <b>your own local models</b> if your PC is strong enough.<br>
 <sub>by mikybuilds · MIT licence</sub></p>
+<p align="center"><a href="TESTS.md"><img src="https://github.com/mikybuilds/lanterna/actions/workflows/release.yml/badge.svg" alt="Tests of the latest version"></a></p>
 
 > **Status: stable, version 1.x** (the latest is on the [Releases](../../releases/latest) page). Windows window app and a full-screen terminal app for Linux, with memory, reminders, web search, weather, files and photos, a working folder per chat, help with your computer (folders, programs, safe settings), Google Drive and GitHub connectors, free-model discovery with fallback, and optional local models through Ollama. Bugs and ideas are welcome in [issues](../../issues).
 
@@ -299,7 +300,7 @@ Free limits are set by each provider and may change. macOS is not tested yet.
 
 ## Development
 
-How the code is put together, with a diagram and the path of one message: [ARCHITECTURE.md](ARCHITECTURE.md). The tests and checks run on every push to `main`: [latest results](../../actions/workflows/ci.yml).
+How the code is put together, with a diagram and the path of one message: [ARCHITECTURE.md](ARCHITECTURE.md). Every version is built only after its tests pass on Windows and Ubuntu; the numbers are at the end of each release's notes. What is tested and what isn't: [TESTS.md](TESTS.md).
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
