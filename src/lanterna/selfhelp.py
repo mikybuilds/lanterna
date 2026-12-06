@@ -72,8 +72,8 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         "a word once or twice a day if plans, chats, mail or the calendar need it; at most 8 a day, none at night "
         f"({q('Lanterna writes first')} in {q('Memory')}).",
         "- Where it runs: Windows 10 and 11 (a window, the tray and a quick window) and Linux (an app in the "
-        f"terminal; its own window is optional). macOS isn't tested yet. From a phone: the user's own Telegram bot "
-        f"({q('Connectors')} → Telegram), while the PC runs Lanterna. "
+        f"terminal; its own window is optional). macOS isn't tested yet. Phone: own Telegram bot "
+        f"({q('Connectors')} → Telegram) or ntfy notices, while the PC runs Lanterna. "
         "Chats, settings and keys can go to the user's other computers through their Google Drive "
         f"({q('Settings')} → {q('Account and sync')}).",
         f"- Install on Windows: Lanterna-Setup-x.y.z.exe from the latest release ({HOMEPAGE}/releases/latest), no "

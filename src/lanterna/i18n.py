@@ -2554,3 +2554,30 @@ _T.update({                                   # the phone: Lanterna through your
     "Remove the bot": {"uk": "Прибрати бота", "it": "Rimuovi il bot"},
     "Remove the bot? Its token is removed from this computer and the phone is no longer heard.": {"uk": "Прибрати бота? Його токен зникне з цього комп'ютера, і телефон більше не буде чути.", "it": "Rimuovere il bot? Il suo token viene tolto da questo computer e il telefono non viene più ascoltato."},
 })
+
+# Round 177 (1.1.12b12): notices on the phone through ntfy.
+_T.update({
+    "Notices on the phone (ntfy)": {"uk": "Сповіщення на телефон (ntfy)", "it": "Notifiche sul telefono (ntfy)"},
+    "On · {server}": {"uk": "Увімкнено · {server}", "it": "Attivo · {server}"},
+    "Reminders, the morning card and Lanterna's own messages as notices on your phone, through ntfy, a free app for notices. Only notices: you can't answer them (for a chat, use Telegram). The text goes through the ntfy server.": {"uk": "Нагадування, ранкова картка і власні повідомлення Lanterna як сповіщення на телефоні, через ntfy, безкоштовний застосунок для сповіщень. Лише сповіщення: відповісти на них не можна (для чату є Telegram). Текст іде через сервер ntfy.", "it": "Promemoria, la scheda del mattino e i messaggi di Lanterna come notifiche sul telefono, tramite ntfy, un'app gratuita per le notifiche. Solo notifiche: non puoi rispondere (per una chat usa Telegram). Il testo passa dal server ntfy."},
+    "Install ntfy on the phone:": {"uk": "Встанови ntfy на телефон:", "it": "Installa ntfy sul telefono:"},
+    "Press Turn on here: Lanterna makes a secret topic only you know.": {"uk": "Натисни тут «Увімкнути»: Lanterna створить секретну тему, яку знаєш лише ти.", "it": "Premi Attiva qui: Lanterna crea un argomento segreto che conosci solo tu."},
+    "In ntfy, press + and subscribe to that topic.": {"uk": "У ntfy натисни + і підпишися на цю тему.", "it": "In ntfy premi + e iscriviti a quell'argomento."},
+    "Your own ntfy server": {"uk": "Свій сервер ntfy", "it": "Il tuo server ntfy"},
+    "Server": {"uk": "Сервер", "it": "Server"},
+    "In ntfy on the phone, press +, paste this topic and press Subscribe. Server: {server}.": {"uk": "У ntfy на телефоні натисни +, встав цю тему й натисни Subscribe. Сервер: {server}.", "it": "In ntfy sul telefono premi +, incolla questo argomento e premi Subscribe. Server: {server}."},
+    "Keep the topic like a password: whoever knows it can read the notices.": {"uk": "Бережи тему як пароль: хто її знає, той може читати сповіщення.", "it": "Custodisci l'argomento come una password: chi lo conosce può leggere le notifiche."},
+    "Show the text in the notice": {"uk": "Показувати текст у сповіщенні", "it": "Mostra il testo nella notifica"},
+    "Off: the notice only says that something came; the text stays on the computer.": {"uk": "Вимкнено: сповіщення лише каже, що щось прийшло; текст лишається на комп'ютері.", "it": "Disattivo: la notifica dice solo che è arrivato qualcosa; il testo resta sul computer."},
+    "Turn off notices": {"uk": "Вимкнути сповіщення", "it": "Disattiva le notifiche"},
+    "Send a test": {"uk": "Надіслати пробне", "it": "Invia una prova"},
+    "Sent. It should be on the phone in a moment.": {"uk": "Надіслано. За мить має з'явитися на телефоні.", "it": "Inviata. Tra un momento dovrebbe arrivare sul telefono."},
+    "Turn off notices through ntfy? The topic is removed from this computer.": {"uk": "Вимкнути сповіщення через ntfy? Тему буде прибрано з цього комп'ютера.", "it": "Disattivare le notifiche tramite ntfy? L'argomento viene tolto da questo computer."},
+    "Notices from Lanterna will come here.": {"uk": "Сюди приходитимуть сповіщення від Lanterna.", "it": "Qui arriveranno le notifiche di Lanterna."},
+    "Lanterna has something for you. Open it on the computer.": {"uk": "Lanterna має щось для тебе. Відкрий на комп'ютері.", "it": "Lanterna ha qualcosa per te. Aprila sul computer."},
+    "The server address must start with https:// and have no spaces.": {"uk": "Адреса сервера має починатися з https:// і не мати пробілів.", "it": "L'indirizzo del server deve iniziare con https:// e non avere spazi."},
+    "The ntfy server can't be reached now. Check the internet and try again.": {"uk": "Сервер ntfy зараз недоступний. Перевір інтернет і спробуй ще раз.", "it": "Il server ntfy ora non risponde. Controlla internet e riprova."},
+    "The ntfy server says too many notices for now. Later ones will go through.": {"uk": "Сервер ntfy каже, що поки забагато сповіщень. Наступні пройдуть.", "it": "Il server ntfy dice che per ora ci sono troppe notifiche. Le prossime passeranno."},
+    "ntfy notices on": {"uk": "Сповіщення ntfy увімкнено", "it": "Notifiche ntfy attive"},
+    "ntfy notices off": {"uk": "Сповіщення ntfy вимкнено", "it": "Notifiche ntfy disattivate"},
+})

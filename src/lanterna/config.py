@@ -117,6 +117,8 @@ class Settings:
     tg_since: float = 0
     tg_offset: int = 0                     # the next Telegram update to read
     tg_thread: int = 0                     # the chat «📱 Telegram» on the PC
+    ntfy_server: str = ""                  # ntfy for notices ("" = ntfy.sh; the topic is in the secure store)
+    ntfy_text: bool = True                 # the notice shows its text (else only that something came)
     browser_sites: dict = field(default_factory=dict)   # {"site": "allow"}: no cards for ordinary actions there (ask mode)
     browser_never: list = field(default_factory=list)   # sites Lanterna never touches in Chrome
     shortcuts: list = field(default_factory=list)       # [{"name": "news", "text": "…", "at": time}]: "/" in the chat box

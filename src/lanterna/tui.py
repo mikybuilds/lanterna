@@ -2453,7 +2453,98 @@ PHONE_ERRS = {"token": "Telegram doesn't know this token. Copy the whole token f
               "vault": "The system's secure store isn't available."}
 PHONE_LOG = {"bot": "Bot connected", "paired": "Phone paired", "unpaired": "Phone disconnected", "removed": "Bot removed",
              "message": "From the phone", "card": "Card sent to the phone", "confirmed": "Confirmed on the phone",
-             "cancelled": "Cancelled on the phone"}
+             "cancelled": "Cancelled on the phone", "ntfy": "ntfy notices on", "ntfy_off": "ntfy notices off"}
+
+
+NTFY_ERRS = {"server": "The server address must start with https:// and have no spaces.", "vault": "The system's secure store isn't available.",
+             "network": "The ntfy server can't be reached now. Check the internet and try again.",
+             "limit": "The ntfy server says too many notices for now. Later ones will go through."}
+
+
+class NtfyScreen(ModalScreen[bool]):
+    """Notices on the phone through ntfy (phone.py): a secret topic the ntfy app subscribes to."""
+
+    BINDINGS = [Binding("escape", "close", show=False)]
+
+    def compose(self) -> ComposeResult:
+        lang = L(self.app)
+        with VerticalScroll(classes="dialog"):
+            yield Label(t("Notices on the phone (ntfy)", lang), classes="h")
+            yield Static("", id="nttext", markup=False)
+            yield Label(t("Server", lang), id="ntsl")
+            yield Input(placeholder="https://ntfy.sh", id="nts")
+            yield Checkbox(t("Show the text in the notice", lang), True, id="ntx")
+            yield Static("", id="nterr", classes="bad", markup=False)
+            with Horizontal(classes="row"):
+                yield Button(t("Turn on", lang), id="nton", variant="primary")
+                yield Button(t("Send a test", lang), id="nttest", variant="primary")
+                yield Button(t("Turn off notices", lang), id="ntoff", variant="error")
+                yield Button(t("Close", lang), id="no")
+
+    def on_mount(self) -> None:
+        self._paint(self.app.api.ntfy_status())
+
+    def _paint(self, st: dict) -> None:
+        lang, on = L(self.app), bool(st.get("on"))
+        if on:
+            text = (t("In ntfy on the phone, press +, paste this topic and press Subscribe. Server: {server}.", lang,
+                      server=st["server"].replace("https://", "")) + f"\n\n    {st['topic']}\n\n"
+                    + t("Keep the topic like a password: whoever knows it can read the notices.", lang))
+        else:
+            text = (t("Reminders, the morning card and Lanterna's own messages as notices on your phone, through ntfy, a free app for notices. Only notices: you can't answer them (for a chat, use Telegram). The text goes through the ntfy server.", lang)
+                    + "\n\n1. " + t("Install ntfy on the phone:", lang) + f" {st['apps']['ios']} · {st['apps']['android']}"
+                    + "\n2. " + t("Press Turn on here: Lanterna makes a secret topic only you know.", lang)
+                    + "\n3. " + t("In ntfy, press + and subscribe to that topic.", lang))
+        self.query_one("#nttext", Static).update(text)
+        for wid in ("#ntsl", "#nts", "#nton"):
+            self.query_one(wid).display = not on
+        for wid in ("#ntx", "#nttest", "#ntoff"):
+            self.query_one(wid).display = on
+        with self.query_one("#ntx", Checkbox).prevent(Checkbox.Changed):
+            self.query_one("#ntx", Checkbox).value = bool(st.get("text"))
+        err = st.get("error") or ""
+        self.query_one("#nterr", Static).update(t(NTFY_ERRS[err], lang) if err in NTFY_ERRS else err)
+
+    @on(Input.Submitted, "#nts")
+    @on(Button.Pressed, "#nton")
+    def _on(self) -> None:
+        r = self.app.api.ntfy_on(self.query_one("#nts", Input).value.strip())
+        if not r.get("ok"):
+            lang = L(self.app)
+            self.query_one("#nterr", Static).update(t(NTFY_ERRS[r["error"]], lang) if r.get("error") in NTFY_ERRS
+                                                     else t("Couldn't do it: {error}", lang, error=r.get("message") or r.get("error")))
+            return
+        self._paint(r)
+
+    @on(Button.Pressed, "#nttest")
+    def _test(self) -> None:
+        self._send()
+
+    @work(thread=True, exclusive=True, group="ntfy")
+    def _send(self) -> None:
+        r = self.app.api.ntfy_test()
+        self.app.call_from_thread(self._sent, r)
+
+    def _sent(self, r: dict) -> None:
+        if r.get("ok"):
+            self.app.notify(t("Sent. It should be on the phone in a moment.", L(self.app)), timeout=5)
+        self._paint(r)
+
+    @on(Checkbox.Changed, "#ntx")
+    def _text(self, ev: Checkbox.Changed) -> None:
+        self.app.api.ntfy_text(ev.value)
+
+    @on(Button.Pressed, "#ntoff")
+    def _off(self) -> None:
+        def yes(ok: bool) -> None:
+            if ok:
+                self._paint(self.app.api.ntfy_off())
+        self.app.push_screen(ConfirmScreen(t("Turn off notices through ntfy? The topic is removed from this computer.", L(self.app)),
+                                           t("Turn off notices", L(self.app))), yes)
+
+    @on(Button.Pressed, "#no")
+    def action_close(self) -> None:
+        self.dismiss(True)
 
 
 class PhoneScreen(ModalScreen[bool]):
@@ -2919,6 +3010,8 @@ class ConnectorsScreen(ModalScreen[None]):
                  ("calendar", "📅 " + t("Calendar", lang), t("Read only · {host}", lang, host=cal.get("host", "")) if cal.get("connected") else t("Not connected", lang)),
                  ("phone", "📱 Telegram", t("Your phone · {who}", lang, who=(C.get("phone") or {}).get("who", "")) if (C.get("phone") or {}).get("paired")
                   else t("Waiting for your phone", lang) if (C.get("phone") or {}).get("on") else t("Not connected", lang)),
+                 ("ntfy", "🔔 " + t("Notices on the phone (ntfy)", lang), t("On · {server}", lang, server=(C.get("ntfy") or {}).get("server", "").replace("https://", ""))
+                  if (C.get("ntfy") or {}).get("on") else t("Not connected", lang)),
                  ("gdrive", "📁 Google Drive", t("Connected", lang) if C["drive"].get("phase") == "ready" else t("Not connected", lang)),
                  ("github", "🐙 GitHub", t("Connected", lang) if C["github"].get("phase") == "ready" else t("Not connected", lang))]
         ol.add_option(Option(t("Built into Lanterna", lang), disabled=True))
@@ -2970,6 +3063,8 @@ class ConnectorsScreen(ModalScreen[None]):
             return self.app.push_screen(ConfirmScreen(t("Disconnect mail? The app password is removed from this computer.", lang), t("Disconnect", lang)), off)
         if x.get("builtin") == "phone":
             return self.app.push_screen(PhoneScreen(), lambda ok: self._load())
+        if x.get("builtin") == "ntfy":
+            return self.app.push_screen(NtfyScreen(), lambda ok: self._load())
         if x.get("builtin") == "calendar":
             if not (self.C.get("calendar") or {}).get("connected"):
                 return self.app.push_screen(CalendarScreen(), lambda ok: self._load())

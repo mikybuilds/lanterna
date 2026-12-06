@@ -1990,7 +1990,7 @@ class Api:
                for c in connectors.CATALOG]
         return {"catalog": cat, "categories": connectors.CATEGORIES, "mcp": self.mcp.status(), "mail": self.mail.status(),
                 "calendar": self.calendar.status(), "drive": self.drive.status(), "github": self.github.status(),
-                "phone": self.phone.status()}
+                "phone": self.phone.status(), "ntfy": self.phone.ntfy_status()}
 
     def connectors_search(self, q: str, cursor: str = "") -> dict:
         """Browse → search: the ready-made ones first, then the public MCP Registry (made by anyone)."""
@@ -2229,10 +2229,28 @@ class Api:
     def phone_notices(self, on: bool) -> dict:
         return self.phone.set_notices(bool(on))
 
+    def ntfy_status(self) -> dict:
+        return self.phone.ntfy_status()
+
+    def ntfy_on(self, server: str = "") -> dict:
+        return self.phone.ntfy_on(str(server or ""))
+
+    def ntfy_off(self) -> dict:
+        return self.phone.ntfy_off()
+
+    def ntfy_test(self) -> dict:
+        return self.phone.ntfy_test()
+
+    def ntfy_text(self, on: bool) -> dict:
+        return self.phone.ntfy_set_text(bool(on))
+
     def _notify(self, title: str, text: str) -> None:
         """A system notification, and the same to the phone when the user wants that (Settings → Phone)."""
         notify(title, text)
-        self.phone.notice(title, text)
+        # in its own thread: a slow phone server never holds up the reminders that come after
+        self._notice_thread = threading.Thread(target=self.phone.notice, args=(title, text), daemon=True,
+                                               name="phone-notice")
+        self._notice_thread.start()
 
     def calendar_disconnect(self) -> dict:
         return self.calendar.disconnect()

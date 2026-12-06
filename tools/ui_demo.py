@@ -494,7 +494,7 @@ REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thre
         "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "chat_code", "set_chat_code", "code_undo", "code_undo_files", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
         "check_private", "forget_private", "edit_last", "workdir", "backup_status", "sync_status", "github_status",
-        "drive_status", "mail_status", "calendar_status", "calendar_connect", "calendar_disconnect", "phone_status", "phone_connect", "phone_unpair", "phone_remove", "phone_notices", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
+        "drive_status", "mail_status", "calendar_status", "calendar_connect", "calendar_disconnect", "phone_status", "phone_connect", "phone_unpair", "phone_remove", "phone_notices", "ntfy_status", "ntfy_on", "ntfy_off", "ntfy_test", "ntfy_text", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
         "desktop_status", "action_cancel", "action_confirm", "pulls", "agent_less", "agent_reset"}
 DEMO_HW = Hardware(gpu="NVIDIA GeForce RTX 3060", vram_gb=12.0, vram_exact=True, ram_gb=32.0,
                    disk_free_gb=61.4, disk_total_gb=445.0, os="win32")     # the same disk as DISK_FIG
@@ -682,7 +682,8 @@ def demo_phone(api: Api) -> None:
     import httpx as _httpx
     from lanterna import phone as ph
     box: dict = {}
-    ph._vault = {"get": lambda: box.get("t", ""), "set": lambda v: box.__setitem__("t", v), "drop": lambda: box.pop("t", None)}
+    ph._vault = {"get": lambda n: box.get(n, ""), "set": lambda n, v: box.__setitem__(n, v), "drop": lambda n: box.pop(n, None)}
+    api.phone.ntfy_transport = _httpx.MockTransport(lambda r: _httpx.Response(200, json={"id": "demo"}))
 
     def tg(r: _httpx.Request) -> _httpx.Response:
         method = r.url.path.rsplit("/", 1)[1]

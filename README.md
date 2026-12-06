@@ -176,6 +176,12 @@ Write to Lanterna from your phone through your own Telegram bot. The answers com
 - The text goes through Telegram's servers, which don't encrypt bot chats end to end. The cards work as on the computer: in the **Automatic** mode there are none, so whoever controls your Telegram could then do anything Lanterna can on this computer. The window says so when that mode is on.
 - A message written while Lanterna was off isn't acted on later; Lanterna asks you to send it again.
 
+**Only notices, without Telegram: ntfy.** If you only want reminders, the morning card and Lanterna's own messages on the phone, install the free [ntfy](https://ntfy.sh) app ([iPhone](https://apps.apple.com/app/ntfy/id1625396347), [Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy)) and press **Turn on** in **Connectors → Notices on the phone (ntfy)**. Lanterna makes a long secret topic; in ntfy, press **+** and subscribe to it.
+
+- You can't answer a notice; for a chat, use the Telegram bot. Both can be on at once.
+- Whoever knows the topic can read the notices, so keep it like a password. It is kept in the system's secure store, and **Turn off notices** removes it.
+- The text goes through the ntfy server (ntfy.sh, or your own). Untick **Show the text in the notice** and the phone only hears that something came; the text stays on the computer.
+
 ## Help with this computer
 
 **Settings → Computer** (on by default). Just ask: "sort my Downloads", "what takes the most space in Downloads?", "find duplicate photos", "install VLC", "update my programs", "my computer is slow", "turn on dark mode", "stop Discord from starting with Windows", "open Google", "start Telegram", "make the accent purple and put my sea photo as wallpaper", "save this command to a text file on my desktop".

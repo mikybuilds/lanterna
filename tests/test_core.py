@@ -134,7 +134,10 @@ def test_no_unexpected_domains_in_sources():
                "img.shields.io",
                # the phone (phone.py): the user's own Telegram bot, only after they paste its token, and the
                # pairing link t.me/<bot> shown on their screen
-               "api.telegram.org", "t.me"}
+               "api.telegram.org", "t.me",
+               # notices through ntfy (phone.py): its free server, reached only after the user turns it on, and
+               # where to get its phone app (links the user opens, never fetched)
+               "ntfy.sh", "apps.apple.com", "play.google.com"}
     # Connectors: each ready-made connector's own address (checked, made by that service) is reached only after the
     # user adds it; listed in one place, connectors.py, and nowhere else
     from lanterna import connectors

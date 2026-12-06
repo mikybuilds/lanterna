@@ -3658,6 +3658,8 @@ function connLogo(name, id) {
   }
   if (id === "calendar") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
       stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg></span>`;
+  if (id === "ntfy") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
+      stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M10.5 18.5h3"/><path d="M12 7.5v4M12 14v.01"/></svg></span>`;
   if (id === "telegram") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
       stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 4 3 11.2l6.3 2.3L19 7l-7.4 8.1 6.4 4.9z"/><path d="M9.3 13.5V19l2.9-3.1"/></svg></span>`;
   if (id === "mail") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
@@ -3780,7 +3782,7 @@ function openConnectors(tab) {
   }
 
   function paintYours() {
-    const m = C.mail, k = C.calendar || {}, d = C.drive, g = C.github, servers = C.mcp.servers, ph = C.phone || {};
+    const m = C.mail, k = C.calendar || {}, d = C.drive, g = C.github, servers = C.mcp.servers, ph = C.phone || {}, nt = C.ntfy || {};
     const label = s => s.state === "ready" ? esc(t("Ready · {n} tools", { n: s.tools.length }))
       : s.signing ? `<span class="spinner"></span>${esc(t("Waiting for you to sign in in the browser…"))}`
       : s.sign_error ? `<span class="sync-err">${esc(t("Sign-in failed: {error}", { error: s.sign_error }))}</span>`
@@ -3801,6 +3803,8 @@ function openConnectors(tab) {
       ${row("calendar", t("Calendar"), k.connected ? esc(t("Read only · {host}", { host: k.host })) : esc(t("Not connected")), k.connected ? `<button class="btn ghost small" data-b="cal-off">${t("Disconnect")}</button>` : `<button class="btn primary small" data-b="cal">${t("Connect")}</button>`)}
       ${row("telegram", "Telegram", ph.paired ? esc(t("Your phone · {who}", { who: ph.who || "@" + ph.bot })) : ph.on ? esc(t("Waiting for your phone")) : esc(t("Not connected")),
         `<button class="btn ${ph.on ? "ghost" : "primary"} small" data-b="phone">${t(ph.on ? "Settings" : "Connect")}</button>`)}
+      ${row("ntfy", t("Notices on the phone (ntfy)"), nt.on ? esc(t("On · {server}", { server: nt.server.replace("https://", "") })) : esc(t("Not connected")),
+        `<button class="btn ${nt.on ? "ghost" : "primary"} small" data-b="ntfy">${t(nt.on ? "Settings" : "Connect")}</button>`)}
       ${row("gdrive", "Google Drive", d.phase === "ready" ? esc(d.account || t("Connected")) : esc(t("Not connected")), `<button class="btn ghost small" data-b="set">${t(d.phase === "ready" ? "Settings" : "Connect")}</button>`)}
       ${row("github", "GitHub", g.phase === "ready" ? esc(g.login || t("Connected")) : esc(t("Not connected")), `<button class="btn ghost small" data-b="set">${t(g.phase === "ready" ? "Settings" : "Connect")}</button>`)}
       <div class="cn-bar"><h3>${t("Added by you")} <span class="cn-count">${servers.length}</span></h3></div>
@@ -3814,6 +3818,7 @@ function openConnectors(tab) {
       if (b.dataset.b === "mail") return openMail(refresh);
       if (b.dataset.b === "cal") return openCalendar(refresh);
       if (b.dataset.b === "phone") return openPhone(refresh);
+      if (b.dataset.b === "ntfy") return openNtfy(refresh);
       if (b.dataset.b === "cal-off") { if (confirm(t("Disconnect the calendar? Its link is removed from this computer."))) { await api.calendar_disconnect(); refresh(); } return; }
       if (b.dataset.b === "mail-off") { if (confirm(t("Disconnect mail? The app password is removed from this computer."))) { await api.mail_disconnect(); refresh(); } return; }
       settingsAt();
@@ -4046,7 +4051,8 @@ function openCalendar(after) {
 
 // The phone through the user's own Telegram bot (phone.py): make a bot, pair the phone, then a log and the switch.
 const PHONE_LOG = { bot: "Bot connected", paired: "Phone paired", unpaired: "Phone disconnected", removed: "Bot removed",
-  message: "From the phone", card: "Card sent to the phone", confirmed: "Confirmed on the phone", cancelled: "Cancelled on the phone" };
+  message: "From the phone", card: "Card sent to the phone", confirmed: "Confirmed on the phone", cancelled: "Cancelled on the phone",
+  ntfy: "ntfy notices on", ntfy_off: "ntfy notices off" };
 function openPhone(after) {
   let alive = true, timer = 0;
   const v = dialog(t("Lanterna on your phone"), `<section class="mcp-risk mail-set" id="ph-body"><p class="faint"><span class="spinner"></span></p></section>`,
@@ -4098,6 +4104,55 @@ function openPhone(after) {
     if (!st.paired) timer = setTimeout(async () => paint(await api.phone_status()), 2500);   // until the phone pairs
   };
   api.phone_status().then(paint);
+}
+
+// Notices on the phone through ntfy (phone.py): a secret topic, the app subscribes to it. Notices only, no replies.
+function openNtfy(after) {
+  const v = dialog(t("Notices on the phone (ntfy)"), `<section class="mcp-risk mail-set" id="nt-body"><p class="faint"><span class="spinner"></span></p></section>`,
+    () => after && after());
+  const body = $("#nt-body", v);
+  const errs = { server: "The server address must start with https:// and have no spaces.", vault: "The system's secure store isn't available.",
+    network: "The ntfy server can't be reached now. Check the internet and try again.", limit: "The ntfy server says too many notices for now. Later ones will go through." };
+  const paint = st => {
+    if (!st.on) {
+      body.innerHTML = `<p class="muted">${esc(t("Reminders, the morning card and Lanterna's own messages as notices on your phone, through ntfy, a free app for notices. Only notices: you can't answer them (for a chat, use Telegram). The text goes through the ntfy server."))}</p>
+        <ol class="ph-steps"><li>${esc(t("Install ntfy on the phone:"))} <a class="link" data-href="${esc(st.apps.ios)}">iPhone ${icon("ext")}</a> · <a class="link" data-href="${esc(st.apps.android)}">Android ${icon("ext")}</a></li>
+        <li>${esc(t("Press Turn on here: Lanterna makes a secret topic only you know."))}</li>
+        <li>${esc(t("In ntfy, press + and subscribe to that topic."))}</li></ol>
+        <details class="nt-more"><summary class="link">${t("Your own ntfy server")}</summary>
+          <label class="cn-field"><b>${t("Server")}</b><input class="field" id="nt-s" type="url" spellcheck="false" placeholder="https://ntfy.sh"></label></details>
+        <p class="sync-err" id="nt-err" role="alert"></p>
+        <div class="dlg-btns"><button class="btn primary small" id="nt-on">${t("Turn on")}</button></div>`;
+      const ok = $("#nt-on", body), err = $("#nt-err", body);
+      ok.onclick = async () => {
+        ok.disabled = true; err.textContent = "";
+        const r = await api.ntfy_on(($("#nt-s", body).value || "").trim());
+        ok.disabled = false;
+        if (!r.ok) { err.textContent = t(errs[r.error] || "Couldn't do it: {error}", { error: r.message || r.error }); return; }
+        paint(r);
+      };
+      ok.focus();
+      return;
+    }
+    body.innerHTML = `<p class="muted">${esc(t("In ntfy on the phone, press +, paste this topic and press Subscribe. Server: {server}.", { server: st.server.replace("https://", "") }))}</p>
+      <div class="nt-topic"><code id="nt-t">${esc(st.topic)}</code><button class="btn ghost small" id="nt-copy">${t("Copy")}</button></div>
+      <p class="muted">${esc(t("Keep the topic like a password: whoever knows it can read the notices."))}</p>
+      <label class="check"><input type="checkbox" id="nt-x" ${st.text ? "checked" : ""}><span><b>${t("Show the text in the notice")}</b><small>${esc(t("Off: the notice only says that something came; the text stays on the computer."))}</small></span></label>
+      <p class="sync-err" id="nt-err" role="alert">${st.error ? esc(t(errs[st.error] || "Couldn't do it: {error}", { error: st.error })) : ""}</p>
+      <div class="dlg-btns"><button class="btn ghost small danger" id="nt-off">${t("Turn off notices")}</button>
+        <button class="btn primary small" id="nt-test">${t("Send a test")}</button></div>`;
+    $("#nt-copy", body).onclick = async e => { if (await copyText(st.topic)) e.target.textContent = t("Copied"); };
+    $("#nt-x", body).onchange = async e => paint(await api.ntfy_text(e.target.checked));
+    $("#nt-off", body).onclick = async () => { if (confirm(t("Turn off notices through ntfy? The topic is removed from this computer."))) paint(await api.ntfy_off()); };
+    $("#nt-test", body).onclick = async e => {
+      e.target.disabled = true;
+      const r = await api.ntfy_test();
+      e.target.disabled = false;
+      if (r.ok) toast(t("Sent. It should be on the phone in a moment."));
+      else paint(r);
+    };
+  };
+  api.ntfy_status().then(paint);
 }
 
 function askLanterna(text) {

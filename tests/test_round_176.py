@@ -255,10 +255,12 @@ def test_notices_go_to_the_phone_when_wanted(tg, monkeypatch):
     shown = []
     monkeypatch.setattr(appmod, "notify", lambda title, text: shown.append(title))
     api._notify("Lanterna ⏰", "Buy bread")
+    api._notice_thread.join(5)
     assert shown == ["Lanterna ⏰"] and fake.said()[-1] == "Lanterna ⏰\nBuy bread"
     api.phone_notices(False)
     n = len(fake.said())
     api._notify("Lanterna ⏰", "Buy milk")
+    api._notice_thread.join(5)
     assert len(fake.said()) == n and shown == ["Lanterna ⏰", "Lanterna ⏰"]
 
 

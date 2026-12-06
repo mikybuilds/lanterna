@@ -1,4 +1,4 @@
-"""Lanterna on the phone, through the user's own Telegram bot (06.12.2026, the user's choice: «повний чат із картами
+"""Lanterna on the phone, through the user's own Telegram bot (or ntfy for notices only) (06.12.2026, the user's choice: «повний чат із картами
 + тг бота», with «Вимикач і журнал на ПК» as the protection).
 
 - The user makes a bot with @BotFather and pastes its token; it stays in the system's secure store.
@@ -20,6 +20,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -40,22 +41,29 @@ _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # no 0/O, 1/I: easy to type fro
 TYPING_S = 4.5
 
 
-def _get() -> str:
+NTFY_VAULT = "ntfy-topic"                    # the secret ntfy topic in the system's secure store
+NTFY_SERVER = "https://ntfy.sh"
+NTFY_APPS = {"ios": "https://apps.apple.com/app/ntfy/id1625396347",
+             "android": "https://play.google.com/store/apps/details?id=io.heckel.ntfy"}
+_TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
+
+
+def _get(name: str) -> str:
     try:
-        return keys.get_long(VAULT) or ""
+        return keys.get_long(name) or ""
     except Exception:                                         # noqa: BLE001  no system vault
         return ""
 
 
-def _drop() -> None:
+def _drop(name: str) -> None:
     try:
-        keys.delete_long(VAULT)
+        keys.delete_long(name)
     except Exception:                                         # noqa: BLE001
         pass
 
 
-# the bot's token in the system's secure store (tests swap this for a dict)
-_vault = {"get": _get, "set": lambda v: keys.set_long(VAULT, v), "drop": _drop}
+# the bot's token and the ntfy topic in the system's secure store (tests swap this for a dict)
+_vault = {"get": _get, "set": lambda name, v: keys.set_long(name, v), "drop": _drop}
 
 
 class PhoneError(Exception):
@@ -136,6 +144,8 @@ class Phone:
     bot: Bot | None = None
     pair: _Pair = field(default_factory=_Pair)
     status_error: str = ""
+    ntfy_error: str = ""
+    ntfy_transport: httpx.BaseTransport | None = None
     _stop: threading.Event = field(default_factory=threading.Event)
     _thread: threading.Thread | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -154,7 +164,7 @@ class Phone:
 
     @staticmethod
     def token() -> str:
-        return _vault["get"]()
+        return _vault["get"](VAULT)
 
     def lang(self) -> str:
         return self.s.lang
@@ -167,7 +177,7 @@ class Phone:
                 "link": self._link() if has and not self.s.tg_chat else "", "code": show_short(self.pair.short)
                 if has and not self.s.tg_chat else "", "notices": self.s.phone_notices,
                 "error": self.status_error, "full_mode": self.s.pc_mode == "full" or self.s.code_mode == "full",
-                "log": self.log()[-30:][::-1]}
+                "log": self.log()[-30:][::-1], "ntfy": self.ntfy_status()}
 
     def _link(self) -> str:
         if not self.pair.open():
@@ -186,7 +196,7 @@ class Phone:
         if not isinstance(me, dict) or not me.get("is_bot") or not me.get("username"):
             return {"ok": False, "error": "token"}
         try:
-            _vault["set"](tok)
+            _vault["set"](VAULT, tok)
         except Exception as e:                                # noqa: BLE001
             return {"ok": False, "error": "vault", "message": str(e)[:200]}
         self.s.phone, self.s.tg_bot, self.s.tg_chat, self.s.tg_who, self.s.tg_offset = "telegram", me["username"], 0, "", 0
@@ -208,7 +218,7 @@ class Phone:
     def remove(self) -> dict:
         self.unpair()
         self.stop()
-        _vault["drop"]()
+        _vault["drop"](VAULT)
         self.s.phone, self.s.tg_bot, self.s.tg_offset = "", "", 0
         self.s.save()
         self.add_log("removed", "")
@@ -419,13 +429,83 @@ class Phone:
         except PhoneError:
             pass
 
+    # ---------------------------------------------------------------- ntfy: notices only (the user's choice: «Обидва на вибір»)
+    # A free push app (ntfy.sh, or the user's own ntfy server). Lanterna makes a long random topic: whoever knows its
+    # name can read it, so it is kept like a key and never logged. ntfy can't take replies.
+    @staticmethod
+    def topic() -> str:
+        return _vault["get"](NTFY_VAULT)
+
+    def ntfy_status(self) -> dict:
+        top = self.topic()
+        server = self.s.ntfy_server or NTFY_SERVER
+        return {"on": bool(top), "server": server, "topic": top, "url": f"{server}/{top}" if top else "",
+                "text": self.s.ntfy_text, "apps": NTFY_APPS, "error": self.ntfy_error}
+
+    def ntfy_on(self, server: str = "") -> dict:
+        server = (str(server or "").strip().rstrip("/") or NTFY_SERVER)
+        u = urlsplit(server)
+        try:
+            u.port                                            # a port that isn't a number raises here
+        except ValueError:
+            return {"ok": False, "error": "server"}
+        if (u.scheme != "https" or not re.fullmatch(r"[A-Za-z0-9.-]+", u.hostname or "") or u.username or u.query
+                or u.fragment or not re.fullmatch(r"[A-Za-z0-9._~/-]*", u.path)):
+            return {"ok": False, "error": "server"}
+        top = self.topic() or "lanterna-" + secrets.token_urlsafe(24).replace("_", "x")
+        try:
+            _vault["set"](NTFY_VAULT, top)
+        except Exception as e:                                # noqa: BLE001
+            return {"ok": False, "error": "vault", "message": str(e)[:200]}
+        self.s.ntfy_server = "" if server == NTFY_SERVER else server
+        self.s.save()
+        self.add_log("ntfy", server.split("://", 1)[1])
+        return {"ok": True, **self.ntfy_status()}
+
+    def ntfy_off(self) -> dict:
+        _vault["drop"](NTFY_VAULT)
+        self.s.ntfy_server = ""
+        self.s.save()
+        self.add_log("ntfy_off", "")
+        return self.ntfy_status()
+
+    def ntfy_set_text(self, on: bool) -> dict:
+        self.s.ntfy_text = bool(on)
+        self.s.save()
+        return self.ntfy_status()
+
+    def ntfy_test(self) -> dict:
+        ok = self._ntfy("Lanterna 🏮", t("Notices from Lanterna will come here.", self.lang()), force_text=True)
+        return {"ok": ok, **self.ntfy_status()}
+
+    def _ntfy(self, title: str, text: str, force_text: bool = False) -> bool:
+        top = self.topic()
+        if not top:
+            return False
+        lang = self.lang()
+        if not (self.s.ntfy_text or force_text):           # only that something came: the text stays on the PC
+            text = t("Lanterna has something for you. Open it on the computer.", lang)
+        body = {"topic": top, "title": title[:120], "message": text[:3500]}
+        try:
+            with httpx.Client(timeout=15, transport=self.ntfy_transport, headers={"User-Agent": "Lanterna"}) as c:
+                r = c.post(self.s.ntfy_server or NTFY_SERVER, json=body)
+        except httpx.HTTPError:
+            self.ntfy_error = "network"
+            return False
+        self.ntfy_error = "" if r.status_code < 300 else ("limit" if r.status_code == 429 else f"HTTP {r.status_code}")
+        return r.status_code < 300
+
     # ---------------------------------------------------------------- to the phone
     def notice(self, title: str, text: str) -> bool:
-        """Reminders, the morning card, Lanterna's own messages: also to the phone when the user wants it."""
+        """Reminders, the morning card, Lanterna's own messages: also to the phone when the user wants it
+        (the Telegram bot and/or ntfy)."""
+        sent = False
+        if self.topic():
+            sent = self._ntfy(title, text)
         if self.s.phone != "telegram" or not self.s.tg_chat or not self.s.phone_notices:
-            return False
+            return sent
         try:
             self.say(f"{title}\n{text}".strip())
             return True
         except PhoneError:
-            return False
+            return sent

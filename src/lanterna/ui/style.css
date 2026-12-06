@@ -1191,6 +1191,9 @@ body.private .newpriv { border-color: var(--text); color: var(--text); backgroun
 .ph-code { font: 600 28px/1.2 var(--mono); letter-spacing: .12em; margin: 10px 0; user-select: all; }
 .ph-log { list-style: none; padding: 0; margin: 6px 0 0; max-height: 180px; overflow: auto; font-size: 13px; }
 .ph-log li { padding: 4px 0; border-top: 1px solid var(--line); }
+.nt-topic { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
+.nt-topic code { font: 400 13px/1.4 var(--mono); overflow-wrap: anywhere; user-select: all; }
+.nt-more { margin: 6px 0 0; font-size: 13px; }
 .ml-srv { display: grid; grid-template-columns: 1fr 90px; gap: 8px; margin-top: 8px; }
 @media (max-width: 640px) {
   .cn-find { max-width: none; flex-basis: 100%; margin-left: 0; order: 5; }

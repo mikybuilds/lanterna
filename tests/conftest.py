@@ -12,11 +12,12 @@ def _own_data_folder(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_telegram_bot(monkeypatch):
-    """The phone's bot token lives in a dict here, never in (or read from) this computer's real secure store."""
+    """The phone's bot token and ntfy topic live in a dict here, never in (or read from) this computer's real
+    secure store."""
     from lanterna import phone
     box = {}
-    monkeypatch.setattr(phone, "_vault", {"get": lambda: box.get("t", ""), "set": lambda v: box.__setitem__("t", v),
-                                          "drop": lambda: box.pop("t", None)})
+    monkeypatch.setattr(phone, "_vault", {"get": lambda n: box.get(n, ""), "set": lambda n, v: box.__setitem__(n, v),
+                                          "drop": lambda n: box.pop(n, None)})
 
 
 @pytest.fixture(autouse=True)

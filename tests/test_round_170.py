@@ -201,8 +201,8 @@ def test_write_later_is_done_once_in_the_chat_it_was_asked_in(tmp_path, monkeypa
     monkeypatch.setattr(appmod, "Conversation", Conv)
     monkeypatch.setattr(a, "_get_router", lambda refresh=False: None)
     started = []
-    monkeypatch.setattr(appmod.threading, "Thread", lambda target, args, daemon: type(
-        "T", (), {"start": lambda self: started.append(target(*args))})())
+    monkeypatch.setattr(appmod.threading, "Thread", lambda target, args, daemon, name="": type(   # not the phone's notice
+        "T", (), {"start": lambda self: name == "phone-notice" or started.append(target(*args))})())
     assert a.check_tasks(x["next"] + 5) == 1 and started == ["Silksong is out today."]
     m = a.messages(th)[-1]
     assert m["content"] == "Silksong is out today." and m["own"] == {"kind": "later", "topic": ""}
