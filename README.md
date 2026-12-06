@@ -176,6 +176,18 @@ Write to Lanterna from your phone through your own Telegram bot. The answers com
 - The text goes through Telegram's servers, which don't encrypt bot chats end to end. The cards work as on the computer: in the **Automatic** mode there are none, so whoever controls your Telegram could then do anything Lanterna can on this computer. The window says so when that mode is on.
 - A message written while Lanterna was off isn't acted on later; Lanterna asks you to send it again.
 
+**The Lanterna app on your phone.** Without Telegram, the phone can have Lanterna's own small app on its home screen: your chats, new messages and cards with **Confirm** and **Cancel**, as on the computer. It reaches this computer through a free Cloudflare quick tunnel made by `cloudflared` (a small program from Cloudflare, no account; on Windows the window installs it with winget).
+
+1. In Lanterna, open **Connectors → Lanterna app on the phone** and press **Turn on**. It shows an address and a code.
+2. On the phone, open the address in Safari or Chrome (**Send it to my phone** sends it through Telegram or ntfy, if one is on) and type the code. The code works for 15 minutes and for one phone; after 5 wrong tries it is gone.
+3. Add it to the home screen: in Safari, **Share → Add to Home Screen**; in Chrome, **⋮ → Add to Home screen**.
+
+- The tunnel's address changes each time Lanterna starts. The app keeps its own files on the phone and finds the new address by itself in a secret ntfy topic, so the icon keeps working.
+- Each phone gets its own long key; the computer keeps only its hash. The same window lists the paired phones and removes any of them at once, and **Turn off the app** closes the tunnel.
+- The phone reaches only the chats: no settings, keys, files or connectors.
+- Nothing on the computer listens to the network: the small server is on 127.0.0.1 and `cloudflared` only connects out. The text goes through Cloudflare, which opens the https there.
+- Tested on the computer in a phone-sized browser, with a real tunnel. Not yet on a real iPhone or Android.
+
 **Only notices, without Telegram: ntfy.** If you only want reminders, the morning card and Lanterna's own messages on the phone, install the free [ntfy](https://ntfy.sh) app ([iPhone](https://apps.apple.com/app/ntfy/id1625396347), [Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy)) and press **Turn on** in **Connectors → Notices on the phone (ntfy)**. Lanterna makes a long secret topic; in ntfy, press **+** and subscribe to it.
 
 - You can't answer a notice; for a chat, use the Telegram bot. Both can be on at once.

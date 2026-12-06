@@ -191,6 +191,8 @@ class Api:
         self.calendar = calendar_ics.Connector()              # the user's calendar by its private iCal link (read only)
         from . import phone
         self.phone = phone.Phone(self)                         # the user's own Telegram bot (phone.py)
+        from . import phoneapp
+        self.phone_app = phoneapp.PhoneApp(self)               # the app on the phone, through a tunnel (phoneapp.py)
         from . import mcp
         self.mcp = mcp.Hub(self.actions)                      # outside tools the user added (off until they turn it on)
         from . import coder
@@ -277,6 +279,7 @@ class Api:
             threading.Thread(target=lambda: (updates.cleanup(), updates.cleanup_app()), daemon=True).start()
             threading.Thread(target=self._health_loop, daemon=True).start()
             self.phone.start()
+            self.phone_app.start()
 
     def _health_loop(self, first_wait: float = 90, every: float = 3600) -> None:
         """Once a day, quietly: one tiny request to the first untested online models and to those that hung before."""
@@ -1990,7 +1993,7 @@ class Api:
                for c in connectors.CATALOG]
         return {"catalog": cat, "categories": connectors.CATEGORIES, "mcp": self.mcp.status(), "mail": self.mail.status(),
                 "calendar": self.calendar.status(), "drive": self.drive.status(), "github": self.github.status(),
-                "phone": self.phone.status(), "ntfy": self.phone.ntfy_status()}
+                "phone": self.phone.status(), "ntfy": self.phone.ntfy_status(), "phone_app": self.phone_app.status()}
 
     def connectors_search(self, q: str, cursor: str = "") -> dict:
         """Browse → search: the ready-made ones first, then the public MCP Registry (made by anyone)."""
@@ -2243,6 +2246,28 @@ class Api:
 
     def ntfy_text(self, on: bool) -> dict:
         return self.phone.ntfy_set_text(bool(on))
+
+    # Connectors → Lanterna app on the phone (phoneapp.py)
+    def phone_app_status(self) -> dict:
+        return self.phone_app.status()
+
+    def phone_app_on(self) -> dict:
+        return self.phone_app.turn_on()
+
+    def phone_app_off(self) -> dict:
+        return self.phone_app.turn_off()
+
+    def phone_app_code(self) -> dict:
+        return self.phone_app.new_code()
+
+    def phone_app_forget(self, did: str) -> dict:
+        return self.phone_app.forget(str(did or ""))
+
+    def phone_app_install(self) -> dict:
+        return self.phone_app.install()
+
+    def phone_app_send_link(self) -> dict:
+        return self.phone_app.send_link()
 
     def _notify(self, title: str, text: str) -> None:
         """A system notification, and the same to the phone when the user wants that (Settings → Phone)."""

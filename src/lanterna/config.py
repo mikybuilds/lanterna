@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from platformdirs import user_config_dir, user_data_dir
+
+_SAVING = threading.Lock()
 
 APP = "Lanterna"
 
@@ -118,6 +121,7 @@ class Settings:
     tg_offset: int = 0                     # the next Telegram update to read
     tg_thread: int = 0                     # the chat «📱 Telegram» on the PC
     ntfy_server: str = ""                  # ntfy for notices ("" = ntfy.sh; the topic is in the secure store)
+    phone_app: bool = False                # the app on the phone is on (the server and the tunnel start with Lanterna)
     ntfy_text: bool = True                 # the notice shows its text (else only that something came)
     browser_sites: dict = field(default_factory=dict)   # {"site": "allow"}: no cards for ordinary actions there (ask mode)
     browser_never: list = field(default_factory=list)   # sites Lanterna never touches in Chrome
@@ -137,7 +141,9 @@ class Settings:
         return cls(**known)
 
     def save(self) -> None:
-        f = config_dir() / "settings.json"
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(f)
+        # one save at a time: the phone's threads, the scheduler and the window can save at the same moment
+        with _SAVING:
+            f = config_dir() / "settings.json"
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(f)

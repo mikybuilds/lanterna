@@ -13,6 +13,7 @@ $env:SOURCE_DATE_EPOCH = "1577836800"
     --add-data "src\lanterna\ui;lanterna\ui" `
     --add-data "src\lanterna\locale;lanterna\locale" `
     --add-data "src\lanterna\chrome;lanterna\chrome" `
+    --add-data "src\lanterna\phone_app;lanterna\phone_app" `
     --collect-submodules keyring `
     --collect-all webview `
     --collect-all pypdfium2 `

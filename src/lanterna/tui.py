@@ -2453,7 +2453,9 @@ PHONE_ERRS = {"token": "Telegram doesn't know this token. Copy the whole token f
               "vault": "The system's secure store isn't available."}
 PHONE_LOG = {"bot": "Bot connected", "paired": "Phone paired", "unpaired": "Phone disconnected", "removed": "Bot removed",
              "message": "From the phone", "card": "Card sent to the phone", "confirmed": "Confirmed on the phone",
-             "cancelled": "Cancelled on the phone", "ntfy": "ntfy notices on", "ntfy_off": "ntfy notices off"}
+             "cancelled": "Cancelled on the phone", "ntfy": "ntfy notices on", "ntfy_off": "ntfy notices off",
+             "app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phone app paired",
+             "app_removed": "Phone removed from the app"}
 
 
 NTFY_ERRS = {"server": "The server address must start with https:// and have no spaces.", "vault": "The system's secure store isn't available.",
@@ -2541,6 +2543,107 @@ class NtfyScreen(ModalScreen[bool]):
                 self._paint(self.app.api.ntfy_off())
         self.app.push_screen(ConfirmScreen(t("Turn off notices through ntfy? The topic is removed from this computer.", L(self.app)),
                                            t("Turn off notices", L(self.app))), yes)
+
+    @on(Button.Pressed, "#no")
+    def action_close(self) -> None:
+        self.dismiss(True)
+
+
+class PhoneAppScreen(ModalScreen[bool]):
+    """The Lanterna app on the phone (phoneapp.py): the tunnel's address, the code to pair, the paired phones."""
+
+    BINDINGS = [Binding("escape", "close", show=False)]
+
+    def compose(self) -> ComposeResult:
+        lang = L(self.app)
+        with VerticalScroll(classes="dialog"):
+            yield Label(t("Lanterna app on the phone", lang), classes="h")
+            yield Static("", id="patext", markup=False)
+            yield Static("", id="paerr", classes="bad", markup=False)
+            yield OptionList(id="padevs")
+            with Horizontal(classes="row"):
+                yield Button(t("Turn on", lang), id="paon", variant="primary")
+                yield Button(t("Install cloudflared", lang), id="painst", variant="primary")
+                yield Button(t("New code", lang), id="pacode", variant="primary")
+                yield Button(t("Turn off the app", lang), id="paoff", variant="error")
+                yield Button(t("Close", lang), id="no")
+
+    def on_mount(self) -> None:
+        self._paint(self.app.api.phone_app_status())
+        self.set_interval(2.5, self._again)
+
+    def _again(self) -> None:
+        st = self.app.api.phone_app_status()
+        if st.get("tunnel") == "starting" or st.get("code") or st.get("url") != getattr(self, "_url", ""):
+            self._paint(st)
+
+    def _paint(self, st: dict) -> None:
+        lang, on = L(self.app), bool(st.get("on"))
+        self._st, self._url = st, st.get("url", "")
+        intro = t("Chat with Lanterna from an app on your phone's home screen (iPhone or Android), with cards as on the computer. The phone reaches this computer through a free Cloudflare tunnel: cloudflared, a small program from Cloudflare, no account needed. The text goes through Cloudflare. It works while this computer is on and Lanterna is running.", lang)
+        if not on:
+            text = intro + ("" if st.get("cloudflared") else "\n\n" + t("First install cloudflared.", lang)
+                            + ("" if st.get("can_install") else " " + st.get("page", "")))
+        elif st.get("tunnel") == "on":
+            text = (t("On the phone, open this address in Safari or Chrome:", lang) + f"\n    {st['url']}\n\n"
+                    + (t("Type this code there. It works for 15 minutes.", lang) + f"\n    {st['code']}" if st.get("code")
+                       else t("To pair another phone, make a new code.", lang))
+                    + "\n\n" + t("Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen.", lang))
+        elif st.get("tunnel") == "error":
+            text = t("The tunnel didn't start: {error}", lang, error=st.get("error") or "?")
+        else:
+            text = t("Starting the tunnel…", lang)
+        if on and st.get("full_mode"):
+            text = t("The Automatic mode is on (Settings → Computer or Code): it shows no cards, so whoever has a paired phone can do anything Lanterna can on this computer.", lang) + "\n\n" + text
+        self.query_one("#patext", Static).update(text)
+        err = st.get("text") or ("" if st.get("error") == "cloudflared" or st.get("tunnel") == "error" else st.get("error") or "")
+        self.query_one("#paerr", Static).update(err)
+        self.query_one("#paon").display = (not on and bool(st.get("cloudflared"))) or st.get("tunnel") == "error"
+        self.query_one("#painst").display = not on and not st.get("cloudflared") and bool(st.get("can_install"))
+        self.query_one("#pacode").display = on and st.get("tunnel") == "on" and not st.get("code")
+        self.query_one("#paoff").display = on
+        devs = self.query_one("#padevs", OptionList)
+        devs.clear_options()
+        for d in st.get("devices") or []:
+            devs.add_option(Option("✕ " + t("Remove", lang) + f"  {d['name']}", id=d["id"]))
+        devs.display = bool(st.get("devices"))
+
+    @on(Button.Pressed, "#paon")
+    def _on(self) -> None:
+        self._paint(self.app.api.phone_app_on())
+
+    @on(Button.Pressed, "#painst")
+    def _inst(self) -> None:
+        self.query_one("#paerr", Static).update(t("Installing… this can take a few minutes.", L(self.app)))
+        self._install()
+
+    @work(thread=True, exclusive=True, group="phone-app")
+    def _install(self) -> None:
+        r = self.app.api.phone_app_install()
+        st = r if r.get("ok") else {**self.app.api.phone_app_status(), "text": r.get("text", "")}
+        self.app.call_from_thread(self._paint, st)
+
+    @on(Button.Pressed, "#pacode")
+    def _code(self) -> None:
+        self._paint(self.app.api.phone_app_code())
+
+    @on(OptionList.OptionSelected, "#padevs")
+    def _forget(self, ev: OptionList.OptionSelected) -> None:
+        did = ev.option.id
+
+        def yes(ok: bool) -> None:
+            if ok:
+                self._paint(self.app.api.phone_app_forget(did))
+        self.app.push_screen(ConfirmScreen(t("Remove this phone? It can't reach Lanterna any more until it pairs again.", L(self.app)),
+                                           t("Remove", L(self.app))), yes)
+
+    @on(Button.Pressed, "#paoff")
+    def _off(self) -> None:
+        def yes(ok: bool) -> None:
+            if ok:
+                self._paint(self.app.api.phone_app_off())
+        self.app.push_screen(ConfirmScreen(t("Turn off the phone app? The tunnel closes and the phones can't reach Lanterna until you turn it on again.", L(self.app)),
+                                           t("Turn off the app", L(self.app))), yes)
 
     @on(Button.Pressed, "#no")
     def action_close(self) -> None:
@@ -3010,6 +3113,9 @@ class ConnectorsScreen(ModalScreen[None]):
                  ("calendar", "📅 " + t("Calendar", lang), t("Read only · {host}", lang, host=cal.get("host", "")) if cal.get("connected") else t("Not connected", lang)),
                  ("phone", "📱 Telegram", t("Your phone · {who}", lang, who=(C.get("phone") or {}).get("who", "")) if (C.get("phone") or {}).get("paired")
                   else t("Waiting for your phone", lang) if (C.get("phone") or {}).get("on") else t("Not connected", lang)),
+                 ("phone_app", "📲 " + t("Lanterna app on the phone", lang),
+                  t("On · phones: {n}", lang, n=len((C.get("phone_app") or {}).get("devices") or []))
+                  if (C.get("phone_app") or {}).get("on") else t("Not connected", lang)),
                  ("ntfy", "🔔 " + t("Notices on the phone (ntfy)", lang), t("On · {server}", lang, server=(C.get("ntfy") or {}).get("server", "").replace("https://", ""))
                   if (C.get("ntfy") or {}).get("on") else t("Not connected", lang)),
                  ("gdrive", "📁 Google Drive", t("Connected", lang) if C["drive"].get("phase") == "ready" else t("Not connected", lang)),
@@ -3065,6 +3171,8 @@ class ConnectorsScreen(ModalScreen[None]):
             return self.app.push_screen(PhoneScreen(), lambda ok: self._load())
         if x.get("builtin") == "ntfy":
             return self.app.push_screen(NtfyScreen(), lambda ok: self._load())
+        if x.get("builtin") == "phone_app":
+            return self.app.push_screen(PhoneAppScreen(), lambda ok: self._load())
         if x.get("builtin") == "calendar":
             if not (self.C.get("calendar") or {}).get("connected"):
                 return self.app.push_screen(CalendarScreen(), lambda ok: self._load())

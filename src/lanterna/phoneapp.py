@@ -1,0 +1,509 @@
+"""The Lanterna app on the phone: a small web app (phone_app/) that the phone opens and keeps on its home screen.
+
+It talks to Lanterna on this computer through a Cloudflare quick tunnel: cloudflared (a free program from Cloudflare,
+no account) gives a random https address that leads to a small server here on 127.0.0.1. Nothing on this computer
+listens to the network: cloudflared only goes out. The address changes each time the tunnel starts, so it is also
+put in a secret ntfy topic the app reads to find the computer again.
+
+What keeps it safe:
+- the phone pairs with a one-time code shown on this computer (15 minutes, 5 tries); the code also names the ntfy
+  topic where the app finds this computer while pairing, so nobody else knows where to look;
+- each paired phone gets its own long token; only its hash is kept here, and the computer lists the phones and
+  removes any of them (Connectors → Lanterna app on the phone). Turning the app off stops the server and the tunnel;
+- the phone can only do what the window's chat does: read and write chats, and press a card's Confirm or Cancel.
+  Settings, keys, files and connectors are not reachable from it;
+- the text goes through Cloudflare (it opens the https there) and the address through ntfy.sh.
+"""
+from __future__ import annotations
+
+import atexit
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable
+
+import httpx
+
+from . import phone
+from .config import data_dir
+
+APP_DIR = Path(__file__).parent / "phone_app"
+DEVICES = "phone-devices.json"
+TOPIC_VAULT = "phone-app-topic"            # where the app finds this computer after pairing (an ntfy topic)
+PAIR_S, TRIES = 15 * 60, 5
+CODE_LEN = 10
+TUNNEL_RE = re.compile(r"https:" r"//[a-z0-9-]+\.trycloudflare\.com")   # (split in two: not an address Lanterna opens)
+WINGET_ID = "Cloudflare.cloudflared"
+DOWNLOAD_PAGE = "https://github.com/cloudflare/cloudflared/releases/latest"   # Cloudflare's own downloads
+REPOST_S = 6 * 3600                        # ntfy.sh keeps a message 12 hours: the address is said again before that
+MAX_BODY = 64_000
+MAX_DEVICES = 10
+CALLS = {"hello", "threads", "messages", "send", "poll", "stop", "confirm", "cancel"}
+LOG = {"app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phone app paired",
+       "app_removed": "Phone removed from the app"}
+
+# what the app on the phone says, translated on this computer (served as strings.json)
+STRINGS = ["Lanterna", "Type the code from your computer", "Lanterna on the computer: Connectors → Lanterna app on the phone → Turn on.",
+           "Pair", "Wrong code. Check it on the computer and try again.", "The code has expired. Make a new one on the computer.",
+           "Looking for your computer…", "Can't find your computer. Is it on, with Lanterna running and the phone app turned on?",
+           "Try again", "Chats", "New chat", "Message Lanterna", "Send", "Stop", "Confirm", "Cancel", "Done", "Cancelled",
+           "Lanterna is thinking…", "Lanterna couldn't answer: {error}", "No chats yet.", "Back",
+           "This phone was removed on the computer. Pair it again with a new code.", "Unpair this phone",
+           "Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen.",
+           "The phone app works while the computer is on and Lanterna is running.", "Too many wrong codes. Make a new one on the computer."]
+
+
+def _alphabet_code(n: int = CODE_LEN) -> str:
+    return "".join(secrets.choice(phone._ALPHABET) for _ in range(n))
+
+
+def clean_code(code: str) -> str:
+    """What the user typed: any case, with spaces or dashes (the code has no 0/O or 1/I to mix up)."""
+    s = re.sub(r"[\s-]+", "", str(code or "")).upper()
+    return s if re.fullmatch(f"[{phone._ALPHABET}]{{{CODE_LEN}}}", s) else ""
+
+
+def pair_topic(code: str) -> str:
+    """The ntfy topic where the app finds this computer while pairing: only who has the code can name it."""
+    return "lanterna-pair-" + hashlib.sha256(("lanterna-pair:" + code).encode()).hexdigest()[:40]
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def find_cloudflared(which: Callable[..., str | None] = shutil.which, env: dict | None = None) -> str:
+    """cloudflared's path, or "": on PATH, or where winget's installer puts it (PATH is new only for new programs)."""
+    env = env if env is not None else os.environ
+    found = which("cloudflared")
+    if found:
+        return found
+    if sys.platform == "win32":
+        for base in (env.get("ProgramFiles(x86)"), env.get("ProgramFiles"), env.get("LOCALAPPDATA")):
+            for p in (Path(base or "") / "cloudflared" / "cloudflared.exe",
+                      Path(base or "") / "Microsoft" / "WinGet" / "Links" / "cloudflared.exe"):
+                if base and p.is_file():
+                    return str(p)
+    else:
+        p = Path.home() / ".local" / "bin" / "cloudflared"
+        if p.is_file():
+            return str(p)
+    return ""
+
+
+class Tunnel:
+    """One `cloudflared tunnel --url http://127.0.0.1:<port>`: its https address, or why it stopped."""
+
+    def __init__(self, exe: str, port: int, on_url: Callable[[str], None] | None = None, popen=subprocess.Popen):
+        self.exe, self.port, self.on_url, self.popen = exe, port, on_url, popen
+        self.proc = None
+        self.url, self.state, self.tail = "", "off", []
+
+    def start(self) -> None:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.state, self.url, self.tail = "starting", "", []
+        self.proc = self.popen([self.exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                               text=True, encoding="utf-8", errors="replace", creationflags=flags)
+        threading.Thread(target=self._read, daemon=True, name="cloudflared").start()
+
+    def _read(self) -> None:
+        proc = self.proc
+        for line in proc.stdout:
+            self.tail = (self.tail + [line.rstrip()[:300]])[-15:]
+            m = TUNNEL_RE.search(line)
+            if m and not self.url and "api.trycloudflare.com" not in m.group(0):
+                self.url, self.state = m.group(0), "on"
+                if self.on_url:
+                    self.on_url(self.url)
+        proc.wait()
+        if self.proc is proc and self.state != "off":
+            self.state = "error"
+
+    def stop(self) -> None:
+        proc, self.proc, self.state, self.url = self.proc, None, "off", ""
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    def why(self) -> str:
+        """The last lines that say what went wrong (cloudflared's own words)."""
+        bad = [x for x in self.tail if " ERR " in x or "error" in x.lower() or "failed" in x.lower()]
+        return (bad or self.tail or [""])[-1][-200:]
+
+
+class PhoneApp:
+    """Connectors → Lanterna app on the phone: the server, the tunnel, pairing and the paired phones."""
+
+    def __init__(self, api):
+        self.api = api
+        self.srv: ThreadingHTTPServer | None = None
+        self.tunnel: Tunnel | None = None
+        self.code, self.until, self.wrong = "", 0.0, 0
+        self.error = ""
+        self.lock = threading.RLock()
+        self.ntfy_transport = None                  # tests: a fake ntfy
+        self.popen = subprocess.Popen               # tests: a fake cloudflared
+        self.which = shutil.which
+        self.env: dict | None = None               # tests: where Program Files is
+        self._posted = 0.0
+        self._timer: threading.Thread | None = None
+        self._exit_hook = False
+
+    def _at_exit(self) -> None:
+        if self.tunnel:
+            self.tunnel.stop()
+
+    @property
+    def s(self):
+        return self.api.settings
+
+    # ---------------------------------------------------------------- the phones
+    def _path(self) -> Path:
+        return data_dir() / DEVICES
+
+    def devices(self) -> list[dict]:
+        try:
+            d = json.loads(self._path().read_text(encoding="utf-8"))
+            return [x for x in d if isinstance(x, dict) and x.get("hash")] if isinstance(d, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _save_devices(self, items: list[dict]) -> None:
+        p = self._path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, p)
+
+    def device_for(self, token: str) -> dict | None:
+        if not token or len(token) < 30:
+            return None
+        h = _hash(token)
+        return next((d for d in self.devices() if hmac.compare_digest(d["hash"], h)), None)
+
+    def forget(self, did: str) -> dict:
+        with self.lock:
+            items = self.devices()
+            gone = [d for d in items if d.get("id") == did]
+            self._save_devices([d for d in items if d.get("id") != did])
+        if gone:
+            self.api.phone.add_log("app_removed", gone[0].get("name", ""))
+        return self.status()
+
+    # ---------------------------------------------------------------- the state
+    def topic(self) -> str:
+        return phone._vault["get"](TOPIC_VAULT)
+
+    def status(self) -> dict:
+        t = self.tunnel
+        exe = find_cloudflared(self.which, self.env)
+        code = self.code if self.code and time.time() < self.until else ""
+        return {"on": bool(self.srv), "tunnel": t.state if t else "off", "url": t.url if t else "",
+                "code": code and f"{code[:5]}-{code[5:]}", "until": self.until if code else 0,
+                "devices": [{k: d.get(k) for k in ("id", "name", "added", "seen")} for d in self.devices()],
+                "cloudflared": bool(exe), "can_install": not exe and sys.platform == "win32"
+                and "winget" in self.api.apps.managers(),
+                "error": self.error or (t.why() if t and t.state == "error" else ""),
+                "full_mode": self.s.pc_mode == "full" or self.s.code_mode == "full",
+                "can_send": bool((self.s.phone == "telegram" and self.s.tg_chat) or self.api.phone.topic()),
+                "page": DOWNLOAD_PAGE}
+
+    # ---------------------------------------------------------------- on and off
+    def install(self) -> dict:
+        """Install cloudflared with winget, after the user pressed Install in the window."""
+        from .i18n import t
+        lang = self.s.lang
+        if sys.platform != "win32" or "winget" not in self.api.apps.managers():
+            return {"ok": False, "text": t("Install cloudflared from Cloudflare's page first.", lang)}
+        a = self.api.actions.run_now(lambda: self.api.apps.propose("install", WINGET_ID, "winget"))
+        if not a or a.state != "done":
+            return {"ok": False, "text": t("Couldn't do it: {error}", lang, error=(a.result if a else "") or "?")}
+        try:
+            self.api.history.add(a.kind, a.details, a.result, a.undo)
+        except OSError:
+            pass
+        return {"ok": True, **self.status()}
+
+    def turn_on(self) -> dict:
+        with self.lock:
+            exe = find_cloudflared(self.which, self.env)
+            if not exe:
+                return {**self.status(), "ok": False, "error": "cloudflared"}
+            if not self.topic():
+                phone._vault["set"](TOPIC_VAULT, "lanterna-app-" + secrets.token_hex(16))
+            self.error = ""
+            if not self.srv:
+                self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+                self.srv.daemon_threads = True
+                threading.Thread(target=self.srv.serve_forever, daemon=True, name="phone-app").start()
+            if not self.tunnel or self.tunnel.state in ("off", "error"):
+                self.tunnel = Tunnel(exe, self.srv.server_address[1], self._on_url, self.popen)
+                try:
+                    self.tunnel.start()
+                except OSError as e:
+                    self.tunnel.state, self.error = "error", str(e)[:200]
+            if not self.s.phone_app:
+                self.s.phone_app = True
+                self.s.save()
+                self.api.phone.add_log("app_on", "")
+            if not self.devices():
+                self._new_code()
+            self._keep_saying()
+            if not self._exit_hook:
+                self._exit_hook = True
+                atexit.register(self._at_exit)      # cloudflared never outlives Lanterna
+        return {"ok": True, **self.status()}
+
+    def turn_off(self) -> dict:
+        with self.lock:
+            if self.tunnel:
+                self.tunnel.stop()
+            self.tunnel = None
+            if self.srv:
+                self.srv.shutdown()
+                self.srv.server_close()
+            self.srv, self.code = None, ""
+            if self.s.phone_app:
+                self.s.phone_app = False
+                self.s.save()
+                self.api.phone.add_log("app_off", "")
+        return self.status()
+
+    def start(self) -> None:
+        """Lanterna starts: the app comes back on if it was on (a new tunnel address; the phones find it in ntfy)."""
+        if self.s.phone_app and self.devices():
+            threading.Thread(target=self.turn_on, daemon=True, name="phone-app-start").start()
+
+    def new_code(self) -> dict:
+        with self.lock:
+            self._new_code()
+        return self.status()
+
+    def _new_code(self) -> None:
+        self.code, self.until, self.wrong = _alphabet_code(), time.time() + PAIR_S, 0
+        if self.tunnel and self.tunnel.url:
+            self._say(pair_topic(self.code), self.tunnel.url)
+
+    def send_link(self) -> dict:
+        """The address to open on the phone, through Telegram or ntfy when one of them is on (the code isn't sent:
+        it is typed from this screen)."""
+        url = self.tunnel.url if self.tunnel else ""
+        if not url:
+            return {"ok": False, "error": "tunnel", **self.status()}
+        ph, sent = self.api.phone, False
+        if self.s.phone == "telegram" and self.s.tg_chat:
+            try:
+                ph.say(url)
+                sent = True
+            except phone.PhoneError:
+                pass
+        if not sent and ph.topic():
+            sent = ph._ntfy("Lanterna", url, force_text=True)
+        return {"ok": sent, "error": "" if sent else "channel", **self.status()}
+
+    # ---------------------------------------------------------------- where the phone finds this computer
+    def _on_url(self, url: str) -> None:
+        self._posted = time.time()
+        self._say(self.topic(), url)
+        if self.code and time.time() < self.until:
+            self._say(pair_topic(self.code), url)
+
+    def _keep_saying(self) -> None:
+        if self._timer and self._timer.is_alive():
+            return
+
+        def loop():
+            while self.srv:
+                time.sleep(60)
+                t = self.tunnel
+                if t and t.url and time.time() - self._posted > REPOST_S:
+                    self._posted = time.time()
+                    self._say(self.topic(), t.url)
+        self._timer = threading.Thread(target=loop, daemon=True, name="phone-app-address")
+        self._timer.start()
+
+    def _say(self, topic: str, url: str) -> bool:
+        server = self.s.ntfy_server or phone.NTFY_SERVER
+        if not topic:
+            return False
+        try:
+            with httpx.Client(timeout=15, transport=self.ntfy_transport, headers={"User-Agent": "Lanterna"}) as c:
+                r = c.post(server, json={"topic": topic, "message": url})
+            return r.status_code < 300
+        except httpx.HTTPError:
+            return False
+
+    # ---------------------------------------------------------------- pairing
+    def pair(self, code: str, name: str) -> dict:
+        with self.lock:
+            if not self.code or time.time() >= self.until:
+                return {"ok": False, "error": "expired"}
+            if self.wrong >= TRIES:
+                return {"ok": False, "error": "tries"}
+            got = clean_code(code)
+            if not got or not hmac.compare_digest(got, self.code):
+                self.wrong += 1
+                if self.wrong >= TRIES:
+                    self.code = ""
+                return {"ok": False, "error": "tries" if self.wrong >= TRIES else "code"}
+            token = secrets.token_hex(32)
+            name = re.sub(r"[^\w .,()+-]", "", str(name or ""))[:40].strip() or "Phone"
+            items = self.devices()[-(MAX_DEVICES - 1):]
+            items.append({"id": secrets.token_hex(6), "name": name, "hash": _hash(token), "added": time.time(), "seen": time.time()})
+            self._save_devices(items)
+            self.code = ""                          # one code, one phone
+        self.api.phone.add_log("app_paired", name)
+        return {"ok": True, "token": token, "topic": self.topic(), "ntfy": self.s.ntfy_server or phone.NTFY_SERVER}
+
+    # ---------------------------------------------------------------- what the phone may do
+    def call(self, device: dict, name: str, args: dict) -> dict:
+        api, lang = self.api, self.s.lang
+        if name == "hello":
+            from . import __version__
+            return {"lang": lang, "version": __version__, "device": device.get("name", ""),
+                    "full_mode": self.status()["full_mode"]}
+        if name == "threads":
+            return {"threads": [{"id": x["id"], "title": x.get("title") or "", "updated": x.get("updated") or 0}
+                                for x in api.threads()[:60]]}
+        if name == "messages":
+            tid = int(args.get("tid") or 0)
+            if tid <= 0 or not api.store.thread(tid):
+                return {"error": "chat"}
+            msgs = [{"role": m["role"], "text": str(m.get("content") or "")[:20000]}
+                    for m in api.messages(tid) if m.get("role") in ("user", "assistant")][-60:]
+            return {"messages": msgs, "cards": [self._card(c) for c in api.cards(tid)]}
+        if name == "send":
+            text = str(args.get("text") or "").strip()[:8000]
+            if not text:
+                return {"error": "empty"}
+            tid = int(args.get("tid") or 0)
+            if tid <= 0 or not api.store.thread(tid):
+                tid = api.new_thread()["id"]
+            self.api.phone.add_log("message", text[:80])
+            r = api.send(tid, text)
+            if not r.get("ok"):
+                return {"error": r.get("message") or r.get("error") or "?", "tid": tid}
+            return {"stream": r["stream"], "tid": tid}
+        if name == "poll":
+            p = api.poll(str(args.get("sid") or ""), int(args.get("offset") or 0))
+            out = {k: p.get(k) for k in ("text", "offset", "replace", "final", "done", "stopped") if k in p}
+            err = p.get("error")
+            if err:
+                out["error"] = (err.get("message") if isinstance(err, dict) else str(err)) or "?"
+            out["cards"] = [self._card(c) for c in p.get("cards") or []]
+            return out
+        if name == "stop":
+            return {"ok": api.stop_answer(str(args.get("sid") or ""))}
+        if name in ("confirm", "cancel"):
+            aid = str(args.get("id") or "")
+            r = api.action_confirm(aid) if name == "confirm" else api.action_cancel(aid)
+            self.api.phone.add_log("confirmed" if name == "confirm" else "cancelled", r.get("text") or aid)
+            return {"state": r.get("state", ""), "text": r.get("text", "")}
+        return {"error": "unknown"}
+
+    def _card(self, c: dict) -> dict:
+        from .app import action_title
+        return {"id": c["id"], "state": c.get("state", "pending"),
+                "title": action_title(c["kind"], c.get("details") or {}, "", self.s.lang)}
+
+    def strings(self) -> dict:
+        from . import i18n
+        return {lang: {s: i18n.t(s, lang) for s in STRINGS} for lang in i18n.LANGS}
+
+    # ---------------------------------------------------------------- the server cloudflared leads to
+    def _handler(self):
+        app = self
+
+        class H(BaseHTTPRequestHandler):
+            server_version = "Lanterna"
+            sys_version = ""
+
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code: int, body: bytes, ctype: str = "application/json", cache: str = "no-store") -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", cache)
+                self.send_header("Access-Control-Allow-Origin", "*")       # a token in a header, never a cookie
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _json(self, code: int, obj) -> None:
+                self._send(code, json.dumps(obj, ensure_ascii=False).encode())
+
+            def do_OPTIONS(self):
+                self._send(204, b"")
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                if path == "/api/ping":
+                    return self._json(200, {"lanterna": 1})
+                if path == "/strings.json":
+                    return self._json(200, app.strings())
+                name = path.lstrip("/") or "index.html"
+                f = (APP_DIR / name).resolve()
+                if APP_DIR.resolve() not in f.parents or not f.is_file():
+                    return self._json(404, {})
+                ctype = "application/manifest+json" if f.suffix == ".webmanifest" else \
+                    (mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+                self._send(200, f.read_bytes(), ctype, "no-cache")
+
+            def do_POST(self):
+                parts = self.path.split("?")[0].strip("/").split("/")
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > MAX_BODY:
+                    return self._json(413, {})
+                try:
+                    args = json.loads(self.rfile.read(n) or b"{}")
+                except ValueError:
+                    return self._json(400, {})
+                if not isinstance(args, dict) or len(parts) != 2 or parts[0] != "api":
+                    return self._json(404, {})
+                if parts[1] == "pair":
+                    r = app.pair(str(args.get("code") or ""), str(args.get("name") or ""))
+                    if not r["ok"]:
+                        time.sleep(1)                       # guessing is slow
+                    return self._json(200 if r["ok"] else 403, r)
+                auth = self.headers.get("Authorization") or ""
+                device = app.device_for(auth[7:].strip() if auth.startswith("Bearer ") else "")
+                if not device:
+                    time.sleep(0.5)
+                    return self._json(401, {"error": "token"})
+                if parts[1] not in CALLS:
+                    return self._json(404, {})
+                if time.time() - (device.get("seen") or 0) > 300:
+                    app._seen(device["id"])
+                try:
+                    return self._json(200, app.call(device, parts[1], args))
+                except (ValueError, KeyError, TypeError) as e:
+                    return self._json(400, {"error": type(e).__name__})
+
+        return H
+
+    def _seen(self, did: str) -> None:
+        with self.lock:
+            items = self.devices()
+            for d in items:
+                if d.get("id") == did:
+                    d["seen"] = time.time()
+            self._save_devices(items)

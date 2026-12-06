@@ -23,7 +23,7 @@ from .app import Api
 
 UI = Path(__file__).with_name("ui")
 mimetypes.add_type("font/woff2", ".woff2")          # the window's fonts (ui/fonts): Python 3.10 on Windows doesn't know it
-METHODS = {"state", "connectors", "connectors_search", "connector_add", "connector_add_entry", "connector_add_home", "mcp_sign_in", "mcp_sign_cancel", "mcp_sign_out", "mail_status", "mail_connect", "mail_disconnect", "calendar_status", "chat_code", "set_chat_code", "code_undo", "code_undo_files", "calendar_connect", "calendar_disconnect", "phone_status", "phone_connect", "phone_unpair", "phone_remove", "phone_notices", "ntfy_status", "ntfy_on", "ntfy_off", "ntfy_test", "ntfy_text", "save_settings", "check_key", "delete_key", "open_url", "models", "threads", "search_chats", "second_opinion", "snooze_reminder", "morning_preview", "morning_card", "agent_less", "agent_reset", "agent_try", "tts_status", "tts_setup", "tts_setup_cancel", "tts_say", "tts_pick", "tts_try", "tts_catalog", "tts_get", "tts_delete", "tts_sample", "new_thread",
+METHODS = {"state", "connectors", "connectors_search", "connector_add", "connector_add_entry", "connector_add_home", "mcp_sign_in", "mcp_sign_cancel", "mcp_sign_out", "mail_status", "mail_connect", "mail_disconnect", "calendar_status", "chat_code", "set_chat_code", "code_undo", "code_undo_files", "calendar_connect", "calendar_disconnect", "phone_status", "phone_connect", "phone_unpair", "phone_remove", "phone_notices", "ntfy_status", "ntfy_on", "ntfy_off", "ntfy_test", "ntfy_text", "phone_app_status", "phone_app_on", "phone_app_off", "phone_app_code", "phone_app_forget", "phone_app_install", "phone_app_send_link", "save_settings", "check_key", "delete_key", "open_url", "models", "threads", "search_chats", "second_opinion", "snooze_reminder", "morning_preview", "morning_card", "agent_less", "agent_reset", "agent_try", "tts_status", "tts_setup", "tts_setup_cancel", "tts_say", "tts_pick", "tts_try", "tts_catalog", "tts_get", "tts_delete", "tts_sample", "new_thread",
            "messages", "rename_thread", "pin_thread", "wait_title", "wait_follow_ups", "edit_last", "export_chat", "wait_memory", "export_all", "show_saved", "open_download", "show_download", "delete_thread", "send", "check_private", "poll", "stop_answer", "facts", "add_fact", "delete_fact",
            "reminders", "cancel_reminder", "alerts", "hardware", "local_status", "set_local_model",
            "pull_model", "pulls", "cancel_pull", "hf_models", "hf_files", "check_update", "update_notice", "update_install", "update_status", "limits",
@@ -532,6 +532,8 @@ def selfcheck(out: str) -> int:
     report["ui"] = all((UI / f).is_file() for f in ("index.html", "app.js", "style.css", "logo.svg"))
     report["chrome"] = all((UI.parent / "chrome" / f).is_file()               # Lanterna's Chrome extension
                            for f in ("manifest.json", "background.js", "page.js", "sidepanel.html", "icons/128.png"))
+    report["phone_app"] = all((UI.parent / "phone_app" / f).is_file()         # the app on the phone (phoneapp.py)
+                              for f in ("index.html", "app.js", "sw.js", "manifest.webmanifest", "icon-192.png"))
     try:                                                    # sync encryption must work inside the build
         from . import sync
         salt, key = b"s" * 16, b"k" * 32
@@ -560,7 +562,7 @@ def selfcheck(out: str) -> int:
     except Exception as e:                                  # noqa: BLE001
         report["error"] = str(e)
     Path(out).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-    return 0 if all(v == "ok" for k, v in report.items() if k in ("pypdf", "PIL", "webview", "keyring", "httpx", "crypto", "backup", "pdfium")) and report["ui"] and report["chrome"] else 1
+    return 0 if all(v == "ok" for k, v in report.items() if k in ("pypdf", "PIL", "webview", "keyring", "httpx", "crypto", "backup", "pdfium")) and report["ui"] and report["chrome"] and report["phone_app"] else 1
 
 
 def main(argv: list[str] | None = None) -> int:

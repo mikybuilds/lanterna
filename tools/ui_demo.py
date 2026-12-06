@@ -494,7 +494,7 @@ REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thre
         "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "chat_code", "set_chat_code", "code_undo", "code_undo_files", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
         "check_private", "forget_private", "edit_last", "workdir", "backup_status", "sync_status", "github_status",
-        "drive_status", "mail_status", "calendar_status", "calendar_connect", "calendar_disconnect", "phone_status", "phone_connect", "phone_unpair", "phone_remove", "phone_notices", "ntfy_status", "ntfy_on", "ntfy_off", "ntfy_test", "ntfy_text", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
+        "drive_status", "mail_status", "calendar_status", "calendar_connect", "calendar_disconnect", "phone_status", "phone_connect", "phone_unpair", "phone_remove", "phone_notices", "ntfy_status", "ntfy_on", "ntfy_off", "ntfy_test", "ntfy_text", "phone_app_status", "phone_app_on", "phone_app_off", "phone_app_code", "phone_app_forget", "phone_app_send_link", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
         "desktop_status", "action_cancel", "action_confirm", "pulls", "agent_less", "agent_reset"}
 DEMO_HW = Hardware(gpu="NVIDIA GeForce RTX 3060", vram_gb=12.0, vram_exact=True, ram_gb=32.0,
                    disk_free_gb=61.4, disk_total_gb=445.0, os="win32")     # the same disk as DISK_FIG
@@ -711,13 +711,66 @@ def demo_phone(api: Api) -> None:
     api.phone.status = status
 
 
+class FakeCloudflared:
+    """cloudflared for the demo: says a made-up tunnel address and runs until it is stopped. Nothing leaves the
+    computer: the phone app's small server is on 127.0.0.1, and the demo prints its address to open in a browser."""
+
+    def __call__(self, args, **kw):
+        stop = threading.Event()
+
+        class Proc:
+            stdout = iter(["INF Requesting new quick Tunnel on trycloudflare.com...\n",
+                           "INF |  https://" + "quiet-amber-lantern-demo.trycloudflare.com  |\n"])
+
+            def poll(self):
+                return 0 if stop.is_set() else None
+
+            def wait(self, timeout=None):
+                stop.wait(timeout)
+                return 0
+
+            def terminate(self):
+                stop.set()
+            kill = terminate
+        return Proc()
+
+
+class PhoneSide:
+    """What the phone app reaches: the real chats, but the demo's made-up answers."""
+
+    def __init__(self, api: Api, demo: "Demo"):
+        self._api, self._demo = api, demo
+
+    def __getattr__(self, name: str):
+        if name in ("send", "poll", "stop_answer"):
+            return getattr(self._demo, name)
+        return getattr(self._api, name)
+
+
+def demo_phone_app(api: Api, demo: "Demo") -> None:
+    pa = api.phone_app
+    pa.popen, pa.which = FakeCloudflared(), (lambda name: "cloudflared.exe")
+    pa.ntfy_transport = api.phone.ntfy_transport
+    pa.api = PhoneSide(api, demo)
+    real_on = pa.turn_on
+
+    def turn_on() -> dict:
+        r = real_on()
+        if pa.srv:
+            print(f"phone app: http://127.0.0.1:{pa.srv.server_address[1]}/", flush=True)
+        return r
+    pa.turn_on = turn_on
+
+
 def main() -> int:
     api = Api(scheduler=False)
     api.calendar = DemoCalendar()
     demo_phone(api)
     seed(api)
     gui.secrets.token_urlsafe = lambda n=16: "demo"  # a fixed token: only made-up data is served here
-    srv, _ = gui.make_server(Demo(api), PORT)
+    demo = Demo(api)
+    demo_phone_app(api, demo)
+    srv, _ = gui.make_server(demo, PORT)
     print(f"http://127.0.0.1:{PORT}/?token=demo  ({LANG}, settings in {HOME})", flush=True)
     try:
         srv.serve_forever()

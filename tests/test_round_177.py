@@ -129,6 +129,7 @@ def test_a_notice_goes_to_both_channels_when_both_are_on(tmp_path, monkeypatch):
     tg, nt = FakeTelegram(), FakeNtfy()
     api.phone.bot = phone.Bot(api.phone.token, httpx.MockTransport(tg.handle))
     api.phone.ntfy_transport = httpx.MockTransport(nt.handle)
+    monkeypatch.setattr(api.phone, "start", lambda: None)            # the test turns the loop by hand
     _paired(api, tg)
     api.ntfy_on("")
     from lanterna import app as appmod

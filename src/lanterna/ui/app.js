@@ -3658,6 +3658,8 @@ function connLogo(name, id) {
   }
   if (id === "calendar") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
       stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg></span>`;
+  if (id === "phone_app") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
+      stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M9.5 8.5h5M9.5 11.5h5M9.5 14.5h3"/></svg></span>`;
   if (id === "ntfy") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
       stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M10.5 18.5h3"/><path d="M12 7.5v4M12 14v.01"/></svg></span>`;
   if (id === "telegram") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
@@ -3782,7 +3784,7 @@ function openConnectors(tab) {
   }
 
   function paintYours() {
-    const m = C.mail, k = C.calendar || {}, d = C.drive, g = C.github, servers = C.mcp.servers, ph = C.phone || {}, nt = C.ntfy || {};
+    const m = C.mail, k = C.calendar || {}, d = C.drive, g = C.github, servers = C.mcp.servers, ph = C.phone || {}, nt = C.ntfy || {}, pa = C.phone_app || {};
     const label = s => s.state === "ready" ? esc(t("Ready · {n} tools", { n: s.tools.length }))
       : s.signing ? `<span class="spinner"></span>${esc(t("Waiting for you to sign in in the browser…"))}`
       : s.sign_error ? `<span class="sync-err">${esc(t("Sign-in failed: {error}", { error: s.sign_error }))}</span>`
@@ -3803,6 +3805,8 @@ function openConnectors(tab) {
       ${row("calendar", t("Calendar"), k.connected ? esc(t("Read only · {host}", { host: k.host })) : esc(t("Not connected")), k.connected ? `<button class="btn ghost small" data-b="cal-off">${t("Disconnect")}</button>` : `<button class="btn primary small" data-b="cal">${t("Connect")}</button>`)}
       ${row("telegram", "Telegram", ph.paired ? esc(t("Your phone · {who}", { who: ph.who || "@" + ph.bot })) : ph.on ? esc(t("Waiting for your phone")) : esc(t("Not connected")),
         `<button class="btn ${ph.on ? "ghost" : "primary"} small" data-b="phone">${t(ph.on ? "Settings" : "Connect")}</button>`)}
+      ${row("phone_app", t("Lanterna app on the phone"), pa.on ? esc(t("On · phones: {n}", { n: (pa.devices || []).length })) : esc(t("Not connected")),
+        `<button class="btn ${pa.on ? "ghost" : "primary"} small" data-b="phone_app">${t(pa.on ? "Settings" : "Connect")}</button>`)}
       ${row("ntfy", t("Notices on the phone (ntfy)"), nt.on ? esc(t("On · {server}", { server: nt.server.replace("https://", "") })) : esc(t("Not connected")),
         `<button class="btn ${nt.on ? "ghost" : "primary"} small" data-b="ntfy">${t(nt.on ? "Settings" : "Connect")}</button>`)}
       ${row("gdrive", "Google Drive", d.phase === "ready" ? esc(d.account || t("Connected")) : esc(t("Not connected")), `<button class="btn ghost small" data-b="set">${t(d.phase === "ready" ? "Settings" : "Connect")}</button>`)}
@@ -3819,6 +3823,7 @@ function openConnectors(tab) {
       if (b.dataset.b === "cal") return openCalendar(refresh);
       if (b.dataset.b === "phone") return openPhone(refresh);
       if (b.dataset.b === "ntfy") return openNtfy(refresh);
+      if (b.dataset.b === "phone_app") return openPhoneApp(refresh);
       if (b.dataset.b === "cal-off") { if (confirm(t("Disconnect the calendar? Its link is removed from this computer."))) { await api.calendar_disconnect(); refresh(); } return; }
       if (b.dataset.b === "mail-off") { if (confirm(t("Disconnect mail? The app password is removed from this computer."))) { await api.mail_disconnect(); refresh(); } return; }
       settingsAt();
@@ -4052,7 +4057,8 @@ function openCalendar(after) {
 // The phone through the user's own Telegram bot (phone.py): make a bot, pair the phone, then a log and the switch.
 const PHONE_LOG = { bot: "Bot connected", paired: "Phone paired", unpaired: "Phone disconnected", removed: "Bot removed",
   message: "From the phone", card: "Card sent to the phone", confirmed: "Confirmed on the phone", cancelled: "Cancelled on the phone",
-  ntfy: "ntfy notices on", ntfy_off: "ntfy notices off" };
+  ntfy: "ntfy notices on", ntfy_off: "ntfy notices off", app_on: "Phone app on", app_off: "Phone app off",
+  app_paired: "Phone app paired", app_removed: "Phone removed from the app" };
 function openPhone(after) {
   let alive = true, timer = 0;
   const v = dialog(t("Lanterna on your phone"), `<section class="mcp-risk mail-set" id="ph-body"><p class="faint"><span class="spinner"></span></p></section>`,
@@ -4104,6 +4110,77 @@ function openPhone(after) {
     if (!st.paired) timer = setTimeout(async () => paint(await api.phone_status()), 2500);   // until the phone pairs
   };
   api.phone_status().then(paint);
+}
+
+// The Lanterna app on the phone (phoneapp.py): a small server here, a Cloudflare quick tunnel, a code to pair.
+function openPhoneApp(after) {
+  let alive = true, timer = 0;
+  const v = dialog(t("Lanterna app on the phone"), `<section class="mcp-risk mail-set" id="pa-body"><p class="faint"><span class="spinner"></span></p></section>`,
+    () => { alive = false; clearTimeout(timer); after && after(); });
+  const body = $("#pa-body", v);
+  const when = s => new Date(s * 1000).toLocaleString(S.settings.lang, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const intro = `<p class="muted">${esc(t("Chat with Lanterna from an app on your phone's home screen (iPhone or Android), with cards as on the computer. The phone reaches this computer through a free Cloudflare tunnel: cloudflared, a small program from Cloudflare, no account needed. The text goes through Cloudflare. It works while this computer is on and Lanterna is running."))}</p>`;
+  const go = async (fn, btn) => { if (btn) btn.disabled = true; const r = await fn(); if (btn) btn.disabled = false; paint(r); };
+  const paint = st => {
+    if (!alive) return;
+    clearTimeout(timer);
+    if (!st.on) {
+      const err = st.error === "cloudflared" ? "" : st.error;
+      body.innerHTML = `${intro}
+        ${st.cloudflared ? "" : `<p>${esc(t("First install cloudflared."))} ${st.can_install ? "" : `<a class="link" data-href="${esc(st.page)}">${t("Cloudflare's page")} ${icon("ext")}</a>`}</p>`}
+        <p class="sync-err" id="pa-err" role="alert">${esc(st.text || err || "")}</p>
+        <div class="dlg-btns">${st.cloudflared ? `<button class="btn primary small" id="pa-on">${t("Turn on")}</button>`
+          : st.can_install ? `<button class="btn primary small" id="pa-inst">${t("Install cloudflared")}</button>` : ""}</div>`;
+      const on = $("#pa-on", body), inst = $("#pa-inst", body);
+      if (on) { on.onclick = () => go(api.phone_app_on, on); on.focus(); }
+      if (inst) inst.onclick = async () => {
+        inst.disabled = true; inst.innerHTML = `<span class="spinner"></span> ${t("Installing… this can take a few minutes.")}`;
+        const r = await api.phone_app_install();
+        paint(r.ok ? r : { ...(await api.phone_app_status()), text: r.text });
+      };
+      return;
+    }
+    const warn = st.full_mode ? `<p class="sync-err">${esc(t("The Automatic mode is on (Settings → Computer or Code): it shows no cards, so whoever has a paired phone can do anything Lanterna can on this computer."))}</p>` : "";
+    let tunnel;
+    if (st.tunnel === "on") {
+      tunnel = `<ol class="ph-steps"><li>${esc(t("On the phone, open this address in Safari or Chrome:"))}
+          <span class="nt-topic"><code>${esc(st.url)}</code><button class="btn ghost small" id="pa-copy">${t("Copy")}</button>
+          ${st.can_send ? `<button class="btn ghost small" id="pa-send">${t("Send it to my phone")}</button>` : ""}</span></li>
+        <li>${st.code ? `${esc(t("Type this code there. It works for 15 minutes."))}<span class="ph-code">${esc(st.code)}</span>`
+          : esc(t("To pair another phone, make a new code."))}</li>
+        <li>${esc(t("Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen."))}</li></ol>
+        <p class="faint">${esc(t("The address changes each time Lanterna starts; a paired phone finds the new one by itself."))}</p>`;
+    } else if (st.tunnel === "error") {
+      tunnel = `<p class="sync-err">${esc(t("The tunnel didn't start: {error}", { error: st.error || "?" }))}</p>
+        <div class="dlg-btns"><button class="btn ghost small" id="pa-again">${t("Try again")}</button></div>`;
+    } else {
+      tunnel = `<p class="faint"><span class="spinner"></span> ${esc(t("Starting the tunnel…"))}</p>`;
+    }
+    const devs = (st.devices || []).map(d => `<li><span><b>${esc(d.name)}</b> <span class="faint">${esc(t("since {when}", { when: when(d.added) }))}</span></span>
+        <button class="btn ghost small" data-forget="${esc(d.id)}">${t("Remove")}</button></li>`).join("");
+    body.innerHTML = `${warn}${tunnel}
+      <p class="sync-err" id="pa-err" role="alert"></p>
+      ${devs ? `<h4>${t("Paired phones")}</h4><ul class="pa-devs">${devs}</ul>` : ""}
+      <div class="dlg-btns"><button class="btn ghost small danger" id="pa-off">${t("Turn off the app")}</button>
+        ${st.tunnel === "on" && !st.code ? `<button class="btn primary small" id="pa-code">${t("New code")}</button>` : ""}</div>`;
+    const el = id => $(id, body);
+    if (el("#pa-copy")) el("#pa-copy").onclick = async e => { if (await copyText(st.url)) e.target.textContent = t("Copied"); };
+    if (el("#pa-send")) el("#pa-send").onclick = async e => {
+      e.target.disabled = true;
+      const r = await api.phone_app_send_link();
+      e.target.disabled = false;
+      if (r.ok) toast(t("Sent. It should be on the phone in a moment."));
+      else el("#pa-err").textContent = t("Couldn't do it: {error}", { error: r.error });
+    };
+    if (el("#pa-again")) el("#pa-again").onclick = e => go(api.phone_app_on, e.target);
+    if (el("#pa-code")) el("#pa-code").onclick = e => go(api.phone_app_code, e.target);
+    el("#pa-off").onclick = () => { if (confirm(t("Turn off the phone app? The tunnel closes and the phones can't reach Lanterna until you turn it on again."))) go(api.phone_app_off); };
+    for (const b of body.querySelectorAll("[data-forget]"))
+      b.onclick = () => { if (confirm(t("Remove this phone? It can't reach Lanterna any more until it pairs again."))) go(() => api.phone_app_forget(b.dataset.forget)); };
+    // until the tunnel is up and while a code waits for a phone
+    if (st.tunnel === "starting" || st.code) timer = setTimeout(async () => paint(await api.phone_app_status()), 2000);
+  };
+  api.phone_app_status().then(paint);
 }
 
 // Notices on the phone through ntfy (phone.py): a secret topic, the app subscribes to it. Notices only, no replies.
