@@ -72,9 +72,11 @@ def test_every_version_is_built_after_the_tests_on_four_systems():
         assert f'- {{ os: {os_}, python: "{py}",' in tests
         assert f"results\\junit-{os_}-{py}\\junit.xml" in windows          # each leg's results reach the report
     assert "--junitxml=junit.xml" in tests and "name: junit-${{ matrix.os }}-${{ matrix.python }}" in tests
-    assert "--junitxml=junit-windows-3.12.xml" in windows and "tools/ci_report.py" in windows and "--md tests.md" in windows
+    assert '--junitxml="$env:RUNNER_TEMP/junit-windows-3.12.xml"' in windows and "tools/ci_report.py" in windows and "--md tests.md" in windows
     assert "dist\\Lanterna-tests.json" in windows and "$env:GITHUB_STEP_SUMMARY" in windows
     assert "tui_shots.py --out tui-shots > screens.txt" in screens
+    # the secrets scan reads every file in the repo: the results (full of the tests' fake keys) never sit there before it
+    assert windows.index("scan_secrets.py") < windows.index("actions/download-artifact")
 
 
 def test_tests_md_and_the_readme_tell_it_plainly():

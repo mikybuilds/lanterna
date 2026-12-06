@@ -69,7 +69,8 @@ jobs:
       - name: Tests and secrets scan
         run: |
           pip install -e ".[dev]"
-          python -m pytest -q --junitxml=junit-windows-3.12.xml
+          # the results go outside the repo: the secrets scan below reads every file in it (and the tests' fake keys)
+          python -m pytest -q --junitxml="$env:RUNNER_TEMP/junit-windows-3.12.xml"
           if ($LASTEXITCODE -ne 0) { throw "tests failed" }     # pwsh doesn't stop on a failed program by itself
           python tools/scan_secrets.py --history
           if ($LASTEXITCODE -ne 0) { throw "secrets scan failed" }
@@ -107,7 +108,7 @@ jobs:
       - name: The tests' numbers (for the release notes, the run's summary and Lanterna-tests.json)
         shell: pwsh
         run: |
-          $runs = @("Windows · Python 3.12=junit-windows-3.12.xml",
+          $runs = @("Windows · Python 3.12=$env:RUNNER_TEMP/junit-windows-3.12.xml",
                     "Ubuntu · Python 3.10=results\junit-ubuntu-latest-3.10\junit.xml",
                     "Ubuntu · Python 3.12=results\junit-ubuntu-latest-3.12\junit.xml",
                     "Windows · Python 3.10=results\junit-windows-latest-3.10\junit.xml")
