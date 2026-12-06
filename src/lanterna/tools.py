@@ -693,10 +693,11 @@ class Toolbox:
                 (f". It repeats {again} at {when:%H:%M}; the user can cancel it in Settings → Reminders." if again else ""))
 
     # regular tasks ---------------------------------------------------------------------------
-    def _add_task(self, what: str, every: str = "day", at: str = "08:00", day: int = 0, only_if: str = "") -> str:
+    def _add_task(self, what: str, every: str = "day", at: str = "08:00", day: int = 0, only_if: str = "",
+                  name: str = "") -> str:
         from . import tasks
         try:
-            tid, when = tasks.add(self.store, what, every, at, day, only_if, self._now())
+            tid, when = tasks.add(self.store, what, every, at, day, only_if, self._now(), name)
         except ValueError as e:
             return f"Error: {e}."
         how = tasks.describe(self.store.task(tid), lambda s, **kw: s.format(**kw))
@@ -711,7 +712,8 @@ class Toolbox:
             return "No regular tasks."
         en = lambda s, **kw: s.format(**kw)                          # noqa: E731
         return "Regular tasks:\n" + "\n".join(
-            f"#{x['id']} {x['text']} — {tasks.describe(x, en)}" + (" (paused)" if x["paused"] else "") for x in items)
+            f"#{x['id']} {tasks.title(x)}: {x['text']} — {tasks.describe(x, en)}" + (" (paused)" if x["paused"] else "")
+            for x in items)
 
     def _delete_task(self, id: int) -> str:                          # noqa: A002  (name the model sees)
         return f"Regular task #{id} deleted." if self.store.delete_task(int(id)) else f"No regular task #{id}."
@@ -797,9 +799,12 @@ class Toolbox:
                  "'every Monday at 9 give me 3 tech news' → every='week', day=0, at='09:00'. For a one-time thing "
                  "use set_reminder instead, and for the same fixed words each time ('every day at 9 remind me to take "
                  "my pills') use set_reminder with repeat: it needs no model. Put the city or details the task needs "
-                 "into `what`.",
-                 _obj({"what": s, "every": {"type": "string", "enum": ["day", "weekday", "week", "hour"]}, "at": s,
-                       "day": {"type": "integer"}, "only_if": s}, ["what", "every"]), self._add_task, "🔁", "tasks"),
+                 "into `what`. `name` is the task's short title for the user's lists and morning summary: 2-5 "
+                 "words in the user's language, like a calendar entry, without the user's name ('Free game in Epic', "
+                 "'Weather in Kyiv', 'Tech news').",
+                 _obj({"what": s, "name": s, "every": {"type": "string", "enum": ["day", "weekday", "week", "hour"]},
+                       "at": s, "day": {"type": "integer"}, "only_if": s}, ["what", "name", "every"]), self._add_task,
+                 "🔁", "tasks"),
             Tool("list_tasks", "List the regular tasks.", _obj({}), self._list_tasks, "🔁", "tasks"),
             Tool("delete_task", "Delete a regular task by its number.", _obj({"id": {"type": "integer"}}, ["id"]),
                  self._delete_task, "🔁", "tasks"),

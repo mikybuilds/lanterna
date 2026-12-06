@@ -99,6 +99,8 @@ class Store:
                             self._db.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
                     self._db.execute(f"UPDATE {table} SET uid=lower(hex(randomblob(16))) WHERE uid IS NULL")
                     self._db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_uid ON {table}(uid)")
+                if "name" not in {r[1] for r in self._db.execute("PRAGMA table_info(tasks)")}:   # tasks have no uid
+                    self._db.execute("ALTER TABLE tasks ADD COLUMN name TEXT NOT NULL DEFAULT ''")
         self.changes = 0                     # bumped on every write; sync uses it to know when to upload
         self.on_reminders = None             # called after a reminder is added, cancelled or snoozed
         # private chats: only in memory (negative ids), never in the database, the sync or a backup
@@ -451,12 +453,13 @@ class Store:
         return rid
 
     # regular tasks (this device only: not synced, so two computers never run the same task)
-    _TASK_FIELDS = {"text", "every", "at", "day", "only_if", "next", "last", "last_result", "paused", "thread"}
+    _TASK_FIELDS = {"text", "name", "every", "at", "day", "only_if", "next", "last", "last_result", "paused", "thread"}
 
-    def add_task(self, text: str, every: str, at: str, day: int, only_if: str, next_at: float) -> int:
+    def add_task(self, text: str, every: str, at: str, day: int, only_if: str, next_at: float, name: str = "") -> int:
         with self._lock, self._db:
-            return self._db.execute("INSERT INTO tasks(text, every, at, day, only_if, next, created) VALUES (?,?,?,?,?,?,?)",
-                                    (text, every, at, int(day), only_if, next_at, time.time())).lastrowid
+            return self._db.execute("INSERT INTO tasks(text, name, every, at, day, only_if, next, created) "
+                                    "VALUES (?,?,?,?,?,?,?,?)",
+                                    (text, name, every, at, int(day), only_if, next_at, time.time())).lastrowid
 
     def tasks(self) -> list[dict]:
         with self._lock:
@@ -677,8 +680,10 @@ class Store:
                 k = (str(tk.get("text") or ""), str(tk.get("every") or "day"), str(tk.get("at") or "08:00"))
                 if not k[0] or k in mine:
                     continue
-                db.execute("INSERT INTO tasks(text, every, at, day, only_if, next, paused, created) VALUES (?,?,?,?,?,?,?,?)",
-                           (*k, int(tk.get("day") or 0), str(tk.get("only_if") or ""), now + 60, int(bool(tk.get("paused"))), now))
+                db.execute("INSERT INTO tasks(text, every, at, day, only_if, next, paused, created, name) "
+                           "VALUES (?,?,?,?,?,?,?,?,?)", (*k, int(tk.get("day") or 0), str(tk.get("only_if") or ""),
+                                                          now + 60, int(bool(tk.get("paused"))), now,
+                                                          str(tk.get("name") or "")[:60]))
                 mine.add(k)
                 out["tasks"] += 1
             if any(out.values()):

@@ -64,7 +64,7 @@ def forget() -> None:
 def snapshot(store) -> dict:
     data = store.export_sync()
     data.pop("deleted", None)
-    data["tasks"] = [{k: t[k] for k in ("text", "every", "at", "day", "only_if", "paused")} for t in store.tasks()]
+    data["tasks"] = [{k: t[k] for k in ("text", "name", "every", "at", "day", "only_if", "paused")} for t in store.tasks()]
     return {"app": "Lanterna", "version": __version__, "saved": dt.datetime.now().isoformat(timespec="seconds"),
             "data": data}
 

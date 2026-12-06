@@ -35,14 +35,14 @@ def test_the_note_has_weather_reminders_and_tasks(tmp_path):
     assert text.splitlines()[0] == "Доброго ранку, Міша! Сьогодні понеділок, 09.11."
     assert "🌧 Київ: -2…+5°C, імовірність дощу 40%" in text
     assert "• 09:00 Таблетки" in text and "Завтра" not in text
-    assert "• 19:00 Погода в Києві" in text
+    assert "• 19:00 🔁 Погода в Києві" in text                  # 1.1.12: a task has 🔁
 
 
 def test_without_city_or_plans(tmp_path):
     s = Store(tmp_path / "t.db")
     text = morning.build(s, "", "", "en", dt.datetime(2026, 11, 9, 8, 0), weather=lambda *a: 1 / 0)
     assert text.startswith("Good morning! Today is Monday, 09.11.")
-    assert "No reminders or regular tasks for today." in text
+    assert "Nothing planned for today." in text                       # 1.1.12: shorter
     bad = morning.build(s, "", "Nowhere", "en", dt.datetime(2026, 11, 9, 8, 0), weather=lambda *a: None)
     assert "Couldn't get the weather for Nowhere" in bad
 
@@ -71,7 +71,7 @@ def test_the_app_shows_it_once_and_keeps_one_chat(tmp_path, monkeypatch):
     assert api.check_morning(day1) and api.check_morning(day1 + dt.timedelta(minutes=5)) == ""
     assert api.check_morning(day1 + dt.timedelta(days=1))
     th = api.settings.morning_thread
-    assert len(api.store.messages(th)) == 2 and len(told) == 2
+    assert len(api.store.messages(th)) == 1 and len(told) == 2      # 1.1.12: today's card replaces yesterday's
     assert [a["kind"] for a in api.alerts()] == ["morning", "morning"]
     api.save_settings({"morning_at": "nonsense"})
     assert api.settings.morning_at == "07:30"

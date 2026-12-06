@@ -1371,7 +1371,7 @@ class Api:
 
     def messages(self, tid: int) -> list[dict]:
         """Messages for display: attached file contents are shown as a short 📎 line."""
-        from . import sent, sources
+        from . import morning, sent, sources
         out, lang = [], self.settings.lang
         upto = self.store.summary(int(tid))[1] if self.settings.compact_chats else 0
         for i, m in enumerate(self.store.messages(int(tid))):
@@ -1386,6 +1386,7 @@ class Api:
                 m["second"] = sent.is_second(raw)
             m["sent"] = sent.view(raw, lang) if m["role"] == "assistant" else []
             m["disk"] = sources.disk(m.get("sources", "")) if m["role"] == "assistant" else {}
+            m["morning"] = morning.view(m.get("sources", "")) if m["role"] == "assistant" else {}
             m["sources"] = sources.view(m.get("sources", "")) if m["role"] == "assistant" else {}
             out.append(m)
         return out
@@ -3158,17 +3159,30 @@ class Api:
             return ""
         s.morning_last = now.strftime("%Y-%m-%d")       # marked first: never twice, even if the weather is slow
         s.save()
-        text = morning.build(self.store, s.name, s.morning_city, s.lang, now)
+        card = morning.card(self.store, s.name, s.morning_city, s.lang, now)
+        text = morning.text(card, s.lang)
         th = s.morning_thread
         if not th or not self.store.thread(th):
             th = self.store.new_thread("☀️ " + t("Morning summary", s.lang))
             s.morning_thread = th
             s.save()
-        self.store.add(th, "assistant", text)
+        old = 0                                          # yesterday's cards go while nothing else was said after them
+        for m in reversed(self.store.messages(th)):
+            if m["role"] != "assistant" or not morning.is_card(m.get("sources", "")):
+                break
+            old += 1
+        self.store.trim_tail(th, old)
+        self.store.add(th, "assistant", text, sources=morning.keep(card))
         notify("Lanterna ☀️", text[:300])
         with self._lock:
             self._alerts.append({"kind": "morning", "text": text.split("\n", 1)[-1][:240], "tid": th})
         return text
+
+    def morning_card(self) -> dict:
+        """Settings → "Show it now" in the window: today's card, without saving it anywhere."""
+        from . import morning
+        s = self.settings
+        return morning.view(morning.keep(morning.card(self.store, s.name, s.morning_city, s.lang, dt.datetime.now())))
 
     def morning_preview(self) -> str:
         """Settings → "Show it now": today's note, without saving it anywhere."""
@@ -3238,7 +3252,7 @@ class Api:
         tr = lambda s, **kw: t(s, lang, **kw)              # noqa: E731
         out = []
         for x in self.store.tasks():
-            out.append({**x, "when": tk.describe(x, tr),
+            out.append({**x, "when": tk.describe(x, tr), "title": tk.title(x),
                         "next_text": "" if x["paused"] else time.strftime("%d.%m %H:%M", time.localtime(x["next"])),
                         "last_text": time.strftime("%d.%m %H:%M", time.localtime(x["last"])) if x["last"] else ""})
         return out

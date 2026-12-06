@@ -9,6 +9,7 @@ and a card waits for Confirm (confirming it changes nothing either).
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import sys
@@ -48,7 +49,8 @@ Path(HOME, "settings.json").write_text(json.dumps({
     "space_help": True, "update_check": False, "sync_asked": True, "tray_told": True, "follow_ups": True,
 }), encoding="utf-8")
 
-from lanterna import __version__, diskmap, gui, plans, sent, sources  # noqa: E402
+from lanterna import __version__, diskmap, gui, morning, plans, sent, sources  # noqa: E402
+from lanterna.i18n import t  # noqa: E402
 from lanterna import local as ollama  # noqa: E402
 from lanterna.hardware import Hardware, advise  # noqa: E402
 from lanterna.app import Api  # noqa: E402
@@ -344,6 +346,20 @@ def seed(api: Api) -> dict[str, int]:
     chef = [api.save_helper(h)["helper"]["id"] for h in HELPERS][0]
     tid = chat("chef", "Вечеря з того, що є" if UK else "Dinner from what's at home", [(CHEF_Q, CHEF_A, "")], 1.2 * HOUR)
     st.set_role(tid, chef)
+    # the morning summary: a card of the day, made the way the real app makes it (the weather is made up)
+    day = dt.datetime.now().replace(hour=8, minute=0, second=0, microsecond=0)
+    st.add_reminder("Подзвонити бабусі" if UK else "Call grandma", (day + dt.timedelta(hours=10, minutes=30)).timestamp())
+    st.add_task("Перевіряти нову безкоштовну гру в Epic Games Store і повідомляти мені" if UK else
+                "Check the new free game in Epic Games Store and tell me", "day", "18:05", 0, "",
+                (day + dt.timedelta(hours=10, minutes=5)).timestamp(), "Безкоштовна гра в Epic" if UK else "Free game in Epic")
+    api.save_settings({"morning": True, "morning_at": "08:00", "morning_city": "Ferrara"})
+    c = morning.card(st, NAME, "Ferrara", LANG, day,
+                     weather=lambda city, lang: {"place": "Ferrara", "tmin": -2, "tmax": 8, "rain": 10, "code": 2})
+    tid = st.new_thread("☀️ " + t("Morning summary", LANG))
+    st.add(tid, "assistant", morning.text(c, LANG), "", "", morning.keep(c))
+    st._q("UPDATE threads SET updated=?, created=? WHERE id=?", (now - 0.1 * HOUR, now - 0.1 * HOUR, tid))
+    api.settings.morning_thread = ids["morning"] = tid
+    api.settings.save()
     st.pin(ids["plan"])
     for fact in FACTS:
         st.add_fact(fact, force=True)
@@ -423,6 +439,12 @@ class Demo:
         if name in REAL:
             return getattr(self.api, name)
         return lambda *a, **k: {"ok": False, "error": "demo", "message": "Not in the demo."}
+
+    def morning_card(self) -> dict:          # Settings → Show it now, with made-up weather
+        s = self.api.settings
+        return morning.view(morning.keep(morning.card(self.api.store, s.name, s.morning_city, LANG, dt.datetime.now(),
+                                                      weather=lambda city, lang: {"place": city, "tmin": -2, "tmax": 8,
+                                                                                  "rain": 10, "code": 45})))
 
     def save_settings(self, patch: dict) -> dict:
         patch = {k: v for k, v in (patch or {}).items() if k not in ("autostart", "hotkey")}

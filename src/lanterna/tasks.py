@@ -71,11 +71,30 @@ def prompt(task: dict, now: dt.datetime) -> str:
     return text
 
 
+_AND = re.compile(r"\s(?:і|й|та|и|and|e|ed|und|y|et|i|oraz)\s", re.I)
+
+
+def title(task: dict) -> str:
+    """The task's short name for lists and the morning card: the one the model gave it, or else the start of what
+    it does ("Check the new free game in Epic and tell Mia" → "Check the new free game in Epic")."""
+    name = " ".join(str(task.get("name") or "").split())
+    if name:
+        return name[:60]
+    text = " ".join(str(task.get("text") or "").split())
+    first = _AND.split(text, 1)[0]
+    if len(first) >= 12:
+        text = first
+    if len(text) > 60:
+        text = text[:60].rsplit(" ", 1)[0] + "…"
+    return text[:1].upper() + text[1:]
+
+
 def is_skip(reply: str) -> bool:
     return (reply or "").strip().strip(".!*` ").upper() == SKIP
 
 
-def add(store, what: str, every: str, at: str, day: int, only_if: str, now: dt.datetime) -> tuple[int, dt.datetime]:
+def add(store, what: str, every: str, at: str, day: int, only_if: str, now: dt.datetime,
+        name: str = "") -> tuple[int, dt.datetime]:
     """Checks and saves a new task; returns (its number, its first run). ValueError says what is wrong."""
     what = " ".join(str(what or "").split())[:300]
     if not what:
@@ -85,7 +104,8 @@ def add(store, what: str, every: str, at: str, day: int, only_if: str, now: dt.d
     every = every if every in EVERY else "day"
     at, day = clean_time(at), int(day or 0) % 7
     when = next_run(every, at, day, now)
-    return store.add_task(what, every, at, day, " ".join(str(only_if or "").split())[:200], when.timestamp()), when
+    return store.add_task(what, every, at, day, " ".join(str(only_if or "").split())[:200], when.timestamp(),
+                          " ".join(str(name or "").split())[:60]), when
 
 
 def safe_toolbox(store, lang):

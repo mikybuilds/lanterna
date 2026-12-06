@@ -23,7 +23,7 @@ from .app import Api
 
 UI = Path(__file__).with_name("ui")
 mimetypes.add_type("font/woff2", ".woff2")          # the window's fonts (ui/fonts): Python 3.10 on Windows doesn't know it
-METHODS = {"state", "connectors", "connectors_search", "connector_add", "connector_add_entry", "connector_add_home", "mcp_sign_in", "mcp_sign_cancel", "mcp_sign_out", "mail_status", "mail_connect", "mail_disconnect", "save_settings", "check_key", "delete_key", "open_url", "models", "threads", "search_chats", "second_opinion", "snooze_reminder", "morning_preview", "tts_status", "tts_setup", "tts_setup_cancel", "tts_say", "tts_pick", "tts_try", "tts_catalog", "tts_get", "tts_delete", "tts_sample", "new_thread",
+METHODS = {"state", "connectors", "connectors_search", "connector_add", "connector_add_entry", "connector_add_home", "mcp_sign_in", "mcp_sign_cancel", "mcp_sign_out", "mail_status", "mail_connect", "mail_disconnect", "save_settings", "check_key", "delete_key", "open_url", "models", "threads", "search_chats", "second_opinion", "snooze_reminder", "morning_preview", "morning_card", "tts_status", "tts_setup", "tts_setup_cancel", "tts_say", "tts_pick", "tts_try", "tts_catalog", "tts_get", "tts_delete", "tts_sample", "new_thread",
            "messages", "rename_thread", "pin_thread", "wait_title", "wait_follow_ups", "edit_last", "export_chat", "wait_memory", "export_all", "show_saved", "open_download", "show_download", "delete_thread", "send", "check_private", "poll", "stop_answer", "facts", "add_fact", "delete_fact",
            "reminders", "cancel_reminder", "alerts", "hardware", "local_status", "set_local_model",
            "pull_model", "pulls", "cancel_pull", "hf_models", "hf_files", "check_update", "update_notice", "update_install", "update_status", "limits",

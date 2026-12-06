@@ -1805,7 +1805,7 @@ class SettingsScreen(ModalScreen[str]):
         for x in api.task_list():
             row = Horizontal(classes="listrow")
             tasks.mount(row)
-            row.mount(Label(f"{x['when']}  {x['text']}" + (f"  ({paused})" if x["paused"] else ""), markup=False))
+            row.mount(Label(f"{x['when']}  {x['title']}" + (f"  ({paused})" if x["paused"] else ""), markup=False))
             row.mount(Button(t("Resume" if x["paused"] else "Pause", lang), id=f"taskpause-{x['id']}-{0 if x['paused'] else 1}"))
             row.mount(Button(t("Remove", lang), id=f"taskdel-{x['id']}"))
         if not api.task_list():

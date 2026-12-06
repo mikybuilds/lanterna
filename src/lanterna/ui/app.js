@@ -1774,8 +1774,10 @@ window.onShown = tid => {
   if (tid) openThread(tid);
 };
 
+let shownModel = "";
 function setModel(label) {
   const c = $("#model");
+  if (label) shownModel = label;
   if (!c) return;
   const sp = c.querySelector("span"), was = sp.textContent;
   c.hidden = !label;
@@ -2199,8 +2201,11 @@ async function openThread(id, priv, keep) {   // keep: a redraw of the same new 
   if (id < 0) msgs.prepend(privBar());
   items.forEach(m => {
     if (m.after_summary) msgs.append(h(`<div class="switch">${esc("↑ " + t("Older messages are summarized for the model"))}</div>`));
-    m.role === "user" ? addUser(m.content) : addBot(m.content, m.model, m.sent, m.second, m.sources, m.disk);
+    m.role === "user" ? addUser(m.content) : addBot(m.content, m.model, m.sent, m.second, m.sources, m.disk, m.morning);
   });
+  // a chat only Lanterna wrote in (the morning summary): no model wrote it, so none is named on top
+  const ch = $("#model");
+  if (ch) ch.hidden = !shownModel || (!!items.length && items.every(m => m.role === "assistant" && m.morning && m.morning.items));
   // an opened chat comes in as one piece, not every old message on its own
   msgs.querySelectorAll(".msg").forEach(m => m.classList.add("old"));
   if (items.length) motion(msgs, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], 360);
@@ -2410,7 +2415,39 @@ function sourcesBox(src) {
     <ol>${found.map(s => `<li>${link(s)} <span class="srcs-site">${esc(s.site)}</span></li>`).join("")}</ol></details>` : ""}</div>`;
 }
 
-function addBot(text, model, sent, second = false, sources = null, disk = null) {    // second: a second opinion, with its own small title
+// the morning summary: one card of the day (morning.card), drawn by the window; the text stays for copy and 🔊
+const SKY = { clear: ["sun", "Clear sky"], partly: ["wx-partly", "Partly cloudy"], cloudy: ["cloud", "Cloudy"],
+  fog: ["wx-fog", "Fog"], rain: ["wx-rain", "Rain"], snow: ["wx-snow", "Snow"], storm: ["wx-storm", "Thunderstorm"] };
+const deg = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
+function morningCard(d) {
+  if (!d || !d.items) return "";
+  const w = d.weather;
+  const sky = w && !w.error ? SKY[w.sky] || ["cloud", ""] : null;
+  const wx = !w ? "" : w.error
+    ? `<p class="mc-wx-none">${icon("warn")}<span>${esc(t("Couldn't get the weather for {place} right now.", { place: w.place }))}</span></p>`
+    : `<div class="mc-wx">${icon(sky[0], "i mc-sky")}<div><b class="mc-deg">${esc(w.tmin == null ? "" : deg(w.tmin))}…${esc(w.tmax == null ? "" : deg(w.tmax))}°C</b>
+        <span class="mc-wx-tx">${esc([w.place, sky[1] && t(sky[1]), w.rain == null ? "" : t("chance of rain {n}%", { n: w.rain })].filter(Boolean).join(" · "))}</span></div></div>`;
+  const rows = d.items.map(x => `<li><span class="mc-at">${esc(x.at)}</span>${icon(x.kind === "task" ? "auto" : "bell")}<span class="mc-tx" title="${esc(t(x.kind === "task" ? "Regular task" : "Reminder"))}">${esc(x.text)}</span></li>`).join("")
+    + (d.more ? `<li class="mc-more"><span class="mc-at"></span><span></span><span class="mc-tx">… +${d.more}</span></li>` : "");
+  return `<figure class="mcard"><figcaption>${esc(d.day)}</figcaption>
+    <p class="mc-hi">${esc(d.hello)}</p>${wx}
+    <h5 class="mc-h">${esc(t("Today"))}</h5>
+    ${rows ? `<ul class="mc-list">${rows}</ul>` : `<p class="mc-none">${esc(t("Nothing planned for today."))}</p>`}
+    <div class="mc-acts"><button class="btn ghost small" data-mc="remind">${icon("plus")}<span>${esc(t("Add a reminder"))}</span></button>
+      <button class="btn ghost small" data-mc="set">${icon("gear")}<span>${esc(t("Settings"))}</span></button></div></figure>`;
+}
+function morningActs(el) {
+  el.querySelectorAll("[data-mc]").forEach(b => b.onclick = () => {
+    if (b.dataset.mc === "set") { setTab = "memory"; openSettings(); setTimeout(() => { const m = $("#morning"); if (m) m.scrollIntoView({ block: "center" }); }, 300); return; }
+    const inp = $("#input");
+    if (!inp) return;
+    inp.value = t("Remind me") + " ";
+    inp.focus();
+    inp.dispatchEvent(new Event("input"));
+  });
+}
+
+function addBot(text, model, sent, second = false, sources = null, disk = null, morning = null) {    // second: a second opinion, with its own small title
   const e = $(".empty"); if (e) e.remove();
   const el = h(`<div class="msg bot${second ? " second" : ""}"><div class="body">${second ? `<div class="second-tag">${icon("users")} ${esc(t("Second opinion"))}</div>` : ""}<span class="sr-only">Lanterna: </span>${diskFig(disk)}<div class="md"></div>${sourcesBox(sources)}${model ? `<div class="meta">${esc(model)}</div>` : ""}${sentBox(sent)}</div></div>`);
   if (text === null) {      // still working: the small lamp burns (its flame breathes) and goes out at the end
@@ -2418,6 +2455,7 @@ function addBot(text, model, sent, second = false, sources = null, disk = null) 
     el.querySelector(".md").before(h(`<div class="think"><span class="lamp">${lamp()}</span><span class="think-tx"><span>${t("Thinking…")}</span></span></div>`));
   }
   else if (!model && !second && noteLine(text)) el.querySelector(".md").innerHTML = noteLine(text);
+  else if (morning && morning.items) { el.classList.add("morning"); el.querySelector(".md").innerHTML = morningCard(morning); morningActs(el); addSay(el, text); addCopy(el, text); }
   else { el.querySelector(".md").innerHTML = md(text); addSay(el, text); addCopy(el, text); }
   $("#msgs").append(el); return el;
 }
@@ -2958,6 +2996,7 @@ function openSettings() {
         <input class="field" id="morning-city" maxlength="40" placeholder="${esc(t("City for the weather (optional)"))}" value="${esc(S.settings.morning_city || "")}">
         <button class="btn ghost small" id="morning-show">${t("Show it now")}</button>
       </div>
+      <div id="morning-card" class="morning-prev" hidden></div>
       <h4 style="margin-top:22px">${t("Regular tasks")}</h4>
       <p class="muted" style="margin:0 0 6px;font-size:13px">${t("Lanterna does these on its own and sends you the result. They run while Lanterna is open or in the tray and stay on this computer.")}</p>
       <div id="tasks"></div>
@@ -3142,7 +3181,12 @@ function openSettings() {
     $("#morning-city", body).onchange = async e => { S = await api.save_settings({ morning_city: e.target.value.trim() }); };
     $("#morning-show", body).onclick = async e => {
       e.target.disabled = true;
-      try { toast(await api.morning_preview(), true, null, "sun"); } finally { e.target.disabled = false; }
+      try {
+        const box = $("#morning-card", body);
+        box.innerHTML = morningCard(await api.morning_card());
+        box.hidden = !box.innerHTML;
+        morningActs(box);
+      } finally { e.target.disabled = false; }
     };
     paintVoice();
     paintMcp();
@@ -3457,7 +3501,7 @@ function openSettings() {
   };
   const paintTasks = async () => {
     const list = await api.task_list(), box = $("#tasks", body);
-    box.innerHTML = list.length ? list.map(x => `<div class="row"><div class="grow"><b>${esc(x.text)}</b><small>${esc(x.when)}${x.only_if ? " · " + esc(x.only_if) : ""} · ${x.paused ? esc(t("paused")) : esc(t("next: {time}", { time: x.next_text }))}</small>${x.last_result ? `<small class="faint">${esc(x.last_text)}: ${esc(x.last_result.slice(0, 140))}</small>` : ""}</div>
+    box.innerHTML = list.length ? list.map(x => `<div class="row"><div class="grow"><b>${esc(x.title || x.text)}</b>${x.title && x.title !== x.text ? `<small class="plain">${esc(x.text)}</small>` : ""}<small>${esc(x.when)}${x.only_if ? " · " + esc(x.only_if) : ""} · ${x.paused ? esc(t("paused")) : esc(t("next: {time}", { time: x.next_text }))}</small>${x.last_result ? `<small class="faint">${esc(x.last_text)}: ${esc(x.last_result.slice(0, 140))}</small>` : ""}</div>
       <button class="btn ghost small" data-run="${x.id}" title="${esc(t("Run now"))}">${icon("refresh")}</button>
       <button class="btn ghost small" data-pause="${x.id}" data-p="${x.paused ? 0 : 1}">${esc(x.paused ? t("Resume") : t("Pause"))}</button>
       <button class="btn ghost small" data-del="${x.id}" title="${t("Remove")}">${icon("trash")}</button></div>`).join("")

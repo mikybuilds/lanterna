@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The morning summary is one card of the day.** The window draws it as a card instead of lines of text: the day and a greeting, the weather with its own drawn icon (clear, partly cloudy, cloudy, fog, rain, snow, a storm), the lowest and highest temperature and the chance of rain, then today's reminders and regular tasks by time, each with its icon. Two buttons under it: «Add a reminder» puts «Remind me» in the message box, «Settings» opens the morning summary's settings. Each morning the new card takes the place of yesterday's in that chat, so it no longer fills up with the same notes day after day; when you talked in that chat, the talk stays. A chat only Lanterna wrote in no longer shows a model's name on top, since no model wrote it. «Show it now» in Settings shows the card right there. The terminal app, the notification and your other computers get the same note as text.
+- **Regular tasks have a short name.** A task the model adds gets a name of a few words, like «Free game in Epic», and that name is what the morning card, Settings and the terminal list show, with what the task does under it. An older task without a name shows the first part of what it does («Check the new free game in Epic Games Store» instead of «… and tell Mia»).
+
 ## 1.1.11 — Lanterna in Chrome, finding what's broken, your own helpers
 
 **New**
