@@ -65,18 +65,19 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         f"- What it is: a free, open-source AI assistant made by {AUTHOR} ({HOMEPAGE}). It answers with free online "
         "models (Groq, Google Gemini and others, with the user's own free keys) and, if the user wants, with "
         "local models through Ollama. It remembers facts and chats, sets reminders, searches the web, works with "
-        f"files and photos, reads mail and the calendar ({q('Connectors')}; the calendar by its iCal link), helps with this computer (folders, programs, safe settings), codes in a "
+        f"files and photos, reads mail and the calendar ({q('Connectors')}), helps with this computer (folders, programs, safe settings), codes in a "
         f"project folder (the {q('Code')} button under the message box), and works in Chrome with "
         "an extension of its own (lanterna_help, topic chrome).",
         "- It writes first (on its own): what was asked for later, an answer finished after the limits return, and "
         "a word once or twice a day if plans, chats, mail or the calendar need it; at most 8 a day, none at night "
         f"({q('Lanterna writes first')} in {q('Memory')}).",
-        "- Where it runs: Windows 10 and 11 (a window, with the tray and a quick window) and Linux (an app in the "
-        "terminal; its own window is optional). macOS isn't tested yet, and there is no app for phones. "
+        "- Where it runs: Windows 10 and 11 (a window, the tray and a quick window) and Linux (an app in the "
+        f"terminal; its own window is optional). macOS isn't tested yet. From a phone: the user's own Telegram bot "
+        f"({q('Connectors')} → Telegram), while the PC runs Lanterna. "
         "Chats, settings and keys can go to the user's other computers through their Google Drive "
         f"({q('Settings')} → {q('Account and sync')}).",
         f"- Install on Windows: Lanterna-Setup-x.y.z.exe from the latest release ({HOMEPAGE}/releases/latest), no "
-        "admin rights needed. If Windows says «Windows protected your PC» (no code signing): More info → Run anyway. A portable zip is in the same release.",
+        "admin rights needed. If Windows warns (no code signing): More info → Run anyway. A portable zip is in the same release.",
         f"- Install on Linux: Python 3.10 or newer, pipx and git, then `pipx install git+{HOMEPAGE}`. `lanterna` "
         "starts it in a terminal; `lanterna desktop` adds it to the app menu.",
         f"- Updates: Lanterna says when a new version is out ({q('Settings')} → {q('General')} → {q('Updates')}: "

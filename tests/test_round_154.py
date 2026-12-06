@@ -68,7 +68,7 @@ def test_the_help_says_how_it_is_on_this_computer_now():
 def test_about_says_where_lanterna_runs_how_to_install_and_update_it():
     out = selfhelp.about("en", window=False, platform="linux", version="1.1.11b8")
     assert "version 1.1.11b8, a test version (beta)" in out and "offered as an update only to test versions" in out
-    assert "Windows 10 and 11" in out and "macOS isn't tested yet" in out and "no app for phones" in out
+    assert "Windows 10 and 11" in out and "macOS isn't tested yet" in out and "From a phone: the user's own Telegram bot" in out
     assert "Lanterna-Setup-x.y.z.exe" in out and "https://github.com/mikybuilds/lanterna/releases/latest" in out
     assert "`pipx install git+https://github.com/mikybuilds/lanterna`" in out and "`lanterna desktop`" in out
     assert "«Settings» → «General» → «Updates»" in out and "«Update now»" in out

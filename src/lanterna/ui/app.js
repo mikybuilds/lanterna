@@ -3658,6 +3658,8 @@ function connLogo(name, id) {
   }
   if (id === "calendar") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
       stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg></span>`;
+  if (id === "telegram") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
+      stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 4 3 11.2l6.3 2.3L19 7l-7.4 8.1 6.4 4.9z"/><path d="M9.3 13.5V19l2.9-3.1"/></svg></span>`;
   if (id === "mail") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
       stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m4 7.5 8 6 8-6"/></svg></span>`;
   const ch = ((name || "").match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
@@ -3778,7 +3780,7 @@ function openConnectors(tab) {
   }
 
   function paintYours() {
-    const m = C.mail, k = C.calendar || {}, d = C.drive, g = C.github, servers = C.mcp.servers;
+    const m = C.mail, k = C.calendar || {}, d = C.drive, g = C.github, servers = C.mcp.servers, ph = C.phone || {};
     const label = s => s.state === "ready" ? esc(t("Ready · {n} tools", { n: s.tools.length }))
       : s.signing ? `<span class="spinner"></span>${esc(t("Waiting for you to sign in in the browser…"))}`
       : s.sign_error ? `<span class="sync-err">${esc(t("Sign-in failed: {error}", { error: s.sign_error }))}</span>`
@@ -3797,6 +3799,8 @@ function openConnectors(tab) {
       <div class="cn-bar"><h3>${t("Built into Lanterna")}</h3></div>
       ${row("mail", t("Mail"), m.connected ? esc(m.address) : esc(t("Not connected")), m.connected ? `<button class="btn ghost small" data-b="mail-off">${t("Disconnect")}</button>` : `<button class="btn primary small" data-b="mail">${t("Connect")}</button>`)}
       ${row("calendar", t("Calendar"), k.connected ? esc(t("Read only · {host}", { host: k.host })) : esc(t("Not connected")), k.connected ? `<button class="btn ghost small" data-b="cal-off">${t("Disconnect")}</button>` : `<button class="btn primary small" data-b="cal">${t("Connect")}</button>`)}
+      ${row("telegram", "Telegram", ph.paired ? esc(t("Your phone · {who}", { who: ph.who || "@" + ph.bot })) : ph.on ? esc(t("Waiting for your phone")) : esc(t("Not connected")),
+        `<button class="btn ${ph.on ? "ghost" : "primary"} small" data-b="phone">${t(ph.on ? "Settings" : "Connect")}</button>`)}
       ${row("gdrive", "Google Drive", d.phase === "ready" ? esc(d.account || t("Connected")) : esc(t("Not connected")), `<button class="btn ghost small" data-b="set">${t(d.phase === "ready" ? "Settings" : "Connect")}</button>`)}
       ${row("github", "GitHub", g.phase === "ready" ? esc(g.login || t("Connected")) : esc(t("Not connected")), `<button class="btn ghost small" data-b="set">${t(g.phase === "ready" ? "Settings" : "Connect")}</button>`)}
       <div class="cn-bar"><h3>${t("Added by you")} <span class="cn-count">${servers.length}</span></h3></div>
@@ -3809,6 +3813,7 @@ function openConnectors(tab) {
     body.querySelectorAll("[data-b]").forEach(b => b.onclick = async () => {
       if (b.dataset.b === "mail") return openMail(refresh);
       if (b.dataset.b === "cal") return openCalendar(refresh);
+      if (b.dataset.b === "phone") return openPhone(refresh);
       if (b.dataset.b === "cal-off") { if (confirm(t("Disconnect the calendar? Its link is removed from this computer."))) { await api.calendar_disconnect(); refresh(); } return; }
       if (b.dataset.b === "mail-off") { if (confirm(t("Disconnect mail? The app password is removed from this computer."))) { await api.mail_disconnect(); refresh(); } return; }
       settingsAt();
@@ -4037,6 +4042,62 @@ function openCalendar(after) {
   ok.onclick = go;
   url.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go(); } };
   url.focus();
+}
+
+// The phone through the user's own Telegram bot (phone.py): make a bot, pair the phone, then a log and the switch.
+const PHONE_LOG = { bot: "Bot connected", paired: "Phone paired", unpaired: "Phone disconnected", removed: "Bot removed",
+  message: "From the phone", card: "Card sent to the phone", confirmed: "Confirmed on the phone", cancelled: "Cancelled on the phone" };
+function openPhone(after) {
+  let alive = true, timer = 0;
+  const v = dialog(t("Lanterna on your phone"), `<section class="mcp-risk mail-set" id="ph-body"><p class="faint"><span class="spinner"></span></p></section>`,
+    () => { alive = false; clearTimeout(timer); after && after(); });
+  const body = $("#ph-body", v);
+  const when = s => new Date(s * 1000).toLocaleString(S.settings.lang, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const paint = st => {
+    if (!alive) return;
+    const warn = st.full_mode ? `<p class="sync-err">${esc(t("The Automatic mode is on (Settings → Computer or Code): it shows no cards, so whoever writes from your Telegram can do anything Lanterna can on this computer."))}</p>` : "";
+    if (!st.on) {
+      body.innerHTML = `<p class="muted">${esc(t("Write to Lanterna from your phone through your own Telegram bot: the answers come back there, and cards come as Confirm and Cancel buttons. It works while this computer is on and Lanterna is running. The text goes through Telegram's servers."))}</p>
+        <ol class="ph-steps"><li>${esc(t("In Telegram, open @BotFather and send /newbot. Give it any name; it answers with a token."))} <a class="link" data-href="https://t.me/BotFather">${t("Open")} ${icon("ext")}</a></li>
+        <li>${esc(t("Paste the token here. It is kept only in the system's secure store."))}</li></ol>
+        <label class="cn-field"><b>${t("Bot token")}</b><input class="field" id="ph-t" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AA…"></label>
+        <p class="sync-err" id="ph-err" role="alert"></p>
+        <div class="dlg-btns"><button class="btn primary small" id="ph-ok">${t("Connect")}</button></div>`;
+      const tok = $("#ph-t", body), err = $("#ph-err", body), ok = $("#ph-ok", body);
+      const errs = { token: "Telegram doesn't know this token. Copy the whole token from @BotFather.", network: "Telegram can't be reached now. Check the internet and try again.",
+        conflict: "Another program is using this bot. Make a new bot for Lanterna.", vault: "The system's secure store isn't available." };
+      const go = async () => {
+        if (ok.disabled) return;
+        ok.disabled = true; err.textContent = "";
+        const r = await api.phone_connect(tok.value.trim());
+        ok.disabled = false;
+        if (!r.ok) { err.textContent = t(errs[r.error] || "Couldn't do it: {error}", { error: r.message || r.error }); return tok.focus(); }
+        paint(r);
+      };
+      ok.onclick = go;
+      tok.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+      tok.focus();
+      return;
+    }
+    const log = (st.log || []).map(x => `<li><span class="faint">${esc(when(x.at))}</span> ${esc(t(PHONE_LOG[x.kind] || x.kind))}${x.text ? ` · ${esc(x.text)}` : ""}</li>`).join("");
+    const pairing = `<p class="muted">${esc(t("On your phone, open @{bot} in Telegram, press Start and send this code. It works for 15 minutes.", { bot: st.bot }))}</p>
+        <p class="ph-code" aria-label="${esc(t("Code"))}">${esc(st.code)}</p>
+        <p class="muted">${esc(t("Or open this link on the phone:"))} <a class="link" data-href="${esc(st.link)}">t.me/${esc(st.bot)}</a></p>`;
+    body.innerHTML = `${warn}
+      ${st.paired ? `<p><b>${esc(t("Connected: {who}", { who: st.who }))}</b> <span class="faint">${esc(t("since {when}", { when: when(st.since) }))}</span></p>` : pairing}
+      ${st.error ? `<p class="sync-err">${esc(t({ token: "Telegram doesn't know this token any more. Remove the bot and connect a new one.", conflict: "Another program is using this bot. Make a new bot for Lanterna.", network: "Telegram can't be reached now. Lanterna keeps trying." }[st.error] || st.error))}</p>` : ""}
+      <label class="check"><input type="checkbox" id="ph-n" ${st.notices ? "checked" : ""}><span><b>${t("Reminders and Lanterna's own messages to the phone too")}</b></span></label>
+      ${log ? `<h4>${t("What came from the phone")}</h4><ul class="ph-log">${log}</ul>` : ""}
+      <div class="dlg-btns"><button class="btn ghost small danger" id="ph-rm">${t("Remove the bot")}</button>
+        ${st.paired ? `<button class="btn primary small" id="ph-off">${t("Disconnect the phone")}</button>` : ""}</div>`;
+    $("#ph-n", body).onchange = async e => paint(await api.phone_notices(e.target.checked));
+    const off = $("#ph-off", body);
+    if (off) off.onclick = async () => paint(await api.phone_unpair());
+    $("#ph-rm", body).onclick = async () => { if (confirm(t("Remove the bot? Its token is removed from this computer and the phone is no longer heard."))) paint(await api.phone_remove()); };
+    clearTimeout(timer);
+    if (!st.paired) timer = setTimeout(async () => paint(await api.phone_status()), 2500);   // until the phone pairs
+  };
+  api.phone_status().then(paint);
 }
 
 function askLanterna(text) {

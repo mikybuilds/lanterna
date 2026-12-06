@@ -2447,6 +2447,119 @@ CAL_ERRS = {"link": "This doesn't look like a working calendar link. Copy the wh
             "vault": "The system's secure store isn't available."}
 
 
+PHONE_ERRS = {"token": "Telegram doesn't know this token. Copy the whole token from @BotFather.",
+              "network": "Telegram can't be reached now. Check the internet and try again.",
+              "conflict": "Another program is using this bot. Make a new bot for Lanterna.",
+              "vault": "The system's secure store isn't available."}
+PHONE_LOG = {"bot": "Bot connected", "paired": "Phone paired", "unpaired": "Phone disconnected", "removed": "Bot removed",
+             "message": "From the phone", "card": "Card sent to the phone", "confirmed": "Confirmed on the phone",
+             "cancelled": "Cancelled on the phone"}
+
+
+class PhoneScreen(ModalScreen[bool]):
+    """Lanterna on the phone through the user's own Telegram bot (phone.py): the token, pairing, the log, the switch."""
+
+    BINDINGS = [Binding("escape", "close", show=False)]
+
+    def compose(self) -> ComposeResult:
+        lang = L(self.app)
+        with VerticalScroll(classes="dialog"):
+            yield Label(t("Lanterna on your phone", lang), classes="h")
+            yield Static("", id="phwarn", classes="bad", markup=False)
+            yield Static("", id="phtext", markup=False)
+            yield Label(t("Bot token", lang), id="phtl")
+            yield Input(password=True, placeholder="123456789:AA…", id="phtok")
+            yield Static("", id="pherr", classes="bad", markup=False)
+            yield Checkbox(t("Reminders and Lanterna's own messages to the phone too", lang), True, id="phn")
+            yield Static("", id="phlog", classes="muted", markup=False)
+            with Horizontal(classes="row"):
+                yield Button(t("Connect", lang), id="phok", variant="primary")
+                yield Button(t("Disconnect the phone", lang), id="phoff", variant="primary")
+                yield Button(t("Remove the bot", lang), id="phrm", variant="error")
+                yield Button(t("Close", lang), id="no")
+
+    def on_mount(self) -> None:
+        self._paint(self.app.api.phone_status())
+        self.set_interval(2.5, self._refresh)
+
+    def _refresh(self) -> None:
+        st = self.app.api.phone_status()
+        if st.get("on") and not st.get("paired") or st.get("paired") != getattr(self, "_paired", None):
+            self._paint(st)
+
+    def _paint(self, st: dict) -> None:
+        lang = L(self.app)
+        self._paired = st.get("paired")
+        on, paired = bool(st.get("on")), bool(st.get("paired"))
+        self.query_one("#phwarn", Static).update(t("The Automatic mode is on (Settings → Computer or Code): it shows no cards, so whoever writes from your Telegram can do anything Lanterna can on this computer.", lang) if on and st.get("full_mode") else "")
+        if not on:
+            text = (t("Write to Lanterna from your phone through your own Telegram bot: the answers come back there, and cards come as Confirm and Cancel buttons. It works while this computer is on and Lanterna is running. The text goes through Telegram's servers.", lang)
+                    + "\n\n1. " + t("In Telegram, open @BotFather and send /newbot. Give it any name; it answers with a token.", lang)
+                    + "\n2. " + t("Paste the token here. It is kept only in the system's secure store.", lang))
+        elif paired:
+            text = t("Connected: {who}", lang, who=st.get("who", "")) + " · " + t("since {when}", lang, when=time.strftime("%d.%m %H:%M", time.localtime(st.get("since") or 0)))
+        else:
+            text = (t("On your phone, open @{bot} in Telegram, press Start and send this code. It works for 15 minutes.", lang, bot=st.get("bot", ""))
+                    + f"\n\n    {st.get('code', '')}\n\n" + t("Or open this link on the phone:", lang) + " " + st.get("link", ""))
+        self.query_one("#phtext", Static).update(text)
+        for wid in ("#phtl", "#phtok", "#phok"):
+            self.query_one(wid).display = not on
+        self.query_one("#phn", Checkbox).display = on
+        with self.query_one("#phn", Checkbox).prevent(Checkbox.Changed):
+            self.query_one("#phn", Checkbox).value = bool(st.get("notices"))
+        self.query_one("#phoff").display = paired
+        self.query_one("#phrm").display = on
+        log = st.get("log") or []
+        self.query_one("#phlog", Static).update(
+            (t("What came from the phone", lang) + "\n" + "\n".join(
+                time.strftime("%d.%m %H:%M", time.localtime(x["at"])) + "  " + t(PHONE_LOG.get(x["kind"], x["kind"]), lang)
+                + (f" · {x['text']}" if x.get("text") else "") for x in log[:12])) if on and log else "")
+        if not on:
+            self.query_one("#phtok", Input).focus()
+
+    @on(Input.Submitted, "#phtok")
+    @on(Button.Pressed, "#phok")
+    def _go(self) -> None:
+        tok = self.query_one("#phtok", Input).value.strip()
+        self.query_one("#phok", Button).disabled = True
+        self.query_one("#pherr", Static).update(t("Connecting…", L(self.app)))
+        self._connect(tok)
+
+    @work(thread=True, exclusive=True, group="phone")
+    def _connect(self, tok: str) -> None:
+        r = self.app.api.phone_connect(tok)
+        self.app.call_from_thread(self._done, r)
+
+    def _done(self, r: dict) -> None:
+        lang = L(self.app)
+        self.query_one("#phok", Button).disabled = False
+        if r.get("ok"):
+            self.query_one("#pherr", Static).update("")
+            return self._paint(r)
+        self.query_one("#pherr", Static).update(
+            t(PHONE_ERRS[r["error"]], lang) if r.get("error") in PHONE_ERRS else t("Couldn't do it: {error}", lang, error=r.get("message") or r.get("error")))
+
+    @on(Checkbox.Changed, "#phn")
+    def _notices(self, ev: Checkbox.Changed) -> None:
+        self.app.api.phone_notices(ev.value)
+
+    @on(Button.Pressed, "#phoff")
+    def _off(self) -> None:
+        self._paint(self.app.api.phone_unpair())
+
+    @on(Button.Pressed, "#phrm")
+    def _rm(self) -> None:
+        def yes(ok: bool) -> None:
+            if ok:
+                self._paint(self.app.api.phone_remove())
+        self.app.push_screen(ConfirmScreen(t("Remove the bot? Its token is removed from this computer and the phone is no longer heard.", L(self.app)),
+                                           t("Remove the bot", L(self.app))), yes)
+
+    @on(Button.Pressed, "#no")
+    def action_close(self) -> None:
+        self.dismiss(True)
+
+
 class CalendarScreen(ModalScreen[bool]):
     """The calendar by its private iCal link (read only)."""
 
@@ -2804,6 +2917,8 @@ class ConnectorsScreen(ModalScreen[None]):
         mail, cal = C["mail"], C.get("calendar") or {}
         built = [("mail", "📬 " + t("Mail", lang), mail["address"] if mail["connected"] else t("Not connected", lang)),
                  ("calendar", "📅 " + t("Calendar", lang), t("Read only · {host}", lang, host=cal.get("host", "")) if cal.get("connected") else t("Not connected", lang)),
+                 ("phone", "📱 Telegram", t("Your phone · {who}", lang, who=(C.get("phone") or {}).get("who", "")) if (C.get("phone") or {}).get("paired")
+                  else t("Waiting for your phone", lang) if (C.get("phone") or {}).get("on") else t("Not connected", lang)),
                  ("gdrive", "📁 Google Drive", t("Connected", lang) if C["drive"].get("phase") == "ready" else t("Not connected", lang)),
                  ("github", "🐙 GitHub", t("Connected", lang) if C["github"].get("phase") == "ready" else t("Not connected", lang))]
         ol.add_option(Option(t("Built into Lanterna", lang), disabled=True))
@@ -2853,6 +2968,8 @@ class ConnectorsScreen(ModalScreen[None]):
                     self.app.api.mail_disconnect()
                     self._load()
             return self.app.push_screen(ConfirmScreen(t("Disconnect mail? The app password is removed from this computer.", lang), t("Disconnect", lang)), off)
+        if x.get("builtin") == "phone":
+            return self.app.push_screen(PhoneScreen(), lambda ok: self._load())
         if x.get("builtin") == "calendar":
             if not (self.C.get("calendar") or {}).get("connected"):
                 return self.app.push_screen(CalendarScreen(), lambda ok: self._load())

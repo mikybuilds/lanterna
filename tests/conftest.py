@@ -11,6 +11,15 @@ def _own_data_folder(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_telegram_bot(monkeypatch):
+    """The phone's bot token lives in a dict here, never in (or read from) this computer's real secure store."""
+    from lanterna import phone
+    box = {}
+    monkeypatch.setattr(phone, "_vault", {"get": lambda: box.get("t", ""), "set": lambda v: box.__setitem__("t", v),
+                                          "drop": lambda: box.pop("t", None)})
+
+
+@pytest.fixture(autouse=True)
 def _no_background_loops(monkeypatch):
     """The app starts without its background loops (reminders, sync, health): they would outlive the test that
     started them and act in the next tests' data folders (LANTERNA_HOME is read each time), e.g. mark Lanterna as

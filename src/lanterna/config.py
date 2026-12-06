@@ -108,6 +108,15 @@ class Settings:
     chat_code: dict = field(default_factory=dict)   # {"thread id": True}: chats in code mode
     modes_linked: bool = True
     browser_on: bool = True                # Lanterna talks to its Chrome extension (Settings → Chrome)
+    # the phone (phone.py, this computer only, not synced): the user's own Telegram bot
+    phone: str = ""                         # "" (off) | telegram
+    phone_notices: bool = True             # reminders and Lanterna's own messages go to the phone too
+    tg_bot: str = ""                        # the bot's @name (its token is in the system's secure store)
+    tg_chat: int = 0                       # the paired Telegram chat; 0 = no phone is heard
+    tg_who: str = ""                        # who paired it (@name), shown on the PC
+    tg_since: float = 0
+    tg_offset: int = 0                     # the next Telegram update to read
+    tg_thread: int = 0                     # the chat «📱 Telegram» on the PC
     browser_sites: dict = field(default_factory=dict)   # {"site": "allow"}: no cards for ordinary actions there (ask mode)
     browser_never: list = field(default_factory=list)   # sites Lanterna never touches in Chrome
     shortcuts: list = field(default_factory=list)       # [{"name": "news", "text": "…", "at": time}]: "/" in the chat box

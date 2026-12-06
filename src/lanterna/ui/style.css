@@ -1186,6 +1186,11 @@ body.private .newpriv { border-color: var(--text); color: var(--text); backgroun
 .cn-field { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .cn-field b { font-size: 14px; font-weight: 500; }
 .mail-set .ml-how { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+.ph-steps { margin: 10px 0; padding-left: 20px; color: var(--muted); font-size: 13px; }
+.ph-steps li + li { margin-top: 6px; }
+.ph-code { font: 600 28px/1.2 var(--mono); letter-spacing: .12em; margin: 10px 0; user-select: all; }
+.ph-log { list-style: none; padding: 0; margin: 6px 0 0; max-height: 180px; overflow: auto; font-size: 13px; }
+.ph-log li { padding: 4px 0; border-top: 1px solid var(--line); }
 .ml-srv { display: grid; grid-template-columns: 1fr 90px; gap: 8px; margin-top: 8px; }
 @media (max-width: 640px) {
   .cn-find { max-width: none; flex-basis: 100%; margin-left: 0; order: 5; }

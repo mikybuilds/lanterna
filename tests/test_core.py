@@ -131,7 +131,10 @@ def test_no_unexpected_domains_in_sources():
                # Connectors → Home Assistant: examples of an address at home (the user types their own)
                "homeassistant.local", "192.168.1.20",
                # the README's badges: pictures GitHub shows on the project page (the app never fetches them)
-               "img.shields.io"}
+               "img.shields.io",
+               # the phone (phone.py): the user's own Telegram bot, only after they paste its token, and the
+               # pairing link t.me/<bot> shown on their screen
+               "api.telegram.org", "t.me"}
     # Connectors: each ready-made connector's own address (checked, made by that service) is reached only after the
     # user adds it; listed in one place, connectors.py, and nowhere else
     from lanterna import connectors

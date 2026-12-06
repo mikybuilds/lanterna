@@ -189,6 +189,8 @@ class Api:
         self.mail = mailbox.Connector()                       # the user's mailbox (app password in the vault)
         from . import calendar_ics
         self.calendar = calendar_ics.Connector()              # the user's calendar by its private iCal link (read only)
+        from . import phone
+        self.phone = phone.Phone(self)                         # the user's own Telegram bot (phone.py)
         from . import mcp
         self.mcp = mcp.Hub(self.actions)                      # outside tools the user added (off until they turn it on)
         from . import coder
@@ -274,6 +276,7 @@ class Api:
             threading.Thread(target=self.syncer.loop, daemon=True).start()
             threading.Thread(target=lambda: (updates.cleanup(), updates.cleanup_app()), daemon=True).start()
             threading.Thread(target=self._health_loop, daemon=True).start()
+            self.phone.start()
 
     def _health_loop(self, first_wait: float = 90, every: float = 3600) -> None:
         """Once a day, quietly: one tiny request to the first untested online models and to those that hung before."""
@@ -1986,7 +1989,8 @@ class Api:
         cat = [{**c, "added": added.get(c["id"], "") or ("builtin" if built.get(c["builtin"]) else "")}
                for c in connectors.CATALOG]
         return {"catalog": cat, "categories": connectors.CATEGORIES, "mcp": self.mcp.status(), "mail": self.mail.status(),
-                "calendar": self.calendar.status(), "drive": self.drive.status(), "github": self.github.status()}
+                "calendar": self.calendar.status(), "drive": self.drive.status(), "github": self.github.status(),
+                "phone": self.phone.status()}
 
     def connectors_search(self, q: str, cursor: str = "") -> dict:
         """Browse → search: the ready-made ones first, then the public MCP Registry (made by anyone)."""
@@ -2208,6 +2212,27 @@ class Api:
         if r.get("ok"):
             self._router = None
         return r
+
+    # ---------------------------------------------------------------- the phone (phone.py)
+    def phone_status(self) -> dict:
+        return self.phone.status()
+
+    def phone_connect(self, token: str) -> dict:
+        return self.phone.connect(str(token or ""))
+
+    def phone_unpair(self) -> dict:
+        return self.phone.unpair()
+
+    def phone_remove(self) -> dict:
+        return self.phone.remove()
+
+    def phone_notices(self, on: bool) -> dict:
+        return self.phone.set_notices(bool(on))
+
+    def _notify(self, title: str, text: str) -> None:
+        """A system notification, and the same to the phone when the user wants that (Settings → Phone)."""
+        notify(title, text)
+        self.phone.notice(title, text)
 
     def calendar_disconnect(self) -> dict:
         return self.calendar.disconnect()
@@ -2654,7 +2679,7 @@ class Api:
                     th = self.store.thread(tid) or {}
                     msg = t("I finished the answer in «{chat}».", self.settings.lang, chat=th.get("title") or "…")
                     if self.settings.agent_notify:
-                        notify("Lanterna ✓", msg)
+                        self._notify("Lanterna ✓", msg)
                     with self._lock:
                         self._alerts.append({"kind": "own", "text": msg, "tid": tid})
             if (not stopped and not st.second and reply.strip() and any(n == "plan" for n, _ in st.used)
@@ -3311,7 +3336,7 @@ class Api:
         for r in due:
             at = time.time() if now is None else now
             r["late"] = at - r["due"] > LATE
-            notify("Lanterna ⏰", due_line(r, at))
+            self._notify("Lanterna ⏰", due_line(r, at))
         if due:
             with self._lock:
                 self._alerts += due
@@ -3342,7 +3367,7 @@ class Api:
             old += 1
         self.store.trim_tail(th, old)
         self.store.add(th, "assistant", text, sources=morning.keep(card))
-        notify("Lanterna ☀️", text[:300])
+        self._notify("Lanterna ☀️", text[:300])
         with self._lock:
             self._alerts.append({"kind": "morning", "text": text.split("\n", 1)[-1][:240], "tid": th})
         return text
@@ -3371,7 +3396,7 @@ class Api:
             tid = self.store.new_thread(new_title[:60])
         self.store.add(tid, "assistant", text, model, sources=src)
         if loud:
-            notify(f"Lanterna {icon}", text[:300])
+            self._notify(f"Lanterna {icon}", text[:300])
         with self._lock:
             self._alerts.append({"kind": "own", "text": text[:240], "tid": tid})
         return tid
@@ -3579,7 +3604,7 @@ class Api:
             if not str(task.get("last_result") or "").startswith("⚠"):     # say it once, not on every failed run
                 msg = t("Couldn't do the regular task “{task}” this time. Lanterna will try again next time.",
                         lang, task=task["text"][:80])
-                notify("Lanterna 🔁", msg)
+                self._notify("Lanterna 🔁", msg)
                 with self._lock:
                     self._alerts.append({"kind": "task", "text": msg, "tid": task.get("thread") or 0})
             return ""
@@ -3597,7 +3622,7 @@ class Api:
             th = self.store.new_thread("🔁 " + task["text"][:60])
         self.store.add(th, "assistant", reply, model)
         self.store.update_task(task["id"], last=time.time(), last_result=reply[:300], thread=th)
-        notify("Lanterna 🔁", reply[:300])
+        self._notify("Lanterna 🔁", reply[:300])
         with self._lock:
             self._alerts.append({"kind": "task", "text": reply[:240], "tid": th})
         return reply
@@ -3676,7 +3701,7 @@ class Api:
                 text = t("A week has passed: {n} new files are lying loose in Downloads. Shall I sort them into folders? "
                          "Check the card below. (Turn this off in Settings → Computer.)", lang, n=n)
                 self.store.add(tid, "assistant", text)
-                notify("Lanterna 🧹", t("{n} new files in Downloads: sort them?", lang, n=n))
+                self._notify("Lanterna 🧹", t("{n} new files in Downloads: sort them?", lang, n=n))
                 out.append({"id": f"tidy-{int(now)}", "text": t("{n} new files in Downloads: sort them?", lang, n=n),
                             "tid": tid, "kind": "tidy"})
         if s.space_help and now - s.space_last >= 86400:
@@ -3694,7 +3719,7 @@ class Api:
                 free = low[0][1][1] / 1024 ** 3
                 msg = t("The disk is almost full: {gb} GB left. Ask me “what takes up space?” and I'll show what can go.",
                         lang, gb=f"{free:.1f}")
-                notify("Lanterna 💾", msg)
+                self._notify("Lanterna 💾", msg)
                 out.append({"id": f"space-{int(now)}", "text": msg, "kind": "space"})
         if out:
             with self._lock:

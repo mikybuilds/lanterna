@@ -494,7 +494,7 @@ REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thre
         "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "chat_code", "set_chat_code", "code_undo", "code_undo_files", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
         "check_private", "forget_private", "edit_last", "workdir", "backup_status", "sync_status", "github_status",
-        "drive_status", "mail_status", "calendar_status", "calendar_connect", "calendar_disconnect", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
+        "drive_status", "mail_status", "calendar_status", "calendar_connect", "calendar_disconnect", "phone_status", "phone_connect", "phone_unpair", "phone_remove", "phone_notices", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
         "desktop_status", "action_cancel", "action_confirm", "pulls", "agent_less", "agent_reset"}
 DEMO_HW = Hardware(gpu="NVIDIA GeForce RTX 3060", vram_gb=12.0, vram_exact=True, ram_gb=32.0,
                    disk_free_gb=61.4, disk_total_gb=445.0, os="win32")     # the same disk as DISK_FIG
@@ -675,9 +675,45 @@ class DemoCalendar:
         return [e for e in demo_events(start) if e["end"] > start and e["start"] < end] if self.url else []
 
 
+def demo_phone(api: Api) -> None:
+    """Connectors → Telegram with the real phone.py and a made-up Telegram: any token of the right shape works, and
+    a few seconds after the code shows, "the phone" pairs. Nothing goes to Telegram."""
+    import json as _json
+    import httpx as _httpx
+    from lanterna import phone as ph
+    box: dict = {}
+    ph._vault = {"get": lambda: box.get("t", ""), "set": lambda v: box.__setitem__("t", v), "drop": lambda: box.pop("t", None)}
+
+    def tg(r: _httpx.Request) -> _httpx.Response:
+        method = r.url.path.rsplit("/", 1)[1]
+        if method == "getMe":
+            return _httpx.Response(200, json={"ok": True, "result": {"is_bot": True, "username": "olena_lantern_bot" if UK else "anna_lantern_bot"}})
+        if method == "sendMessage":
+            return _httpx.Response(200, json={"ok": True, "result": {"message_id": 1, "text": _json.loads(r.content)["text"]}})
+        return _httpx.Response(200, json={"ok": True, "result": []})
+    api.phone.bot = ph.Bot(api.phone.token, _httpx.MockTransport(tg))
+    api.phone.start = lambda: None                       # no loop: the demo pairs by itself below
+    real_status, shown = api.phone.status, {}
+
+    def status() -> dict:
+        st = real_status()
+        if st["on"] and not st["paired"] and st["code"]:
+            first = shown.setdefault(st["code"], time.time())
+            if time.time() - first > 6:                  # "the phone" sends the code
+                api.phone._on_message({"chat": {"id": 42, "type": "private"}, "from": {"username": "olena_phone" if UK else "anna_phone"},
+                                       "date": int(time.time()), "text": st["code"]})
+                api.phone.add_log("message", "Що в мене завтра?" if UK else "What do I have tomorrow?")
+                api.phone.add_log("card", "Нагадати завтра о 9:00: зателефонувати мамі" if UK else "Remind tomorrow at 9:00: call mom")
+                api.phone.add_log("confirmed", "")
+                st = real_status()
+        return st
+    api.phone.status = status
+
+
 def main() -> int:
     api = Api(scheduler=False)
     api.calendar = DemoCalendar()
+    demo_phone(api)
     seed(api)
     gui.secrets.token_urlsafe = lambda n=16: "demo"  # a fixed token: only made-up data is served here
     srv, _ = gui.make_server(Demo(api), PORT)

@@ -148,7 +148,7 @@ async def shoot(lang: str, out: Path) -> list[str]:
                        ("12-key", lambda: tui.KeyScreen("gemini")),
                        ("13-connectors", lambda: tui.ConnectorsScreen("browse")),
                        ("14-connectors-yours", lambda: tui.ConnectorsScreen("yours")),
-                       ("15-mail", tui.MailScreen)]
+                       ("15-mail", tui.MailScreen), ("15b-phone", tui.PhoneScreen)]
             for name, make in screens:
                 try:
                     await app.push_screen(make())

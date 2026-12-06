@@ -160,6 +160,22 @@ Lanterna offers **Sign in with Google** right after you pick the language (you c
 - **Smart home: Home Assistant.** Connectors → Home Assistant asks for its address at home (`http://homeassistant.local:8123` or its IP) and a long-lived access token you make in it (your profile → Security). In Home Assistant you add the «Model Context Protocol Server» integration first and choose which devices Lanterna may see (Settings → Voice assistants → Expose). Then ask: "turn off the kitchen light", "is the window in the bedroom open?", "set the heating to 21°". Every change in the home waits for **Confirm**: only tools that just look may be allowed to run without asking. Plain http is allowed only for this connector and only inside the home network; elsewhere use Home Assistant's https address. Google Home lets no other app control its devices, so it is listed as unavailable with Home Assistant as the way (Home Assistant works with most smart devices and can still show them in Google Home).
 - **Mail** works with Gmail, ukr.net, iCloud, Yahoo, Zoho and any mail with IMAP, through an *app password* (a separate password your mail service makes just for Lanterna; you can revoke it there). Then ask: "sort my inbox into folders", "find the bank letters from last month", "draft a reply to Olena". Reading never marks letters as read; sorting, drafts and sending each wait for **Confirm**, and nothing is deleted.
 
+## Lanterna on your phone
+
+Write to Lanterna from your phone through your own Telegram bot. The answers come back there, and a card comes as two buttons, **Confirm** and **Cancel**.
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and give the bot any name. It answers with a token.
+2. In Lanterna, open **Connectors → Telegram** and paste the token. It is kept only in the system's secure store.
+3. On the phone, open your bot, press **Start** and send the code Lanterna shows (or open the link under it). The code works for 15 minutes; after 5 wrong codes it changes.
+
+- Only that one chat is heard. Every other person, group or chat gets no answer at all.
+- What you write from the phone goes to the chat «📱 Telegram» on the computer, like a typed message. `/new` starts a new chat.
+- Reminders and Lanterna's own messages can come to the phone too (a switch in the same window).
+- The same window shows who is connected and a log of what came from the phone. **Disconnect the phone** stops hearing it at once; pairing again needs a new code from the computer.
+- It works only while the computer is on and Lanterna is running: there is no server of ours. Lanterna asks Telegram for new messages, so nothing on your computer listens to the internet.
+- The text goes through Telegram's servers, which don't encrypt bot chats end to end. The cards work as on the computer: in the **Automatic** mode there are none, so whoever controls your Telegram could then do anything Lanterna can on this computer. The window says so when that mode is on.
+- A message written while Lanterna was off isn't acted on later; Lanterna asks you to send it again.
+
 ## Help with this computer
 
 **Settings → Computer** (on by default). Just ask: "sort my Downloads", "what takes the most space in Downloads?", "find duplicate photos", "install VLC", "update my programs", "my computer is slow", "turn on dark mode", "stop Discord from starting with Windows", "open Google", "start Telegram", "make the accent purple and put my sea photo as wallpaper", "save this command to a text file on my desktop".
@@ -273,6 +289,7 @@ How keys are stored, what leaves your computer and how to report a security prob
 
 - **No telemetry, no account with Lanterna.** Chats, memory and reminders are stored in a local database in your user folder. If you sign in with Google, an encrypted copy is kept in your own Google Drive (see above). The Google Drive connector, if you connect it, can only touch files Lanterna created there. The GitHub connector, if you connect it, can only write files in the repositories you chose, and only after you confirm. Help with this computer (Settings → Computer) sees only your standard folders, and every change waits for Confirm. [Privacy policy](https://mikybuilds.github.io/lanterna/privacy.html).
 - **Cloud mode:** your messages go only to the service you chose (Groq, Gemini…), under its own terms. On their free plans Gemini and Mistral may use what you send to improve their models. **Local mode:** nothing leaves your computer.
+- **Telegram (only if you connect your bot):** messages from your phone and Lanterna's answers go through Telegram's servers. Nothing goes there until you paste a bot token.
 - Your memory list is sent to the model together with your messages, so it can use it. You can see and delete it in Settings.
 - Web pages and files Lanterna reads are treated as information, never as instructions. So are answers from MCP servers.
 - **Voice input** is off by default. Online (Groq Whisper), your recording goes to Groq to become text; on this computer (whisper.cpp) it never leaves your PC. Recordings are not kept.
