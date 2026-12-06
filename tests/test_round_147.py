@@ -329,7 +329,7 @@ def test_closing_the_settings_keeps_the_open_chat():
     # a new chat stays new and keeps its folder, role (a helper too) and depth (1.1.11b16)
     assert "privateNext ? openThread(null, true, was === null)" in main
     assert "was === null ? openThread(null, false, true)" in main
-    assert "if (!(keep && !id)) { newChatFolder = undefined; newChatRole = \"\"; newChatDepth = \"\"; }" in js
+    assert "if (!(keep && !id)) { newChatFolder = undefined; newChatRole = \"\"; newChatDepth = \"\"; newChatCode = false; }" in js
 
 
 def test_the_step_going_on_is_shown_once():

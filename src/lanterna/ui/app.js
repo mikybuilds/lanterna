@@ -1452,7 +1452,7 @@ function renderMain() {
           <button class="mic" id="mic" title="${esc(t("Voice input (F2)"))}" aria-label="${esc(t("Voice input (F2)"))}">${icon("mic")}</button>
           <button class="send" id="send" disabled title="${esc(t("Send"))}" aria-label="${esc(t("Send"))}">${icon("send")}</button></div>
         <div class="under">
-          <div class="fold-wrap"><button class="fold" id="fold" aria-haspopup="menu" aria-expanded="false">${icon("folder")}<span></span>${icon("down", "i caret")}</button><button class="fold role-btn none" id="role-btn" title="${esc(t("Role of this chat"))}" aria-haspopup="menu" aria-expanded="false"><b class="role-ic">${icon("role")}</b><span></span>${icon("down", "i caret")}</button><button class="fold role-btn depth-btn none" id="depth-btn" title="${esc(t("How long to think"))}" aria-haspopup="menu" aria-expanded="false"><b class="role-ic">${icon("bulb")}</b><span></span>${icon("down", "i caret")}</button></div>
+          <div class="fold-wrap"><button class="fold" id="fold" aria-haspopup="menu" aria-expanded="false">${icon("folder")}<span></span>${icon("down", "i caret")}</button><button class="fold role-btn none" id="role-btn" title="${esc(t("Role of this chat"))}" aria-haspopup="menu" aria-expanded="false"><b class="role-ic">${icon("role")}</b><span></span>${icon("down", "i caret")}</button><button class="fold role-btn depth-btn none" id="depth-btn" title="${esc(t("How long to think"))}" aria-haspopup="menu" aria-expanded="false"><b class="role-ic">${icon("bulb")}</b><span></span>${icon("down", "i caret")}</button><button class="fold role-btn code-btn none" id="code-btn" aria-pressed="false"><b class="role-ic">${icon("code")}</b><span>${esc(t("Code"))}</span></button></div>
           <button class="lim" id="lim" hidden><span class="lim-track"><i></i></span><span class="lim-tx"></span></button>
           <span class="hint" title="${esc(care)}">${esc(careShort)}</span>
         </div>
@@ -1508,6 +1508,7 @@ function renderMain() {
   $("#fold").onclick = e => { e.stopPropagation(); folderMenu(); };
   $("#role-btn").onclick = e => { e.stopPropagation(); roleMenu(); };
   $("#depth-btn").onclick = e => { e.stopPropagation(); depthMenu(); };
+  $("#code-btn").onclick = e => { e.stopPropagation(); toggleCode(); };
   // 7: the hint's first sentence shows whole or not at all (its whole text is on hover)
   const hint = $(".under .hint");
   if (hint && window.ResizeObserver) new ResizeObserver(() => hint.classList.toggle("gone", hint.scrollWidth > hint.clientWidth + 1)).observe(hint);
@@ -2188,10 +2189,11 @@ async function openThread(id, priv, keep) {   // keep: a redraw of the same new 
   thread = id;
   const sv = $("#save-chat");
   if (sv) { sv.hidden = !id; sv.onclick = async () => { if (thread) savedToast(await api.export_chat(thread)); }; }
-  if (!(keep && !id)) { newChatFolder = undefined; newChatRole = ""; newChatDepth = ""; }
+  if (!(keep && !id)) { newChatFolder = undefined; newChatRole = ""; newChatDepth = ""; newChatCode = false; }
   paintFolder();
   paintRole();
   paintDepth();
+  paintCode();
   const msgs = $("#msgs");
   msgs.innerHTML = "";
   document.body.classList.toggle("private", privateNext || (id || 0) < 0);
@@ -2203,7 +2205,8 @@ async function openThread(id, priv, keep) {   // keep: a redraw of the same new 
   if (id < 0) msgs.prepend(privBar());
   items.forEach(m => {
     if (m.after_summary) msgs.append(h(`<div class="switch">${esc("↑ " + t("Older messages are summarized for the model"))}</div>`));
-    m.role === "user" ? addUser(m.content) : addBot(m.content, m.model, m.sent, m.second, m.sources, m.disk, m.morning, m.own);
+    const el = m.role === "user" ? addUser(m.content) : addBot(m.content, m.model, m.sent, m.second, m.sources, m.disk, m.morning, m.own);
+    if (m.code && m.code.length && el) putCodeLog(el, m.code, m.code_turn);
   });
   // a chat only Lanterna wrote in (the morning summary): no model wrote it, so none is named on top
   const ch = $("#model");
@@ -2655,6 +2658,7 @@ async function send(retryText) {
     if (newChatFolder !== undefined) { await api.set_chat_folder(thread, newChatFolder, false); newChatFolder = undefined; }
     if (newChatRole) { await api.set_chat_role(thread, newChatRole); newChatRole = ""; }
     if (newChatDepth) { await api.set_chat_depth(thread, newChatDepth); newChatDepth = ""; }
+    if (newChatCode) { await api.set_chat_code(thread, true); newChatCode = false; }
   }
   if (!retry) {
     pending = []; inp.value = ""; paintFiles();
@@ -2679,6 +2683,7 @@ async function send(retryText) {
     return;
   }
   let text_ = "", offset = 0, notes = 0, tools = 0, cards = 0, titling = false, suggesting = false, learning = false, weak = "";
+  codeSeen = 0;
   const sentTo = thread;
   const roleWas = $("#role-btn") ? $("#role-btn").dataset.role || "" : "";   // helper_save may pick another
   const chips = h(`<div class="tools"></div>`);
@@ -2730,6 +2735,7 @@ async function send(retryText) {
     (p.tools || []).slice(tools).forEach(s => chips.insertAdjacentHTML("beforeend", toolChip(s)));
     tools = (p.tools || []).length;
     if (p.disk && !bot.querySelector(".dfig")) box.insertAdjacentHTML("beforebegin", diskFig(p.disk));   // counted: the disk, over the words
+    if (p.code && p.code.length && (p.code.length !== codeSeen || p.code_turn)) { codeSeen = p.code.length; putCodeLog(bot, p.code, p.code_turn || ""); }
     (p.cards || []).slice(cards).forEach(c => acts.append(actCard(c)));
     if ((p.cards || []).length > cards && thread === sentTo) announce(t("A change is waiting for your Confirm."));
     cards = (p.cards || []).length;
@@ -2943,7 +2949,7 @@ const SET_TABS = [
   ["memory", "Memory", ["Memory", "Reminders", "Lanterna writes first", "Regular tasks"]],
   ["chats", "Chats", ["Working folder", "Chats", "Instructions and roles", "Backups"]],
   ["voice", "Voice", ["Voice input", "Reading aloud"]],
-  ["pc", "Computer", ["Always at hand", "Computer", "MCP servers", "Connectors"]],
+  ["pc", "Computer", ["Always at hand", "Computer", "Code", "MCP servers", "Connectors"]],
   ["chrome", "Chrome", ["Chrome", "Shortcuts"]],
   ["account", "Account", ["Account and sync", "Found a bug?"]],
 ];
@@ -3167,6 +3173,11 @@ function openSettings() {
       <div class="mode-set"><b>${t("How much Lanterna asks first")}</b>${modeSeg("pc-mode", S.settings.pc_mode)}
         <small class="muted" id="pc-mode-note">${esc(t(PC_MODE_NOTE[S.settings.pc_mode] || PC_MODE_NOTE.semi))}</small>
         <small class="muted">${esc(t("Never, in any mode: passwords, card details, payments, new accounts."))}</small></div>
+      <h4 style="margin-top:22px" id="code-set">${t("Code")}</h4>
+      <p class="muted" style="margin:0 0 6px;font-size:13px">${esc(t("The «Code» button under the message box turns a chat into a coder: Lanterna reads, changes and runs the code of a project in the chat's folder, then checks its work with the tests or the build."))}</p>
+      <div class="mode-set"><b>${t("How much the coder asks first")}</b>${modeSeg("code-mode", S.settings.code_mode)}
+        <small class="muted" id="code-mode-note">${esc(t(CODE_MODE_NOTE[S.settings.code_mode] || CODE_MODE_NOTE.semi))}</small>
+        <small class="muted">${esc(t("Always ask, in any mode: pushing, publishing or deploying code, deleting files, anything outside the project's folder."))}</small></div>
       <h4 style="margin-top:22px">${t("Chrome")}</h4>
       <div id="chrome-set"></div>
       <h4 style="margin-top:22px">${t("Shortcuts")}</h4>
@@ -3213,6 +3224,11 @@ function openSettings() {
     if (wp) wp.onchange = async () => { S = await api.save_settings({ warn_private: wp.checked }); };
     const pa = $("#pc-access", body);
     pa.onchange = async () => { S = await api.save_settings({ pc_access: pa.checked }); };
+    $("#code-mode", body).querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
+      S = await api.save_settings({ code_mode: b.dataset.m });
+      paintModeSeg($("#code-mode", body), S.settings.code_mode);
+      $("#code-mode-note", body).textContent = t(CODE_MODE_NOTE[S.settings.code_mode]);
+    });
     $("#pc-mode", body).querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
       S = await api.save_settings({ pc_mode: b.dataset.m });
       paintModeSeg($("#pc-mode", body), S.settings.pc_mode);
@@ -4665,6 +4681,88 @@ function folderMenu() {
   });
 }
 
+// ---------------------------------------------------------------- code mode (coder.py)
+let newChatCode = false, codeSeen = 0;
+async function paintCode() {
+  const b = $("#code-btn");
+  if (!b) return;
+  const on = thread ? (thread > 0 && (await api.chat_code(thread)).on) : newChatCode;
+  b.classList.toggle("none", !on);
+  b.classList.toggle("on", !!on);
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.title = t(on ? "Code mode is on: Lanterna works as a coder in this chat's folder. Press to turn it off."
+    : "Code mode: Lanterna reads, changes and runs the code in a project folder you pick, and checks its work.");
+  document.body.classList.toggle("code-on", !!on);
+}
+async function toggleCode() {
+  if (thread < 0) return toast(t("Code mode doesn't work in a private chat."));
+  const b = $("#code-btn"), on = !b.classList.contains("on");
+  if (thread) await api.set_chat_code(thread, on); else newChatCode = on;
+  await paintCode();
+  if (on) {
+    toast(t("Code mode is on. Lanterna works only inside the chosen folder; pushing, publishing, deleting and anything outside it always ask."));
+    if (!$("#fold").dataset.path) folderMenu();        // a coder needs the project's folder first
+  }
+}
+const shortCmd = c => { const s = String(c || "").split(/\s+/).join(" "); return s.length > 70 ? s.slice(0, 69) + "…" : s; };
+function diffHtml(d) {
+  return String(d || "").split("\n").map(l => {
+    const k = l.startsWith("@@") ? "dh" : l.startsWith("+") ? "da" : l.startsWith("-") ? "dd" : l.startsWith("…") ? "dm" : "";
+    return `<span${k ? ` class="${k}"` : ""}>${esc(l) || " "}</span>`;
+  }).join("\n");
+}
+const CODE_WHY = { publish: "It sends code out of this computer (push, publishing, deploying).", delete: "It deletes files.",
+  outside: "It reaches outside the project's folder." };
+function codeCardExtra(k, d) {
+  if (k === "code_run") {
+    return `<pre class="cc-prev cc-cmd">${esc(d.cmd || "")}</pre>
+      ${(d.why || []).map(w => `<div class="cc-meta cc-warn">${icon("warn")}${esc(t(CODE_WHY[w] || w))}</div>`).join("")}
+      ${d.background ? `<div class="cc-meta">${esc(t("It keeps running in the background (a server or a watcher)."))}</div>` : ""}
+      ${d.goes_on ? `<div class="cc-meta">${esc(t("After your OK, commands like «{p}» go on in this chat without asking.", { p: d.prefix }))}</div>` : ""}
+      <div class="cc-meta">${esc(t("What a command changes can't be undone by Lanterna."))}</div>`;
+  }
+  return `<div class="cc-meta">+${d.add || 0} −${d.del || 0}</div>${d.diff ? `<pre class="cc-prev cl-diff">${diffHtml(d.diff)}</pre>` : ""}
+    <div class="cc-meta">${esc(t("The old text is kept: «Undo changes» under the answer puts it back."))}</div>`;
+}
+function codeLogHtml(evs, turn) {
+  const rows = evs.map(e => {
+    if (e.k === "edit" || e.k === "write") {
+      const what = e.k === "write" ? (e.new ? t("Created") : t("Rewrote")) : t("Changed");
+      return `<details class="cl-item cl-file"><summary>${icon(e.new ? "plus" : "edit")}<span class="cl-what">${esc(what)}</span><code>${esc(e.path || "")}</code>
+        <span class="cl-n"><b class="da">+${e.add || 0}</b> <b class="dd">−${e.del || 0}</b></span></summary>${e.diff ? `<pre class="cl-diff">${diffHtml(e.diff)}</pre>` : ""}</details>`;
+    }
+    if (e.k === "run") {
+      const st = e.bg ? `<span class="cl-st">${esc(t("in the background"))}</span>` : e.code === 0 ? `<span class="cl-st ok">✓ ${e.s != null ? esc(e.s + " s") : ""}</span>`
+        : `<span class="cl-st bad">${e.code == null ? esc(t("stopped")) : esc(t("exit code {n}", { n: e.code }))}</span>`;
+      return `<details class="cl-item cl-run"${e.code != null && e.code !== 0 ? " open" : ""}><summary>${icon("code")}<code class="cl-cmd">${esc(e.cmd || "")}</code>${st}</summary>
+        ${e.out ? `<pre class="cl-out">${esc(e.out)}</pre>` : ""}</details>`;
+    }
+    if (e.k === "stop") return `<div class="cl-item cl-stop">${icon("stop")}<span>${esc(t("Stopped: {c}", { c: shortCmd(e.cmd) }))}</span></div>`;
+    return "";
+  }).join("");
+  const changed = evs.filter(e => e.k === "edit" || e.k === "write").length;
+  return `<div class="code-log">${rows}${changed && turn ? `<div class="cl-foot"><button class="btn ghost small" data-undo="${esc(turn)}">${icon("undo")} ${esc(t("Undo changes"))}</button>
+    <small class="muted">${esc(t("{n} files changed in this answer", { n: new Set(evs.filter(e => e.path).map(e => e.path)).size }))}</small></div>` : ""}</div>`;
+}
+function putCodeLog(bot, evs, turn) {
+  const body = bot.querySelector(".body"), md_ = bot.querySelector(".md");
+  if (!body || !md_) return;
+  const open = new Set([...bot.querySelectorAll(".code-log details[open]")].map(x => [...x.parentNode.children].indexOf(x)));
+  const old = bot.querySelector(".code-log");
+  const el = h(codeLogHtml(evs, turn));
+  [...el.children].forEach((x, i) => { if (open.has(i) && x.tagName === "DETAILS") x.open = true; });
+  if (old) old.replaceWith(el); else md_.before(el);
+  const u = el.querySelector("[data-undo]");
+  if (u) u.onclick = async () => {
+    const files = (await api.code_undo_files(thread, u.dataset.undo)).files || [];
+    if (!files.length) { toast(t("Nothing to undo here: these changes were already undone.")); return; }
+    if (!confirm(t("Put these files back as they were before this answer?\n{files}\nWhat its commands changed stays.", { files: files.join("\n") }))) return;
+    const r = await api.code_undo(thread, u.dataset.undo);
+    if (r.ok) { toast(t("Undone: {n} files are back as they were.", { n: r.files.length })); openThread(thread); }
+    else toast(t("Nothing to undo here: these changes were already undone."));
+  };
+}
+
 // ---------------------------------------------------------------- confirmation cards
 const ACT_KEYS = { write_new: "Create {path}", write_replace: "Rewrite {path}", write_append: "Add to {path}",
   mkdir: "Create the folder {path}", move: "Move {path} → {to}", drive_folder: "Create the folder {name} in Google Drive",
@@ -4680,18 +4778,19 @@ const ACT_KEYS = { write_new: "Create {path}", write_replace: "Rewrite {path}", 
   fix_verify: "Check the files of {name} in Steam", fix_dns: "Clear the DNS cache", fix_proxy: "Turn off the proxy",
   fix_printer: "Make {name} the default printer", fix_queue: "Clear the print queue of {name}",
   fix_sound: "Send the sound to {name}", fix_unmute: "Turn on the sound of {name}", fix_sound_restart: "Restart the sound service",
-  video_playlist: "Download {count} videos from «{name}»" };
+  video_playlist: "Download {count} videos from «{name}»", code_run: "Run the command «{name}»", code_edit: "Change {path}" };
 const placeName = p => p ? t(p.charAt(0).toUpperCase() + p.slice(1)) : "";
 function actKey(c) {
   const d = c.details || {};
   if (c.kind === "fix_cache") return d.driver ? "Clear the shader cache" : "Clear the cache of {name}";
+  if (c.kind === "code_write") return d.new ? "Create {path}" : "Rewrite {path}";
   if (c.kind === "fix_unmute" && d.mic) return "Turn on the microphone {name}";   // an output and a mic share names
   if (c.kind === "sys_theme") return d.theme === "dark" ? "Switch to the dark theme" : "Switch to the light theme";
   if (c.kind === "sys_startup") return d.on ? "Start {name} with the computer" : "Don't start {name} with the computer";
   if (c.kind === "sys_look") return (d.count || 1) === 1 ? "Change: {name}" : "Change {count} settings of the look";
   return ACT_KEYS[c.kind] || "Change";
 }
-const cardIcon = k => k === "auto_on" ? "auto" : k === "sys_look" ? "palette" : k === "model_remove" || k === "game_remove" ? "trash" : k === "space_on" ? "chart" : k === "mcp_call" ? "puzzle" : k.startsWith("mail_") ? "mail" : k.startsWith("github_") ? "branch" : k.startsWith("drive_") ? "cloud" : k === "pc_trash" ? "trash" :
+const cardIcon = k => k.startsWith("code_") ? "code" : k === "auto_on" ? "auto" : k === "sys_look" ? "palette" : k === "model_remove" || k === "game_remove" ? "trash" : k === "space_on" ? "chart" : k === "mcp_call" ? "puzzle" : k.startsWith("mail_") ? "mail" : k.startsWith("github_") ? "branch" : k.startsWith("drive_") ? "cloud" : k === "pc_trash" ? "trash" :
   k === "fix_cache" ? "trash" : k.startsWith("fix_") ? "wrench" : k === "video_playlist" ? "film" : k.startsWith("pc_") ? "folder" : k.startsWith("app_") ? "package" : k.startsWith("sys_") ? "gear" : "file";
 
 // a fix card (fixit): why, where, what changes and what Undo does; the same as fix_card_lines in app.py
@@ -4799,7 +4898,8 @@ function actCard(c) {
   if (c.kind === "app_add") to = (d.parts || []).map(p => t(p)).join(", ");
   const fix = c.kind.startsWith("fix_");                // its places are Lanterna's words, its name is a program's
   const path = c.kind === "fix_rename" ? String(d.path || "").split(/[\\/]/).pop() : d.path || "";
-  const title = t(actKey(c), { path, to, name: fix ? d.name || "" : t(d.name || ""), repo: d.repo || "", key: d.key || "",
+  const cmdName = c.kind === "code_run" ? shortCmd(d.cmd) : null;      // a command is its own words, never translated
+  const title = t(actKey(c), { path, to, name: cmdName !== null ? cmdName : fix ? d.name || "" : t(d.name || ""), repo: d.repo || "", key: d.key || "",
     count: c.kind === "auto_on" ? d.minutes : d.count || 0, place: fix ? "" : placeName(d.place) });
   const meta = [];
   let fold = "";                                       // the folder a file goes to, with its icon before the other details
@@ -4863,6 +4963,9 @@ function actCard(c) {
     if (d.was) meta.push(t("Now: {x}", { x: t(d.was) }));
   } else if (fix) {
     extra = fixExtra(c.kind, d);
+  } else if (c.kind.startsWith("code_")) {
+    fold = String(d.folder || "").split(/[\\/]/).filter(Boolean).pop() || "";
+    extra = codeCardExtra(c.kind, d);
   } else if (c.kind === "video_playlist") {         // the videos of the playlist, and where they go
     const more = (d.total || 0) > (d.count || 0) ? t("Only the first {count} of {total}.", { count: d.count, total: d.total }) + " " : "";
     const where = d.audio ? "Into a folder of its own in Downloads, only the sound (MP3)." : "Into a folder of its own in Downloads, up to 1080p (MP4).";
@@ -4920,6 +5023,10 @@ const PC_MODE_NOTE = {
   ask: "A card before every change: nothing happens until you confirm it.",
   semi: "Changes that can be undone (files and folders, the look and settings, installing from the catalog) happen at once. Mail, GitHub, Google Drive, removing programs and other services still ask.",
   full: "No cards: Lanterna does the changes at once. Every change is in What Lanterna did." };
+const CODE_MODE_NOTE = {
+  ask: "A card before every command and every change of a file.",
+  semi: "Files change at once (Undo puts them back). A command asks once; after your OK the same kind of command goes on by itself in that chat.",
+  full: "Commands and changes go on by themselves; only what always asks shows a card." };
 const CHROME_MODE_NOTE = {
   ask: "A card before every action in Chrome. «Allow on this site» lets ordinary actions there go on without asking.",
   semi: "Reading, clicking, typing and scrolling go on at once. Sending, publishing, deleting, downloads and giving access ask first.",

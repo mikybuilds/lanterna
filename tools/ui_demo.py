@@ -49,7 +49,7 @@ Path(HOME, "settings.json").write_text(json.dumps({
     "space_help": True, "update_check": False, "sync_asked": True, "tray_told": True, "follow_ups": True,
 }), encoding="utf-8")
 
-from lanterna import __version__, agent, diskmap, gui, morning, plans, sent, sources  # noqa: E402
+from lanterna import __version__, agent, coder, diskmap, gui, morning, plans, sent, sources  # noqa: E402
 from lanterna.i18n import t  # noqa: E402
 from lanterna import local as ollama  # noqa: E402
 from lanterna.hardware import Hardware, advise  # noqa: E402
@@ -101,6 +101,49 @@ SORT_A = ("У Завантаженнях 174 файли. Пропоную роз
           "переїдуть. Якщо результат не сподобається, сортування можна скасувати одним натиском." if UK else
           "There are 174 files in Downloads. I suggest sorting them into folders by type: nothing is deleted, the files "
           "only move. If you don't like the result, one click undoes the sort.")
+
+CODE_Q = ("Додай на сторінку контактів перевірку пошти, щоб форма не відправлялась порожньою" if UK else
+          "Add an email check to the contact page so the form can't be sent empty")
+CODE_A = ("Готово. Поле пошти тепер обов'язкове і перевіряється і в браузері, і на сервері: сервер не довіряє тому, що "
+          "прийшло з форми. Збірка пройшла без помилок.\n\nЩоб це було на сайті, треба відправити зміни на GitHub: "
+          "картка нижче, без твого «так» нічого не піде." if UK else
+          "Done. The email field is now required and checked both in the browser and on the server: the server doesn't "
+          "trust what comes from the form. The build passed with no errors.\n\nTo get it onto the site, the changes need "
+          "to go to GitHub: the card is below, nothing goes out without your OK.")
+CODE_OLD = """---
+const sent = Astro.url.searchParams.has("sent");
+---
+<form method="post" action="/api/contact">
+  <input name="email" type="text">
+  <textarea name="message"></textarea>
+  <button>Send</button>
+</form>
+"""
+CODE_NEW = CODE_OLD.replace('<input name="email" type="text">', '<input name="email" type="email" required\n'
+                            '         pattern="[^@\\s]+@[^@\\s]+\\.[^@\\s]+" autocomplete="email">').replace(
+    "<textarea name=\"message\"></textarea>", "<textarea name=\"message\" required maxlength=\"4000\"></textarea>")
+CODE_API = """import type { APIRoute } from "astro";
+
+const EMAIL = /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/;
+
+export const POST: APIRoute = async ({ request }) => {
+  const form = await request.formData();
+  const email = String(form.get("email") ?? "").trim();
+  const message = String(form.get("message") ?? "").trim();
+  if (!EMAIL.test(email) || !message || message.length > 4000) {
+    return new Response("Check the email and the message.", { status: 400 });
+  }
+  return new Response(null, { status: 303, headers: { Location: "/contact?sent" } });
+};
+"""
+CODE_BUILD = """> lantern-site@0.1.0 build
+> astro build
+
+12:04:31 [build] output: "server"
+12:04:31 [build] Collecting build info...
+12:04:33 [build] ✓ Completed in 1.42s.
+12:04:35 [build] Server built in 3.88s
+12:04:35 [build] Complete!"""
 
 PLAN_Q = ("Допоможи спланувати тиждень: іспит у п'ятницю, тренування у вівторок і четвер, і треба купити подарунок мамі."
           if UK else "Help me plan my week: an exam on Friday, training on Tuesday and Thursday, and a present for Mum.")
@@ -371,6 +414,28 @@ def seed(api: Api) -> dict[str, int]:
     st.add(ids["chef"], "assistant", "Перевірила: у магазині поруч сьогодні знижка на моцарелу, тож лазанья вийде "
            "дешевше." if UK else "I checked: the shop nearby has mozzarella on sale today, so the lasagna will cost "
            "less.", "groq · llama-3.3-70b-versatile", "", agent.keep("later"))
+    # code mode: a made-up site project, one answer with its changes and checks, and a command waiting for an OK
+    proj = HOME / "Projects" / "lantern-site"
+    (proj / "src" / "pages").mkdir(parents=True, exist_ok=True)
+    (proj / "package.json").write_text('{"name": "lantern-site", "scripts": {"build": "astro build"}}', encoding="utf-8")
+    tid = chat("code", "Сайт: форма контакту" if UK else "Site: the contact form", [(CODE_Q, CODE_A, "")], 0.08 * HOUR,
+               tools=(("code_read", json.dumps({"path": "src/pages/contact.astro"})),
+                      ("code_edit", json.dumps({"path": "src/pages/contact.astro"})),
+                      ("code_run", json.dumps({"cmd": "npm run build"}))))
+    evs: list[dict] = []          # made by the real coder, so the diffs and «Undo changes» are real too
+    c = coder.Coder(root=lambda: proj.resolve(), ask=lambda k, d: "allow", mode=lambda: "full", tid=lambda: tid,
+                    turn=lambda: "demo-turn", emit=evs.append, home=api.coder.undo.home.parent)
+    (proj / "src" / "pages" / "contact.astro").write_text(CODE_OLD, encoding="utf-8")
+    c.read("src/pages/contact.astro")
+    c.write("src/pages/contact.astro", CODE_NEW)
+    c.write("src/pages/api/contact.ts", CODE_API)
+    evs.append({"k": "run", "cmd": "npm run build", "code": 0, "out": CODE_BUILD, "s": 7.9})
+    st._q("UPDATE messages SET sources=? WHERE thread=? AND role='assistant'",
+          (json.dumps({"code": evs, "code_turn": "demo-turn"}), tid))
+    api.settings.chat_dirs[str(tid)] = str(proj)
+    api.settings.chat_code[str(tid)] = True
+    card(api, tid, "code_run", {"cmd": "git push origin main", "why": ["publish"], "prefix": "git push", "mode": "semi",
+                                "folder": str(proj), "goes_on": False, "background": False})
     api.settings.save()
     st.pin(ids["plan"])
     for i, fact in enumerate(FACTS):                # where each came from, as the real app keeps it
@@ -426,7 +491,7 @@ class Play:
 # ---------------------------------------------------------------- the calls the window makes
 REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thread", "delete_thread", "search_chats",
         "facts", "add_fact", "delete_fact", "reminders", "cancel_reminder", "snooze_reminder", "alerts", "cards",
-        "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
+        "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "chat_code", "set_chat_code", "code_undo", "code_undo_files", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
         "check_private", "forget_private", "edit_last", "workdir", "backup_status", "sync_status", "github_status",
         "drive_status", "mail_status", "calendar_status", "calendar_connect", "calendar_disconnect", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",

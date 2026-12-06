@@ -21,6 +21,7 @@ PLAN_ROUNDS = 12          # …while it works through a plan or makes project fi
 DEEP_ROUNDS = 8           # …in a chat set to think long (the «Thinking» button): room to look things up and check
 FIX_ROUNDS = 8            # …while it finds why something doesn't work (look, search the web, read, fix)
 BROWSER_ROUNDS = 30       # …while it works in Chrome: every look and every click is a round of its own
+CODE_ROUNDS = 40          # …in code mode: read, change, run the tests, fix, run again
 EMPTY_NUDGE = ("(Your last turn had no text for me. Answer my question above now, in plain words, using what you "
                "already found. Do not search again.)")
 REPEAT_NOTE = ("Not run: you already made this (or an almost identical) {name} call in this answer, and its result "
@@ -857,6 +858,7 @@ class Conversation:
     browser_note: str = ""                 # how to work in Chrome (browser.system_note), when its tools are offered
     context_note: str = ""                 # words that choose tool groups too, e.g. "(browser)" from Chrome's panel
     depth: str = ""                        # how long it thinks in this chat: "quick" | "deep" | "" (medium, as usual)
+    code_note: str = ""                    # code mode (coder.guide): it works as a coder in the chat's project folder
 
     def _system(self, text: str) -> dict:
         cur = used_model(self.router)
@@ -967,6 +969,8 @@ class Conversation:
             msgs[0]["content"] += ASK_WANTED if wants_questions(text) else ASK_HINT
         if self.depth in DEPTHS:
             msgs[0]["content"] += "\n\n" + DEPTHS[self.depth][1]
+        if self.code_note and schemas:
+            msgs[0]["content"] += self.code_note
         if not schemas or self.router.lacks_tools():
             msgs[0]["content"] += NO_TOOLS_NOTE
         elif self.browser_note and any(s["function"]["name"].startswith("browser_") for s in schemas):
@@ -980,9 +984,11 @@ class Conversation:
                                     "name the sources, and say so if they don't answer it:]\n" + found)
         # 4 tool rounds, or 12 while it works through a plan or makes project files (the user's choice)
         rounds = PLAN_ROUNDS if self.plan_text else DEEP_ROUNDS if self.depth == "deep" else MAX_TOOL_ROUNDS
-        w = _Work(msgs, schemas, rounds, text, images, cloud_first)
-        w.careful = careful_turn([s["function"]["name"] for s in schemas or []], text, self.cards_waiting,
-                                 self.history)
+        if self.code_note:
+            rounds = CODE_ROUNDS
+        w = _Work(msgs, schemas, rounds, text, images, cloud_first or bool(self.code_note))
+        w.careful = bool(self.code_note) or careful_turn([s["function"]["name"] for s in schemas or []], text,
+                                                          self.cards_waiting, self.history)
         yield from self._rounds(w)
         yield from self._fill_empty(w)
         reply = self._reply(w)

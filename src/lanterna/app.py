@@ -78,6 +78,8 @@ class _Stream:
         self.sent = ""
         self.sources = ""                  # the web pages its tools really opened or found (sources.py)
         self.disk: dict | None = None      # pc_disk's figure of the disk (diskmap.figure): drawn above the reply
+        self.code: list[dict] = []         # code mode: file changes (diffs) and commands with their output
+        self.sid = ""                      # this answer's id (code mode keeps what it changed under it, for Undo)
         self.saved: list[dict] = []        # files a video download saved for this reply (sources.saved): links under it
         self.stop = threading.Event()      # the user pressed Stop: the answer ends where it is
         self.stopped = False
@@ -188,9 +190,17 @@ class Api:
         self.calendar = calendar_ics.Connector()              # the user's calendar by its private iCal link (read only)
         from . import mcp
         self.mcp = mcp.Hub(self.actions)                      # outside tools the user added (off until they turn it on)
+        from . import coder
+        from .config import data_dir as _data_dir
+        self.coder = coder.Coder(root=lambda: self.workspace.root(), ask=self._code_ask,
+                                 mode=lambda: self.settings.code_mode if self.settings.code_mode in coder.MODES else "semi",
+                                 tid=lambda: self.actions.tid(), turn=lambda: getattr(getattr(self._here, "st", None), "sid", ""),
+                                 emit=self._code_event, home=_data_dir(),
+                                 stop=lambda: getattr(getattr(self._here, "st", None), "stop", None))
         self.mcp.start()
         import atexit
         atexit.register(self.mcp.stop_all)
+        atexit.register(self.coder.stop_all)                  # code mode's dev servers end with Lanterna
         from . import projects
         self.projects = projects.Projects()                   # Documents/Lanterna projects (games, programs, mods)
         self._here = threading.local()                        # the answer this thread is writing (its task plan)
@@ -214,7 +224,7 @@ class Api:
         from . import agent
         make.append(agent.later_tool(self.store, lambda: self.actions.tid(), dt.datetime.now))
         self.toolbox = Toolbox(self.store, lang=lambda: self.settings.lang,
-                               extra=lambda: folder_tools(self.workspace) + gdrive.drive_tools(self.drive, self.workspace, self.actions)
+                               extra=lambda: (self._code_tools() or folder_tools(self.workspace)) + gdrive.drive_tools(self.drive, self.workspace, self.actions)
                                + github.github_tools(self.github, self.workspace, self.actions) + self._pc_tools()
                                + mailbox.mail_tools(self.mail, self.actions) + calendar_ics.calendar_tools(self.calendar) + [self._connector_tool()] + self.mcp.tools()
                                + self._browser_tools() + self._help_tools() + self._role_tools() + make)
@@ -404,6 +414,8 @@ class Api:
         """How much Lanterna asks first: one mode for the computer and Chrome while they are linked."""
         from .workspace import PC_MODES
         s = self.settings
+        if patch.get("code_mode") in PC_MODES:
+            s.code_mode = patch["code_mode"]
         for k in ("pc_mode", "browser_mode"):
             if patch.get(k) in PC_MODES:
                 setattr(s, k, patch[k])
@@ -1396,7 +1408,7 @@ class Api:
 
     def messages(self, tid: int) -> list[dict]:
         """Messages for display: attached file contents are shown as a short 📎 line."""
-        from . import agent, morning, sent, sources
+        from . import agent, coder, morning, sent, sources
         out, lang = [], self.settings.lang
         upto = self.store.summary(int(tid))[1] if self.settings.compact_chats else 0
         for i, m in enumerate(self.store.messages(int(tid))):
@@ -1413,6 +1425,8 @@ class Api:
             m["disk"] = sources.disk(m.get("sources", "")) if m["role"] == "assistant" else {}
             m["morning"] = morning.view(m.get("sources", "")) if m["role"] == "assistant" else {}
             m["own"] = agent.view(m.get("sources", "")) if m["role"] == "assistant" else {}
+            m["code"] = coder.view(m.get("sources", "")) if m["role"] == "assistant" else []
+            m["code_turn"] = coder.turn_of(m.get("sources", "")) if m["code"] else ""
             m["sources"] = sources.view(m.get("sources", "")) if m["role"] == "assistant" else {}
             out.append(m)
         return out
@@ -2110,6 +2124,80 @@ class Api:
     def mail_disconnect(self) -> dict:
         return self.mail.disconnect()
 
+    # ---------------------------------------------------------------- code mode (coder.py)
+    def _code_on(self, tid: int | None = None) -> bool:
+        tid = self.actions.tid() if tid is None else tid
+        return bool(tid) and bool(self.settings.chat_code.get(str(int(tid))))
+
+    def _code_tools(self) -> list:
+        """The coder's tools, in a chat in code mode with a project folder (instead of the working-folder tools)."""
+        from . import coder
+        if not self._code_on() or self.workspace.root() is None:
+            return []
+        if self._code_list is None:
+            self._code_list = coder.code_tools(self.coder)
+        return self._code_list
+
+    _code_list = None
+
+    def _code_note(self, tid: int) -> str:
+        from . import coder
+        if not self._code_on(tid):
+            return ""
+        root = self.workspace.root()
+        if root is None:
+            return ("\n\nCODE MODE is on in this chat, but no project folder is chosen. Ask the user to pick the "
+                    "folder of their project with the folder button under the message box; until then you can't "
+                    "read or change its files.")
+        return coder.guide(root) + self.coder.notes()
+
+    def _code_ask(self, kind: str, details: dict) -> str:
+        """A card in the answer for a command or a change of a file; the tool waits: allow / no / stopped /
+        unattended (nobody can answer: a scheduled task)."""
+        st = getattr(self._here, "st", None)
+        if st is None or not self.actions.tid():
+            return "unattended"
+        a = self.actions.propose(kind, dict(details), lambda: "ok")
+        a.noted = True                                      # the tool's answer tells the model; no line in the chat
+        a.logged = True
+        state = self._card_answer(st, a.id)
+        return "allow" if state == "done" else "stopped" if state == "stopped" else "no"
+
+    def _code_event(self, ev: dict) -> None:
+        st = getattr(self._here, "st", None)
+        if st is not None:
+            with st.lock:
+                st.code.append(ev)
+
+    def chat_code(self, tid) -> dict:
+        key = str(int(tid or 0))
+        return {"on": bool(self.settings.chat_code.get(key)), "folder": self.chat_folder(tid),
+                "mode": self.settings.code_mode}
+
+    def set_chat_code(self, tid, on: bool = True) -> dict:
+        """The «Code» button: this chat works as a coder in its working folder."""
+        key = str(int(tid or 0))
+        if key == "0" or int(key) < 0 or not self.store.thread(int(key)):
+            return {"ok": False, "error": "no_chat"}
+        if on:
+            self.settings.chat_code[key] = True
+        else:
+            self.settings.chat_code.pop(key, None)
+        self.settings.save()
+        return {"ok": True, **self.chat_code(tid)}
+
+    def code_undo(self, tid, turn: str) -> dict:
+        """«Undo» under a code answer: the files it changed go back to how they were before it."""
+        files = self.coder.undo.undo(int(tid or 0), str(turn or ""))
+        if not files:
+            return {"ok": False, "error": "nothing"}
+        self.store.add(int(tid), "assistant", "↩ " + t("Undone: {n} files are back as they were ({files}).",
+                                                       self.settings.lang, n=len(files), files=", ".join(files[:8])))
+        return {"ok": True, "files": files}
+
+    def code_undo_files(self, tid, turn: str) -> dict:
+        return {"files": self.coder.undo.files(int(tid or 0), str(turn or ""))}
+
     # ---------------------------------------------------------------- Calendar (private iCal link, read only)
     def calendar_status(self) -> dict:
         return self.calendar.status()
@@ -2441,6 +2529,7 @@ class Api:
     def _run(self, sid: str, tid: int, text: str, history: list[dict], images: list[str] | None = None,
              audio: list[tuple[str, bytes]] | None = None, router: Router | None = None) -> None:
         st = self._streams[sid]
+        st.sid = sid
         if audio:                                           # audio files: their words go with the question
             from . import voice
             from .files import audio_block
@@ -2497,7 +2586,8 @@ class Api:
                                 browser_note=browser.system_note(self.browser, self._mode("browser"))
                                 if self._browser_tools() else "",
                                 context_note="(browser)" if st.panel else "",
-                                depth=self.settings.chat_depths.get(str(tid), ""))
+                                depth=self.settings.chat_depths.get(str(tid), ""),
+                                code_note=self._code_note(tid) if not st.second else "")
             gen = conv.ask(text, images or None)
             for p in gen:
                 if st.stop.is_set():
@@ -2553,6 +2643,8 @@ class Api:
             noted = box.data()
             if st.saved:                                    # what video_download saved: its links under the reply
                 noted = {**noted, "saved": st.saved}
+            if st.code:                                     # code mode: its diffs and commands, and Undo's key
+                noted = {**noted, "code": st.code[-60:], "code_turn": sid}
             st.sources = sources.dumps(noted)
             if reply.strip():                               # stopped before a word: nothing is kept
                 self.store.add(tid, "assistant", reply, cur.label if cur else "", st.sent, st.sources)
@@ -2967,7 +3059,8 @@ class Api:
                        "sent": sent.view(st.sent, self.settings.lang), "sources": sources.view(st.sources), "titling": st.titling, "suggesting": st.suggesting, "learning": st.learning, "questions": st.questions,
                        **st.steps.view(),
                        "done": st.done, "error": st.error,
-                       "model": st.model, "second": st.second, "stopped": st.stopped}
+                       "model": st.model, "second": st.second, "stopped": st.stopped,
+                       "code": list(st.code), "code_turn": st.sid if st.code else ""}
                 if st.sources:                              # as it is kept: an opened chat draws the same
                     out["disk"] = sources.disk(st.sources)
             else:
@@ -2980,6 +3073,8 @@ class Api:
                     out["live"] += _counted(st)
                 if st.disk:
                     out["disk"] = st.disk
+                if st.code:
+                    out["code"] = list(st.code)
             if st.plan is not None:                         # the task plan changed in this answer
                 out["plan"] = st.plan
         if out["done"]:
@@ -3727,7 +3822,10 @@ def action_title(kind: str, d: dict, result: str, lang: str, done: bool = False)
             "fix_unmute": (("Turn on the microphone {name}", "Turned on the microphone {name}") if d.get("mic") else
                            ("Turn on the sound of {name}", "Turned on the sound of {name}")),
             "fix_sound_restart": ("Restart the sound service", "Restarted the sound service"),
-            "video_playlist": ("Download {count} videos from «{name}»", "Downloading {count} videos from «{name}»")}
+            "video_playlist": ("Download {count} videos from «{name}»", "Downloading {count} videos from «{name}»"),
+            "code_run": ("Run the command «{name}»", "Ran the command «{name}»"),
+            "code_edit": ("Change {path}", "Changed {path}"),
+            "code_write": (("Create {path}", "Created {path}") if d.get("new") else ("Rewrite {path}", "Rewrote {path}"))}
     if kind.startswith("fix_"):
         d = {**d, "place": ""}                               # its places are Lanterna's words, not the user's folders
         if kind == "fix_rename":
@@ -3735,6 +3833,9 @@ def action_title(kind: str, d: dict, result: str, lang: str, done: bool = False)
     place = t(str(d.get("place", "")).title(), lang) if d.get("place") else ""
     if kind == "sys_look":
         d = {**d, "name": t(d.get("name", ""), lang)}
+    elif kind == "code_run":
+        cmd = " ".join(str(d.get("cmd", "")).split())
+        d = {**d, "name": cmd if len(cmd) <= 70 else cmd[:69] + "…"}
     elif kind == "auto_on":
         d = {**d, "count": d.get("minutes", 30)}
     to = d.get("to", "")

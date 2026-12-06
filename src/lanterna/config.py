@@ -101,6 +101,10 @@ class Settings:
     # giving access), "full" = no cards. Linked: one mode for the computer and Chrome (Settings → Chrome unlinks them).
     pc_mode: str = "semi"
     browser_mode: str = "semi"
+    # code mode (coder.py): "ask" = a card before every command and file change, "semi" = files change freely and a
+    # kind of command asks once per chat, "full" = only push/publish, deleting and outside the folder ask
+    code_mode: str = "semi"
+    chat_code: dict = field(default_factory=dict)   # {"thread id": True}: chats in code mode
     modes_linked: bool = True
     browser_on: bool = True                # Lanterna talks to its Chrome extension (Settings → Chrome)
     browser_sites: dict = field(default_factory=dict)   # {"site": "allow"}: no cards for ordinary actions there (ask mode)

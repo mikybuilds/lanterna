@@ -1252,6 +1252,11 @@ SET_TABS = [("general", "General"), ("models", "Models"), ("memory", "Memory and
             ("voice", "Voice"), ("pc", "Computer and tools"), ("account", "Account")]
 # how much Lanterna asks before a change on this computer (the same words as Settings → Computer in the window)
 PC_MODES = (("ask", "Ask first"), ("semi", "Semi-automatic"), ("full", "Automatic"))
+CODE_MODE_NOTE = {   # the same words as CODE_MODE_NOTE in app.js
+    "ask": "A card before every command and every change of a file.",
+    "semi": "Files change at once (Undo puts them back). A command asks once; after your OK the same kind of command "
+            "goes on by itself in that chat.",
+    "full": "Commands and changes go on by themselves; only what always asks shows a card."}
 PC_MODE_NOTE = {
     "ask": "A card before every change: nothing happens until you confirm it.",
     "semi": "Changes that can be undone (files and folders, the look and settings, installing from the catalog) happen at "
@@ -1457,6 +1462,15 @@ class SettingsScreen(ModalScreen[str]):
                                 yield Button(("● " if mode == m else "") + t(label, lang), id=f"pcmode-{m}")
                         yield Static(t(PC_MODE_NOTE.get(mode, PC_MODE_NOTE["semi"]), lang), classes="muted")
                         yield Static(t("Never, in any mode: passwords, card details, payments, new accounts.", lang), classes="muted")
+                        yield Label(t("Code", lang), classes="h")
+                        yield Static(t("Code mode: Lanterna reads, changes and runs the code in a project folder you pick, and checks its work.", lang), classes="muted")
+                        yield Label(t("How much the coder asks first", lang))
+                        code = self.app.api.settings.code_mode
+                        with Horizontal(classes="modes"):
+                            for m, label in PC_MODES:
+                                yield Button(("● " if code == m else "") + t(label, lang), id=f"codemode-{m}")
+                        yield Static(t(CODE_MODE_NOTE.get(code, CODE_MODE_NOTE["semi"]), lang), classes="muted")
+                        yield Static(t("Always ask, in any mode: pushing, publishing or deploying code, deleting files, anything outside the project's folder.", lang), classes="muted")
                         yield Label(t("Connectors", lang), classes="h")
                         yield Button("🔌 " + t("Open Connectors", lang), id="openconn", variant="primary")
                         yield Static("", id="gdinfo", classes="muted")
@@ -1911,6 +1925,9 @@ class SettingsScreen(ModalScreen[str]):
             self.dismiss("reopen")
         elif bid.startswith("pcmode-"):
             self.app.api.save_settings({"pc_mode": bid[7:]})
+            self.dismiss("reopen")
+        elif bid.startswith("codemode-"):
+            self.app.api.save_settings({"code_mode": bid[9:]})
             self.dismiss("reopen")
         elif bid == "ttsget":
             self.app.api.tts_setup()
@@ -3104,6 +3121,8 @@ class _ChatScreen(Screen):
                     tag = "As you asked earlier" if m["own"]["kind"] == "later" else "Lanterna wrote first"
                     log.mount(Static(("⏳ " if m["own"]["kind"] == "later" else "🏮 ") + t(tag, L(self.app)),
                                      classes="msg-note", markup=False))
+                if m.get("code"):
+                    log.mount(code_box(m["code"], L(self.app)))
                 log.mount(Markdown(shown(m["content"]), classes="msg-bot"))
                 if m.get("sources"):
                     log.mount(*sources_box(m["sources"], L(self.app)))
@@ -3270,6 +3289,31 @@ class _ChatScreen(Screen):
             depth = order[(order.index(self.app.api.chat_depth(self.tid)["depth"]) + 1) % len(order)]
             self.app.api.set_chat_depth(self.tid, depth)
         self.app.notify(t(DEPTHS[depth][0] if depth else "Medium", lang), title=t("How long to think", lang), timeout=4)
+
+    def action_toggle_code(self) -> None:
+        """Code mode (coder.py) on or off for the open chat; a new chat gets it with its first message."""
+        lang, api = L(self.app), self.app.api
+        if self.tid is not None and self.tid < 0:
+            self.app.notify(t("Code mode doesn't work in a private chat.", lang), severity="warning", timeout=5)
+            return
+        if self.tid is None:
+            self._new_code = on = not getattr(self, "_new_code", False)
+        else:
+            on = bool(api.set_chat_code(self.tid, not api.chat_code(self.tid)["on"]).get("on"))
+        note = "Code mode is on. Lanterna works only inside the chosen folder; pushing, publishing, deleting and anything outside it always ask."
+        self.app.notify(t(note, lang) if on else t("Code mode is off.", lang), title=t("Code", lang), timeout=6)
+
+    def action_undo_code(self) -> None:
+        """Puts back the files the last answer with code changes changed in this chat."""
+        lang, api = L(self.app), self.app.api
+        msgs = api.messages(self.tid) if self.tid else []
+        turn = next((m["code_turn"] for m in reversed(msgs) if m.get("code_turn")), "")
+        res = api.code_undo(self.tid, turn) if turn else {}
+        if not res.get("ok"):
+            self.app.notify(t("Nothing to undo here: these changes were already undone.", lang), timeout=5)
+            return
+        self.app.notify(t("Undone: {n} files are back as they were.", lang, n=len(res["files"])), timeout=6)
+        self.open_thread(self.tid)
 
     def action_second_opinion(self) -> None:
         """F4: the last question to another model; its answer comes under the first one."""
@@ -3471,6 +3515,9 @@ class _ChatScreen(Screen):
             if getattr(self, "_new_depth", ""):
                 self.app.api.set_chat_depth(self.tid, self._new_depth)
                 self._new_depth = ""
+            if getattr(self, "_new_code", False):
+                self.app.api.set_chat_code(self.tid, True)
+                self._new_code = False
             log.remove_children()
         log.query(".welcome").remove()
         files, self._files = self._files, []
@@ -3550,6 +3597,8 @@ class _ChatScreen(Screen):
             if r.get("model"):
                 self._set_model(r["model"])
             under = self._bot                            # under the words: the sources, then what went to the model
+            if r.get("code") and self._bot is not None:   # what the coder changed and ran, over the words
+                await log.mount(code_box(r["code"], lang), before=self._bot)
             if r.get("sources") and self._bot is not None:
                 parts = sources_box(r["sources"], lang)
                 await log.mount(*parts, after=self._bot)
@@ -3733,6 +3782,38 @@ class _ChatScreen(Screen):
         self.app.push_screen(HistoryScreen())
 
 
+def code_box(evs: list, lang: str):
+    """Code mode: one line for each file the answer changed and each command it ran (with how it ended)."""
+    return Static(code_text(evs, lang), classes="msg-note code-box")
+
+
+def code_text(evs: list, lang: str):
+    from rich.text import Text
+    body = Text()
+    for e in evs:
+        if body:
+            body.append("\n")
+        if e.get("k") in ("edit", "write"):
+            what = (t("Created", lang) if e.get("new") else t("Rewrote", lang)) if e["k"] == "write" else t("Changed", lang)
+            body.append(f"✎ {what} ")
+            body.append(e.get("path", ""), style="bold")
+            body.append(f"  +{e.get('add', 0)}", style="green")
+            body.append(f" −{e.get('del', 0)}", style="red")
+        elif e.get("k") == "run":
+            body.append("$ ")
+            body.append(" ".join(str(e.get("cmd", "")).split())[:100], style="bold")
+            if e.get("bg"):
+                body.append("  " + t("in the background", lang), style="dim")
+            elif e.get("code") == 0:
+                body.append(f"  ✓ {e.get('s', '')} s", style="green")
+            else:
+                body.append("  " + (t("stopped", lang) if e.get("code") is None else t("exit code {n}", lang, n=e["code"])),
+                            style="red")
+        elif e.get("k") == "stop":
+            body.append("■ " + t("Stopped: {c}", lang, c=" ".join(str(e.get("cmd", "")).split())[:80]), style="dim")
+    return body
+
+
 def sources_box(src: dict, lang: str) -> list:
     """Under a reply: the pages its tools really opened (whole links: terminals open them), and, folded, the search
     results it saw. Never links the model wrote itself. First what Lanterna saved for the reply (a downloaded video):
@@ -3782,6 +3863,8 @@ CHAT_COMMANDS = [
     ("Second opinion", "second_opinion", "F4"),
     ("Role of this chat", "next_role", "F6"),
     ("How long to think", "next_depth", "F5"),
+    ("Code mode", "toggle_code", ""),
+    ("Undo the last code changes", "undo_code", ""),
     ("Save chat", "save_chat", "Ctrl+X"),
     ("Rename chat", "rename_chat", ""),
     ("Pin chat", "pin_chat", ""),
