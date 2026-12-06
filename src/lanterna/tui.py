@@ -2416,6 +2416,66 @@ MAIL_ERRS = {"auth": "The mail service didn't accept the address or the app pass
              "server": "Check the server names.", "vault": "The system's secure store isn't available."}
 
 
+CAL_ERRS = {"link": "This doesn't look like a working calendar link. Copy the whole secret (private) iCal address: it starts with https:// or webcal://.",
+            "network": "Couldn't reach the calendar. Check your internet and try again.",
+            "format": "This link doesn't give a calendar file. Copy the iCal (ICS) address, not the page address.",
+            "vault": "The system's secure store isn't available."}
+
+
+class CalendarScreen(ModalScreen[bool]):
+    """The calendar by its private iCal link (read only)."""
+
+    BINDINGS = [Binding("escape", "close", show=False)]
+
+    def compose(self) -> ComposeResult:
+        lang = L(self.app)
+        with VerticalScroll(classes="dialog"):
+            yield Label(t("Connect calendar", lang), classes="h")
+            yield Static(t("Lanterna sees your events through the calendar's private iCal link: today's ones on the morning card, and the rest when you ask. Read only: nothing in the calendar is changed. The link is kept only in the system's secure store.", lang), classes="muted")
+            yield Static(t("Google Calendar on a computer: Settings (the gear) → on the left, under «Settings for my calendars», pick the calendar → «Integrate calendar» → copy «Secret address in iCal format».", lang), markup=False)
+            yield Static(t("In your calendar's settings, look for «iCal», «ICS» or «subscribe» and copy that link. It starts with https:// or webcal://.", lang), classes="muted", markup=False)
+            yield Label(t("Calendar link (iCal)", lang))
+            yield Input(password=True, placeholder="https:// … basic.ics", id="clurl")
+            yield Static(t("Treat this link like a password: anyone who has it can see the calendar. If it gets out, make a new one in the calendar's settings (Google: «Reset»).", lang), classes="muted", markup=False)
+            yield Static("", id="clerr", classes="bad", markup=False)
+            with Horizontal(classes="row"):
+                yield Button(t("Connect", lang), id="clok", variant="primary")
+                yield Button(t("Cancel", lang), id="no")
+
+    def on_mount(self) -> None:
+        self.query_one("#clurl", Input).focus()
+
+    @on(Input.Submitted, "#clurl")
+    @on(Button.Pressed, "#clok")
+    def _go(self) -> None:
+        url = self.query_one("#clurl", Input).value.strip()
+        if not url:
+            self.query_one("#clerr", Static).update(t(CAL_ERRS["link"], L(self.app)))
+            return
+        self.query_one("#clok", Button).disabled = True
+        self.query_one("#clerr", Static).update(t("Connecting…", L(self.app)))
+        self._connect(url)
+
+    @work(thread=True, exclusive=True, group="calendar")
+    def _connect(self, url: str) -> None:
+        r = self.app.api.calendar_connect(url)
+        self.app.call_from_thread(self._done, r)
+
+    def _done(self, r: dict) -> None:
+        lang = L(self.app)
+        self.query_one("#clok", Button).disabled = False
+        if r.get("ok"):
+            self.app.notify(t("Calendar connected: {n} events.", lang, n=r.get("events", 0)), timeout=6)
+            self.dismiss(True)
+            return
+        self.query_one("#clerr", Static).update(
+            t(CAL_ERRS[r["error"]], lang) if r.get("error") in CAL_ERRS else t("Couldn't do it: {error}", lang, error=r.get("message") or r.get("error")))
+
+    @on(Button.Pressed, "#no")
+    def action_close(self) -> None:
+        self.dismiss(False)
+
+
 class MailScreen(ModalScreen[bool]):
     """Mail over IMAP with an app password (Gmail, ukr.net, iCloud, Yahoo, Zoho or any other)."""
 
@@ -2653,6 +2713,8 @@ class ConnectorsScreen(ModalScreen[None]):
         lang = L(self.app)
         if c["builtin"] == "mail":
             return self.app.push_screen(MailScreen(), lambda ok: self._load())
+        if c["builtin"] == "calendar":
+            return self.app.push_screen(CalendarScreen(), lambda ok: self._load())
         if c["builtin"]:                                    # Google Drive, GitHub: in Settings
             self.dismiss()
             return self.app.screen.action_settings("pc") if hasattr(self.app.screen, "action_settings") else None
@@ -2714,8 +2776,9 @@ class ConnectorsScreen(ModalScreen[None]):
         keep = ol.highlighted
         ol.clear_options()
         self.mine: dict[str, dict] = {}
-        mail = C["mail"]
+        mail, cal = C["mail"], C.get("calendar") or {}
         built = [("mail", "📬 " + t("Mail", lang), mail["address"] if mail["connected"] else t("Not connected", lang)),
+                 ("calendar", "📅 " + t("Calendar", lang), t("Read only · {host}", lang, host=cal.get("host", "")) if cal.get("connected") else t("Not connected", lang)),
                  ("gdrive", "📁 Google Drive", t("Connected", lang) if C["drive"].get("phase") == "ready" else t("Not connected", lang)),
                  ("github", "🐙 GitHub", t("Connected", lang) if C["github"].get("phase") == "ready" else t("Not connected", lang))]
         ol.add_option(Option(t("Built into Lanterna", lang), disabled=True))
@@ -2765,6 +2828,15 @@ class ConnectorsScreen(ModalScreen[None]):
                     self.app.api.mail_disconnect()
                     self._load()
             return self.app.push_screen(ConfirmScreen(t("Disconnect mail? The app password is removed from this computer.", lang), t("Disconnect", lang)), off)
+        if x.get("builtin") == "calendar":
+            if not (self.C.get("calendar") or {}).get("connected"):
+                return self.app.push_screen(CalendarScreen(), lambda ok: self._load())
+
+            def cal_off(yes: bool) -> None:
+                if yes:
+                    self.app.api.calendar_disconnect()
+                    self._load()
+            return self.app.push_screen(ConfirmScreen(t("Disconnect the calendar? Its link is removed from this computer.", lang), t("Disconnect", lang)), cal_off)
         if x.get("builtin"):
             self.dismiss()
             return self.app.screen.action_settings("pc") if hasattr(self.app.screen, "action_settings") else None

@@ -354,7 +354,8 @@ def seed(api: Api) -> dict[str, int]:
                 (day + dt.timedelta(hours=10, minutes=5)).timestamp(), "Безкоштовна гра в Epic" if UK else "Free game in Epic")
     api.save_settings({"morning": True, "morning_at": "08:00", "morning_city": "Ferrara"})
     c = morning.card(st, NAME, "Ferrara", LANG, day,
-                     weather=lambda city, lang: {"place": "Ferrara", "tmin": -2, "tmax": 8, "rain": 10, "code": 2})
+                     weather=lambda city, lang: {"place": "Ferrara", "tmin": -2, "tmax": 8, "rain": 10, "code": 2},
+                     events=demo_events(day))
     tid = st.new_thread("☀️ " + t("Morning summary", LANG))
     st.add(tid, "assistant", morning.text(c, LANG), "", "", morning.keep(c))
     st._q("UPDATE threads SET updated=?, created=? WHERE id=?", (now - 0.1 * HOUR, now - 0.1 * HOUR, tid))
@@ -428,7 +429,7 @@ REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thre
         "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
         "check_private", "forget_private", "edit_last", "workdir", "backup_status", "sync_status", "github_status",
-        "drive_status", "mail_status", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
+        "drive_status", "mail_status", "calendar_status", "calendar_connect", "calendar_disconnect", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
         "desktop_status", "action_cancel", "action_confirm", "pulls", "agent_less", "agent_reset"}
 DEMO_HW = Hardware(gpu="NVIDIA GeForce RTX 3060", vram_gb=12.0, vram_exact=True, ram_gb=32.0,
                    disk_free_gb=61.4, disk_total_gb=445.0, os="win32")     # the same disk as DISK_FIG
@@ -455,7 +456,8 @@ class Demo:
         s = self.api.settings
         return morning.view(morning.keep(morning.card(self.api.store, s.name, s.morning_city, LANG, dt.datetime.now(),
                                                       weather=lambda city, lang: {"place": city, "tmin": -2, "tmax": 8,
-                                                                                  "rain": 10, "code": 45})))
+                                                                                  "rain": 10, "code": 45},
+                                                      events=self.api._today_events(dt.datetime.now()))))
 
     def agent_try(self) -> str:              # Settings → Check now, without a model
         time.sleep(0.6)
@@ -575,8 +577,42 @@ class Demo:
         return []
 
 
+def demo_events(day: dt.datetime) -> list[dict]:
+    """A made-up day in the calendar (the demo never fetches a real one)."""
+    d0 = day.replace(hour=0, minute=0, second=0, microsecond=0)
+    at = lambda h, m=0: d0 + dt.timedelta(hours=h, minutes=m)              # noqa: E731
+    ev = lambda s, f, title, place="", all_day=False: {"start": s, "end": f, "all_day": all_day, "title": title, "place": place}  # noqa: E731
+    return [ev(d0, d0 + dt.timedelta(days=1), "День народження Марти" if UK else "Marta's birthday", all_day=True),
+            ev(at(9, 30), at(10, 15), "Стоматолог" if UK else "Dentist", "Via Roma 3"),
+            ev(at(15), at(16), "Зустріч з групою: проєкт з фізики" if UK else "Group meeting: physics project")]
+
+
+class DemoCalendar:
+    """Connectors → Calendar in the demo: any https link "works", nothing is fetched or stored."""
+
+    def __init__(self):
+        self.url = ""
+
+    def status(self) -> dict:
+        from urllib.parse import urlsplit
+        return {"connected": bool(self.url), "host": urlsplit(self.url).hostname or "" if self.url else ""}
+
+    def connect(self, url: str) -> dict:
+        from lanterna import calendar_ics
+        self.url = calendar_ics.clean_link(url)
+        return {"ok": True, "events": 42, **self.status()} if self.url else {"ok": False, "error": "link"}
+
+    def disconnect(self) -> dict:
+        self.url = ""
+        return self.status()
+
+    def between(self, start: dt.datetime, end: dt.datetime) -> list[dict]:
+        return [e for e in demo_events(start) if e["end"] > start and e["start"] < end] if self.url else []
+
+
 def main() -> int:
     api = Api(scheduler=False)
+    api.calendar = DemoCalendar()
     seed(api)
     gui.secrets.token_urlsafe = lambda n=16: "demo"  # a fixed token: only made-up data is served here
     srv, _ = gui.make_server(Demo(api), PORT)

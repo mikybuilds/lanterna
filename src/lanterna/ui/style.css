@@ -1249,6 +1249,7 @@ body.panel .top #save-chat { display: none; }
 .mcard .mc-list li { display: grid; grid-template-columns: 3.6em 1.2em minmax(0, 1fr); gap: 8px; align-items: center; min-height: 28px; }
 .mc-at { font-family: var(--mono); font-size: .867em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mc-list .i { width: 1.1em; height: 1.1em; color: var(--faint); }
+.mc-allday .mc-at { font-size: .733em; line-height: 1.15; letter-spacing: -.01em; }   /* «весь день» on two short lines */
 .mc-tx { overflow-wrap: anywhere; }
 .mc-more .mc-tx { color: var(--faint); }
 .mc-none { margin: 6px 0 0; color: var(--muted); }

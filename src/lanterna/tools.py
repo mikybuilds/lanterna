@@ -400,6 +400,11 @@ GROUPS = {
                        r"\bbit\.ly", re.I),
     "mail": re.compile(r"пошт|\bлист(?!опад)|inbox|вхідн|e-?mail|\bmail|gmail|ukr\.net|icloud|скриньк|спам|spam|"
                        r"чернетк|draft|надішли|відправ|send|posta|correo|courriel|poczt|почт|письм|\bnewsletter|розсилк", re.I),
+    "calendar": re.compile(r"календар|кален?дар|поді[яїй]|зустріч|зустрін|розклад|запис\w* (до|на)|що в мене (завтра|сьогодні|на тижн)|"
+                           r"план\w* на (завтра|тиждень|вихідн|понеділ|вівтор|серед|четвер|п.ятниц|субот|неділ)|"
+                           r"\bвільн\w* (час|день|вечір)|коли я вільн|зайнят|calendar|\bevents?\b|meeting|appointment|agenda|"
+                           r"schedul|am i (free|busy)|calendario|appuntament|riunion|impegn|kalender|termin|besprechung|"
+                           r"calendrier|rendez-vous|réunion|kalendarz|spotkani|wydarzeni|calendario|cita\b|reunión|evento", re.I),
     "apps": re.compile(r"встанов|установ|інстал|install|програм|додат|застосун|\bapp|онов|update|upgrade|uninstall|winget|"
                        r"flatpak|dnf\b|installa|aggiorna|programm|applicazion|software|видали", re.I),
     "sys": re.compile(r"\bпк\b|\bpc\b|комп.ютер|computer|ноутбук|laptop|гальм|лаг|повільн|тормоз|slow|lent|"

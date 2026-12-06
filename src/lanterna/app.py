@@ -184,6 +184,8 @@ class Api:
         self.fixer = fixit.Fixer(self.actions)                # why doesn't it work: looks, then fixes from a fixed list
         from . import mail as mailbox
         self.mail = mailbox.Connector()                       # the user's mailbox (app password in the vault)
+        from . import calendar_ics
+        self.calendar = calendar_ics.Connector()              # the user's calendar by its private iCal link (read only)
         from . import mcp
         self.mcp = mcp.Hub(self.actions)                      # outside tools the user added (off until they turn it on)
         self.mcp.start()
@@ -214,7 +216,7 @@ class Api:
         self.toolbox = Toolbox(self.store, lang=lambda: self.settings.lang,
                                extra=lambda: folder_tools(self.workspace) + gdrive.drive_tools(self.drive, self.workspace, self.actions)
                                + github.github_tools(self.github, self.workspace, self.actions) + self._pc_tools()
-                               + mailbox.mail_tools(self.mail, self.actions) + [self._connector_tool()] + self.mcp.tools()
+                               + mailbox.mail_tools(self.mail, self.actions) + calendar_ics.calendar_tools(self.calendar) + [self._connector_tool()] + self.mcp.tools()
                                + self._browser_tools() + self._help_tools() + self._role_tools() + make)
         self.actions.on_auto = self._auto_run                 # "do it on your own" in a chat (see _auto_tools)
         self.toolbox.after = self._auto_said
@@ -1964,12 +1966,12 @@ class Api:
         """Everything for the Connectors window: the catalog with what is added, and the user's own connectors."""
         from . import connectors
         added = {c.get("catalog"): c["id"] for c in self.mcp.cfg["servers"] if c.get("catalog")}
-        built = {"mail": self.mail.status()["connected"], "gdrive": self.drive.status().get("phase") == "ready",
+        built = {"mail": self.mail.status()["connected"], "calendar": self.calendar.status()["connected"], "gdrive": self.drive.status().get("phase") == "ready",
                  "github": self.github.status().get("phase") == "ready"}
         cat = [{**c, "added": added.get(c["id"], "") or ("builtin" if built.get(c["builtin"]) else "")}
                for c in connectors.CATALOG]
         return {"catalog": cat, "categories": connectors.CATEGORIES, "mcp": self.mcp.status(), "mail": self.mail.status(),
-                "drive": self.drive.status(), "github": self.github.status()}
+                "calendar": self.calendar.status(), "drive": self.drive.status(), "github": self.github.status()}
 
     def connectors_search(self, q: str, cursor: str = "") -> dict:
         """Browse → search: the ready-made ones first, then the public MCP Registry (made by anyone)."""
@@ -2107,6 +2109,32 @@ class Api:
 
     def mail_disconnect(self) -> dict:
         return self.mail.disconnect()
+
+    # ---------------------------------------------------------------- Calendar (private iCal link, read only)
+    def calendar_status(self) -> dict:
+        return self.calendar.status()
+
+    def calendar_connect(self, url: str) -> dict:
+        r = self.calendar.connect(str(url or ""))
+        if r.get("ok"):
+            self._router = None
+        return r
+
+    def calendar_disconnect(self) -> dict:
+        return self.calendar.disconnect()
+
+    def _today_events(self, now: dt.datetime) -> list[dict]:
+        return self._calendar_days(dt.datetime.combine(now.date(), dt.time()), 1)
+
+    def _calendar_days(self, first: dt.datetime, days: int) -> list[dict]:
+        """Events from `first` for `days` days, or [] when there is no calendar or it can't be read now."""
+        from . import calendar_ics
+        if not self.calendar.status()["connected"]:
+            return []
+        try:
+            return self.calendar.between(first, first + dt.timedelta(days=days))
+        except calendar_ics.CalendarError:
+            return []                                         # offline or the link stopped working: the card goes without
 
     def _connector_tool(self):
         """find_connector: when the user wants something done in a service Lanterna can't reach yet."""
@@ -3204,7 +3232,7 @@ class Api:
             return ""
         s.morning_last = now.strftime("%Y-%m-%d")       # marked first: never twice, even if the weather is slow
         s.save()
-        card = morning.card(self.store, s.name, s.morning_city, s.lang, now)
+        card = morning.card(self.store, s.name, s.morning_city, s.lang, now, events=self._today_events(now))
         text = morning.text(card, s.lang)
         th = s.morning_thread
         if not th or not self.store.thread(th):
@@ -3227,13 +3255,16 @@ class Api:
         """Settings → "Show it now" in the window: today's card, without saving it anywhere."""
         from . import morning
         s = self.settings
-        return morning.view(morning.keep(morning.card(self.store, s.name, s.morning_city, s.lang, dt.datetime.now())))
+        now = dt.datetime.now()
+        return morning.view(morning.keep(morning.card(self.store, s.name, s.morning_city, s.lang, now,
+                                                      events=self._today_events(now))))
 
     def morning_preview(self) -> str:
         """Settings → "Show it now": today's note, without saving it anywhere."""
         from . import morning
         s = self.settings
-        return morning.build(self.store, s.name, s.morning_city, s.lang, dt.datetime.now())
+        now = dt.datetime.now()
+        return morning.build(self.store, s.name, s.morning_city, s.lang, now, events=self._today_events(now))
 
     # ---------------------------------------------------------------- Lanterna writes first (agent.py)
     def _post(self, tid: int, new_title: str, text: str, model: str, src: str, icon: str = "🏮",
@@ -3301,8 +3332,10 @@ class Api:
         s = self.settings
         try:
             mail = self._new_mail()
-            ctx, allowed = agent.context(self.store, s, now, {s.morning_thread, s.agent_thread}, mail)
-            if not allowed and not mail and not self.store.facts():
+            events = self._calendar_days(dt.datetime.combine(now.date(), dt.time()), 3)
+            events = [e for e in events if e["end"] > now]
+            ctx, allowed = agent.context(self.store, s, now, {s.morning_thread, s.agent_thread}, mail, events=events)
+            if not allowed and not mail and not events and not self.store.facts():
                 return ""                                  # nothing to look at: no request at all
             reply, model = agent.ask(self._get_router, [{"role": "system", "content": agent.SYSTEM},
                                                         {"role": "user", "content": ctx}])

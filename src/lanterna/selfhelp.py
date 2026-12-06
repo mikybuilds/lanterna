@@ -65,10 +65,10 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         f"- What it is: a free, open-source AI assistant made by {AUTHOR} ({HOMEPAGE}). It answers with free online "
         "models (Groq, Google Gemini and other services, with the user's own free keys) and, if the user wants, with "
         "local models through Ollama. It remembers facts and chats, sets reminders, searches the web, works with "
-        "files and photos, helps with this computer (folders, programs, safe settings), and works in Chrome with "
+        f"files and photos, reads mail and the calendar ({q('Connectors')}; the calendar by its iCal link), helps with this computer (folders, programs, safe settings), and works in Chrome with "
         "an extension of its own (lanterna_help, topic chrome).",
         "- It writes first (on its own): what was asked for later, an answer finished after the limits return, and "
-        "a word once or twice a day if plans, chats or mail need it; at most 8 a day, none at night "
+        "a word once or twice a day if plans, chats, mail or the calendar need it; at most 8 a day, none at night "
         f"({q('Lanterna writes first')} in {q('Memory')}).",
         "- Where it runs: Windows 10 and 11 (a window, with the tray and a quick window) and Linux (a full-screen "
         "app in the terminal; its own window is optional). macOS isn't tested yet, and there is no app for phones. "
@@ -78,21 +78,19 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         "admin rights needed. Windows may say «Windows protected your PC» because the installer isn't code-signed: "
         "More info → Run anyway. A portable zip is in the same release.",
         f"- Install on Linux: Python 3.10 or newer, pipx and git, then `pipx install git+{HOMEPAGE}`. `lanterna` "
-        "starts it in a terminal; `lanterna desktop` adds it to the app menu and says what its own window still "
-        "needs.",
+        "starts it in a terminal; `lanterna desktop` adds it to the app menu.",
         f"- Updates: Lanterna says when a new version is out ({q('Settings')} → {q('General')} → {q('Updates')}: "
         f"{q('Check for a new version when Lanterna starts')}); "
         f"{q('Update now')} in that notice updates it (on Windows only the changed "
         "files); the chats, settings and keys stay. On Linux it runs `pipx upgrade lanterna`.",
         f"- Local models: {q('Settings')} → {q('General')} → {q('Local models')} (when the mode isn't Cloud) "
         f"suggests the ones that fit this computer, and {q('More models from Hugging Face')} lists any GGUF model "
-        "people use now, as on huggingface.co, with a search, each file's size and whether it runs here; Ollama "
-        "downloads the chosen file. In the terminal: `lanterna local search <words>`.",
+        "people use now, with each file's size and whether it runs here. In the terminal: `lanterna local search <words>`.",
         f"- Folders for chats: {q('Move to folder')} in a chat's ⋯ menu (or drag it onto a folder); {q('New folder')} "
         f"is the + next to {q('Folders')}. Deleting a folder keeps its chats. Terminal: the menu (Ctrl+P).",
         f"- How long it thinks: the {q('Thinking')} button under the message box, for one chat: {q('Quick')} "
-        f"answers at once and briefly, {q('Medium')} is as usual, {q('Long thinking')} thinks longer and checks itself, for "
-        "hard tasks (slower). In the terminal: F5.",
+        f"answers at once and briefly, {q('Medium')} is as usual, {q('Long thinking')} thinks longer, for hard "
+        "tasks. In the terminal: F5.",
         f"- Roles and the user's own helpers: the {q('Role')} button under the message box gives one chat a role: "
         f"{q('Tutor')}, {q('Translator')}, {q('Proofreader')} or a helper of the user's. {q('New helper')} at the "
         "end of that list makes one (name, icon, instructions up to 1500 characters, 3 example questions); change "

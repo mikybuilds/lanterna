@@ -67,10 +67,12 @@ def _deg(x) -> str:
     return f"{'+' if x > 0 else ''}{x}"
 
 
-def card(store, name: str, city: str, lang: str, now: dt.datetime, weather=weather_today) -> dict:
+def card(store, name: str, city: str, lang: str, now: dt.datetime, weather=weather_today, events=None) -> dict:
     """What the day's note says, as data: {date, day, hello, weather, items, more}. weather: {place, tmin, tmax,
-    rain, sky} or {place, error: True} (no answer) or None (no city); items: today's reminders and regular tasks by
-    time, [{at, text, kind: reminder|task, repeat}]. Words are already in the interface language."""
+    rain, sky} or {place, error: True} (no answer) or None (no city); items: today's events from the calendar,
+    reminders and regular tasks by time, [{at, text, kind: event|reminder|task, repeat, all_day}] (all-day events
+    first, with no time). events: calendar_ics occurrences for today, or None. Words are already in the interface
+    language."""
     tr = lambda s, **kw: t(s, lang, **kw)                 # noqa: E731
     day = f"{tr(DAYS[now.weekday()])}, {now:%d.%m}"
     out = {"v": 1, "date": now.strftime("%Y-%m-%d"), "day": day,
@@ -87,8 +89,15 @@ def card(store, name: str, city: str, lang: str, now: dt.datetime, weather=weath
              for r in store.reminders() if r["due"] < end]
     items += [{"due": x["next"], "text": title(x), "kind": "task", "repeat": x.get("every") != "once"}
               for x in store.tasks() if not x["paused"] and x["next"] < end]
+    day0 = dt.datetime.combine(now.date(), dt.time())
+    for e in events or []:
+        if e["all_day"] or e["start"] >= day0:            # one that began yesterday and goes on isn't "today's"
+            items.append({"due": day0.timestamp() - 1 if e["all_day"] else e["start"].timestamp(), "kind": "event",
+                          "text": (e["title"] + (f" · {e['place']}" if e.get("place") else ""))[:200],
+                          "repeat": False, "all_day": bool(e["all_day"])})
     items.sort(key=lambda x: x["due"])
-    out["items"] = [{"at": dt.datetime.fromtimestamp(x.pop("due")).strftime("%H:%M"), **x} for x in items[:MAX_ITEMS]]
+    out["items"] = [{"at": "" if x.get("all_day") else dt.datetime.fromtimestamp(x["due"]).strftime("%H:%M"),
+                     **{k: v for k, v in x.items() if k != "due"}} for x in items[:MAX_ITEMS]]
     out["more"] = max(0, len(items) - MAX_ITEMS)
     return out
 
@@ -106,7 +115,7 @@ def text(c: dict, lang: str) -> str:
                      rain=w["rain"] if w["rain"] is not None else "?"))
     if c["items"]:
         lines.append(tr("Today:"))
-        lines += [f"• {x['at']} {'🔁 ' if x['kind'] == 'task' and x.get('repeat', True) else ''}{x['text']}" for x in c["items"]]
+        lines += [_item(x, tr) for x in c["items"]]
         if c.get("more"):
             lines.append(f"• … +{c['more']}")
     else:
@@ -114,9 +123,15 @@ def text(c: dict, lang: str) -> str:
     return "\n".join(lines)
 
 
-def build(store, name: str, city: str, lang: str, now: dt.datetime, weather=weather_today) -> str:
+def _item(x: dict, tr) -> str:
+    if x.get("kind") == "event":
+        return f"• {'' if x.get('all_day') else x['at'] + ' '}📅 {x['text']}" + (f" ({tr('all day')})" if x.get("all_day") else "")
+    return f"• {x['at']} {'🔁 ' if x['kind'] == 'task' and x.get('repeat', True) else ''}{x['text']}"
+
+
+def build(store, name: str, city: str, lang: str, now: dt.datetime, weather=weather_today, events=None) -> str:
     """The note as text, in the interface language."""
-    return text(card(store, name, city, lang, now, weather), lang)
+    return text(card(store, name, city, lang, now, weather, events), lang)
 
 
 def keep(c: dict) -> str:
@@ -141,11 +156,17 @@ def view(raw: str) -> dict:
         w = {"place": str(w.get("place", ""))[:60], "error": True}
     else:
         w = None
-    items = [{"at": clean_time(str(x.get("at", "")), "--:--"), "text": str(x.get("text", ""))[:200],
-              "kind": "task" if x.get("kind") == "task" else "reminder", "repeat": x.get("repeat") is True}
-             for x in c["items"][:MAX_ITEMS] if isinstance(x, dict)]
+    items = [_seen(x) for x in c["items"][:MAX_ITEMS] if isinstance(x, dict)]
     return {"date": str(c.get("date", ""))[:10], "day": str(c.get("day", ""))[:40], "hello": str(c.get("hello", ""))[:80],
             "weather": w, "items": items, "more": _num(c.get("more")) or 0}
+
+
+def _seen(x: dict) -> dict:
+    kind = x.get("kind") if x.get("kind") in ("task", "event") else "reminder"
+    whole = kind == "event" and x.get("all_day") is True
+    out = {"at": "" if whole else clean_time(str(x.get("at", "")), "--:--"), "text": str(x.get("text", ""))[:200],
+           "kind": kind, "repeat": x.get("repeat") is True}
+    return {**out, "all_day": whole} if kind == "event" else out
 
 
 def _num(x):

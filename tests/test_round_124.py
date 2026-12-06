@@ -239,7 +239,7 @@ def test_catalog_is_consistent():
         elif c["auth"] == "home":                     # the user's own Home Assistant: its address is theirs
             assert c["id"] == "home-assistant" and not c["url"] and not c["builtin"]
         else:
-            assert c["auth"] == "builtin" and c["builtin"] in ("mail", "github", "gdrive")
+            assert c["auth"] == "builtin" and c["builtin"] in ("mail", "calendar", "github", "gdrive")
     names = {c["name"] for c in connectors.CATALOG}
     assert {"Notion", "Linear", "Canva", "Stripe", "Gmail", "Slack"} <= names
 

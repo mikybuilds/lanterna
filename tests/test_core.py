@@ -125,6 +125,9 @@ def test_no_unexpected_domains_in_sources():
                # videos from a link: where to get Deno, which YouTube needs now (a link the user opens, never
                # fetched; winget's yt-dlp brings it)
                "deno.com",
+               # Connectors → Calendar: where each calendar shows its private iCal link (links the user opens, never
+               # fetched; the calendar itself is fetched only from the link the user pastes)
+               "calendar.google.com", "www.icloud.com", "outlook.live.com",
                # Connectors → Home Assistant: examples of an address at home (the user types their own)
                "homeassistant.local", "192.168.1.20"}
     # Connectors: each ready-made connector's own address (checked, made by that service) is reached only after the

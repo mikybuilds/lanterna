@@ -2430,7 +2430,9 @@ function morningCard(d) {
     ? `<p class="mc-wx-none">${icon("warn")}<span>${esc(t("Couldn't get the weather for {place} right now.", { place: w.place }))}</span></p>`
     : `<div class="mc-wx">${icon(sky[0], "i mc-sky")}<div><b class="mc-deg">${esc(w.tmin == null ? "" : deg(w.tmin))}…${esc(w.tmax == null ? "" : deg(w.tmax))}°C</b>
         <span class="mc-wx-tx">${esc([w.place, sky[1] && t(sky[1]), w.rain == null ? "" : t("chance of rain {n}%", { n: w.rain })].filter(Boolean).join(" · "))}</span></div></div>`;
-  const rows = d.items.map(x => `<li><span class="mc-at">${esc(x.at)}</span>${icon(x.kind === "task" ? "auto" : "bell")}<span class="mc-tx" title="${esc(t(x.kind === "task" ? "Regular task" : "Reminder"))}">${esc(x.text)}</span></li>`).join("")
+  const KIND = { task: ["auto", "Regular task"], event: ["calendar", "From your calendar"], reminder: ["bell", "Reminder"] };
+  const rows = d.items.map(x => { const [ic, what] = KIND[x.kind] || KIND.reminder;
+    return `<li${x.all_day ? ' class="mc-allday"' : ""}><span class="mc-at">${esc(x.all_day ? t("All day") : x.at)}</span>${icon(ic)}<span class="mc-tx" title="${esc(t(what))}">${esc(x.text)}</span></li>`; }).join("")
     + (d.more ? `<li class="mc-more"><span class="mc-at"></span><span></span><span class="mc-tx">… +${d.more}</span></li>` : "");
   return `<figure class="mcard"><figcaption>${esc(d.day)}</figcaption>
     <p class="mc-hi">${esc(d.hello)}</p>${wx}
@@ -3634,6 +3636,8 @@ function connLogo(name, id) {
     return `<span class="cn-logo img" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="22" height="22"><path fill="${dark ? "var(--text)" : "#" + hex}" d="${d}"/></svg></span>`;
   }
+  if (id === "calendar") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
+      stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg></span>`;
   if (id === "mail") return `<span class="cn-logo img mail" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none"
       stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m4 7.5 8 6 8-6"/></svg></span>`;
   const ch = ((name || "").match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
@@ -3754,7 +3758,7 @@ function openConnectors(tab) {
   }
 
   function paintYours() {
-    const m = C.mail, d = C.drive, g = C.github, servers = C.mcp.servers;
+    const m = C.mail, k = C.calendar || {}, d = C.drive, g = C.github, servers = C.mcp.servers;
     const label = s => s.state === "ready" ? esc(t("Ready · {n} tools", { n: s.tools.length }))
       : s.signing ? `<span class="spinner"></span>${esc(t("Waiting for you to sign in in the browser…"))}`
       : s.sign_error ? `<span class="sync-err">${esc(t("Sign-in failed: {error}", { error: s.sign_error }))}</span>`
@@ -3772,6 +3776,7 @@ function openConnectors(tab) {
       ${!C.mcp.enabled && servers.length ? `<div class="cn-note">${esc(t("MCP servers are turned off, so these connectors don't work now."))} <button class="btn primary small" id="cn-on">${t("Turn on")}</button></div>` : ""}
       <div class="cn-bar"><h3>${t("Built into Lanterna")}</h3></div>
       ${row("mail", t("Mail"), m.connected ? esc(m.address) : esc(t("Not connected")), m.connected ? `<button class="btn ghost small" data-b="mail-off">${t("Disconnect")}</button>` : `<button class="btn primary small" data-b="mail">${t("Connect")}</button>`)}
+      ${row("calendar", t("Calendar"), k.connected ? esc(t("Read only · {host}", { host: k.host })) : esc(t("Not connected")), k.connected ? `<button class="btn ghost small" data-b="cal-off">${t("Disconnect")}</button>` : `<button class="btn primary small" data-b="cal">${t("Connect")}</button>`)}
       ${row("gdrive", "Google Drive", d.phase === "ready" ? esc(d.account || t("Connected")) : esc(t("Not connected")), `<button class="btn ghost small" data-b="set">${t(d.phase === "ready" ? "Settings" : "Connect")}</button>`)}
       ${row("github", "GitHub", g.phase === "ready" ? esc(g.login || t("Connected")) : esc(t("Not connected")), `<button class="btn ghost small" data-b="set">${t(g.phase === "ready" ? "Settings" : "Connect")}</button>`)}
       <div class="cn-bar"><h3>${t("Added by you")} <span class="cn-count">${servers.length}</span></h3></div>
@@ -3783,6 +3788,8 @@ function openConnectors(tab) {
     if (go) go.onclick = () => { connTab = "browse"; paint(); };
     body.querySelectorAll("[data-b]").forEach(b => b.onclick = async () => {
       if (b.dataset.b === "mail") return openMail(refresh);
+      if (b.dataset.b === "cal") return openCalendar(refresh);
+      if (b.dataset.b === "cal-off") { if (confirm(t("Disconnect the calendar? Its link is removed from this computer."))) { await api.calendar_disconnect(); refresh(); } return; }
       if (b.dataset.b === "mail-off") { if (confirm(t("Disconnect mail? The app password is removed from this computer."))) { await api.mail_disconnect(); refresh(); } return; }
       settingsAt();
     });
@@ -3829,6 +3836,7 @@ function openConnectors(tab) {
   function add(c) {
     if (!c) return;
     if (c.builtin === "mail") return openMail(refresh);
+    if (c.builtin === "calendar") return openCalendar(() => { connTab = "yours"; refresh(); });
     if (c.builtin) return settingsAt();
     if (c.auth === "home") return mcpOn(() => homeDialog(c));
     mcpOn(async () => {
@@ -3967,6 +3975,48 @@ function openMail(after) {
     };
     addr.focus();
   });
+}
+
+// Calendar: its private iCal link (read only). How to find it differs by service, so the steps follow the choice.
+const CAL_HOW = {
+  google: ["Google Calendar on a computer: Settings (the gear) → on the left, under «Settings for my calendars», pick the calendar → «Integrate calendar» → copy «Secret address in iCal format».", "https://calendar.google.com/calendar/r/settings"],
+  icloud: ["iCloud Calendar: next to the calendar press the share icon → turn on «Public Calendar» → copy the link. Note: anyone with this link can see that calendar.", "https://www.icloud.com/calendar/"],
+  outlook: ["Outlook on the web: Settings → Calendar → Shared calendars → «Publish a calendar» → pick the calendar and «Can view all details» → Publish → copy the ICS link.", "https://outlook.live.com/calendar/0/options/calendar/SharedCalendars"],
+  other: ["In your calendar's settings, look for «iCal», «ICS» or «subscribe» and copy that link. It starts with https:// or webcal://.", ""],
+};
+function openCalendar(after) {
+  const v = dialog(t("Connect calendar"), `<section class="mcp-risk mail-set">
+    <p class="muted">${esc(t("Lanterna sees your events through the calendar's private iCal link: today's ones on the morning card, and the rest when you ask. Read only: nothing in the calendar is changed. The link is kept only in the system's secure store."))}</p>
+    <label class="cn-field"><b>${t("Calendar")}</b><select class="field" id="cl-p">
+      <option value="google">Google Calendar</option><option value="icloud">iCloud</option><option value="outlook">Outlook</option><option value="other">${esc(t("Other"))}</option></select></label>
+    <p class="ml-how" id="cl-how"></p>
+    <label class="cn-field"><b>${t("Calendar link (iCal)")}</b><input class="field" id="cl-u" type="password" autocomplete="off" spellcheck="false" placeholder="https:// … basic.ics"></label>
+    <p class="muted">${esc(t("Treat this link like a password: anyone who has it can see the calendar. If it gets out, make a new one in the calendar's settings (Google: «Reset»)."))}</p>
+    <p class="sync-err" id="cl-err" role="alert"></p>
+    <div class="dlg-btns"><button class="btn ghost small" id="cl-no">${t("Cancel")}</button><button class="btn primary small" id="cl-ok">${t("Connect")}</button></div></section>`);
+  const sel = $("#cl-p", v), how = $("#cl-how", v), url = $("#cl-u", v), err = $("#cl-err", v);
+  const showHow = () => {
+    const [text, link] = CAL_HOW[sel.value];
+    how.innerHTML = `${esc(t(text))}${link ? ` <a class="link" data-href="${esc(link)}">${t("Open")} ${icon("ext")}</a>` : ""}`;
+  };
+  sel.onchange = showHow; showHow();
+  const errs = { link: "This doesn't look like a working calendar link. Copy the whole secret (private) iCal address: it starts with https:// or webcal://.",
+    network: "Couldn't reach the calendar. Check your internet and try again.", format: "This link doesn't give a calendar file. Copy the iCal (ICS) address, not the page address.",
+    vault: "The system's secure store isn't available." };
+  const ok = $("#cl-ok", v);
+  const go = async () => {
+    if (ok.disabled) return;
+    if (!url.value.trim()) { err.textContent = t(errs.link); return url.focus(); }
+    ok.disabled = true; err.textContent = "";
+    const r = await api.calendar_connect(url.value.trim());
+    ok.disabled = false;
+    if (!r.ok) { err.textContent = t(errs[r.error] || "Couldn't do it: {error}", { error: r.message || r.error }); return url.focus(); }
+    v.remove(); toast(t("Calendar connected: {n} events.", { n: r.events })); after && after();
+  };
+  $("#cl-no", v).onclick = () => v.remove();
+  ok.onclick = go;
+  url.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+  url.focus();
 }
 
 function askLanterna(text) {
