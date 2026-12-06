@@ -246,6 +246,10 @@ def _kill(p: subprocess.Popen) -> None:
             p.kill()
         except OSError:
             pass
+    try:
+        p.wait(timeout=5)              # Linux kills asynchronously: wait until it is gone (and leaves no zombie)
+    except (subprocess.TimeoutExpired, OSError):
+        pass
 
 
 def _popen(cmd: str, cwd: Path, out) -> subprocess.Popen:
