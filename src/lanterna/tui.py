@@ -190,6 +190,19 @@ def L(app) -> str:
 _OL_ITEM = re.compile(r"^(\s{0,3})(\d{1,4})([.)])(\s+)")
 
 
+def fact_meta(f: dict, lang: str) -> str:
+    """"  · 03.12.2026, from the chat «Physics»": when a memory fact was saved and where it came from."""
+    import datetime as _dt
+    when = _dt.datetime.fromtimestamp(f["at"]).strftime("%d.%m.%Y") if f.get("at") else ""
+    kind = str(f.get("src") or "").split(":", 1)[0]
+    chat = f" «{f['chat_title']}»" if f.get("chat_title") else ""
+    where = (t("added by you", lang) if kind == "you" else
+             (t("from the chat", lang) + chat if chat else t("from a chat", lang)) if kind == "chat" else
+             (t("noticed in the chat", lang) + chat if chat else t("noticed in a chat", lang)) if kind == "auto" else "")
+    meta = ", ".join(x for x in (when, where) if x)
+    return f"  · {meta}" if meta else ""
+
+
 def shown(text: str) -> str:
     """An answer as the terminal shows it: formulas (LaTeX) as plain text (mathtext), lists counted on."""
     return count_on(mathtext.for_terminal(text))
@@ -1334,6 +1347,17 @@ class SettingsScreen(ModalScreen[str]):
                             yield Input(st.morning_city, placeholder=t("City for the weather (optional)", lang), id="morningcity")
                             yield Button(t("Save", lang), id="morningsave")
                             yield Button(t("Show it now", lang), id="morningshow")
+                        yield Label(t("Lanterna writes first", lang), classes="h")
+                        yield Checkbox(t("Lanterna may write to you first", lang), st.agent_on, id="agenton")
+                        yield Static(t("What you asked for later, an answer it finishes after the limits come back, and once or twice a day a word if your plans, chats or mail need it. Most days it says nothing.", lang), classes="muted")
+                        yield Checkbox(t("All into one chat «From Lanterna»", lang), st.agent_where == "one", id="agentone")
+                        yield Checkbox(t("Notifications", lang), st.agent_notify, id="agentnotify")
+                        with Horizontal(classes="keyrow"):
+                            yield Input(st.agent_quiet_from, placeholder="23:00", id="agentqf")
+                            yield Input(st.agent_quiet_to, placeholder="07:30", id="agentqt")
+                            yield Button(t("Save", lang), id="agentsave")
+                            yield Button(t("Check now", lang), id="agenttry")
+                        yield Static(t("Quiet hours", lang) + " · " + t("One request to a model", lang) + " (" + t("Check now", lang) + ")", classes="muted")
                         yield Label(t("Regular tasks", lang), classes="h")
                         yield Static(t("Lanterna does these on its own and sends you the result. They run while Lanterna is open or in the tray and stay on this computer.", lang), classes="muted")
                         yield Vertical(id="tasks")
@@ -1786,7 +1810,7 @@ class SettingsScreen(ModalScreen[str]):
         for f in api.facts():
             row = Horizontal(classes="listrow")
             facts.mount(row)
-            row.mount(Label(f["text"], markup=False))
+            row.mount(Label(f["text"] + fact_meta(f, lang), markup=False))
             row.mount(Button(t("Remove", lang), id=f"fact-{f['id']}"))
         if not api.facts():
             facts.mount(Static(t("Nothing yet. Say “remember that…” in a chat.", lang), classes="muted"))
@@ -1862,6 +1886,14 @@ class SettingsScreen(ModalScreen[str]):
             self.app.notify(t("Saved", L(self.app)), timeout=3)
         elif bid == "helpers":
             helper_list(self.app, L(self.app))
+        elif bid == "agentsave":
+            self.app.api.save_settings({"agent_quiet_from": self.query_one("#agentqf", Input).value,
+                                        "agent_quiet_to": self.query_one("#agentqt", Input).value})
+            self.query_one("#agentqf", Input).value = self.app.api.settings.agent_quiet_from
+            self.query_one("#agentqt", Input).value = self.app.api.settings.agent_quiet_to
+            self.app.notify(t("Saved", L(self.app)), timeout=3)
+        elif bid == "agenttry":
+            self.run_worker(self._agent_try, thread=True, exclusive=False)
         elif bid == "morningshow":
             self.app.notify(self.app.api.morning_preview(), title="☀️ " + t("Morning summary", L(self.app)),
                             timeout=20, markup=False)
@@ -1940,6 +1972,24 @@ class SettingsScreen(ModalScreen[str]):
     @on(Checkbox.Changed, "#morning")
     def _morning(self, ev: Checkbox.Changed) -> None:
         self.app.api.save_settings({"morning": ev.value})
+
+    @on(Checkbox.Changed, "#agenton")
+    def _agent_on(self, ev: Checkbox.Changed) -> None:
+        self.app.api.save_settings({"agent_on": ev.value})
+
+    @on(Checkbox.Changed, "#agentone")
+    def _agent_one(self, ev: Checkbox.Changed) -> None:
+        self.app.api.save_settings({"agent_where": "one" if ev.value else "chat"})
+
+    @on(Checkbox.Changed, "#agentnotify")
+    def _agent_notify(self, ev: Checkbox.Changed) -> None:
+        self.app.api.save_settings({"agent_notify": ev.value})
+
+    def _agent_try(self) -> None:
+        said = self.app.api.agent_try()
+        lang = L(self.app)
+        self.app.call_from_thread(self.app.notify, said[:300] if said else t("Nothing worth saying right now.", lang),
+                                  title="🏮 " + t("Lanterna writes first", lang), timeout=10)
 
     @on(Checkbox.Changed, "#remindclosed")
     def _remind_closed(self, ev: Checkbox.Changed) -> None:
@@ -2978,6 +3028,10 @@ class _ChatScreen(Screen):
             else:
                 if m.get("second"):
                     log.mount(Static("👥 " + t("Second opinion", L(self.app)), classes="msg-note", markup=False))
+                elif m.get("own"):                          # Lanterna wrote it on its own (agent.py)
+                    tag = "As you asked earlier" if m["own"]["kind"] == "later" else "Lanterna wrote first"
+                    log.mount(Static(("⏳ " if m["own"]["kind"] == "later" else "🏮 ") + t(tag, L(self.app)),
+                                     classes="msg-note", markup=False))
                 log.mount(Markdown(shown(m["content"]), classes="msg-bot"))
                 if m.get("sources"):
                     log.mount(*sources_box(m["sources"], L(self.app)))

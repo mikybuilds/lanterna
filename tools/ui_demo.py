@@ -49,7 +49,7 @@ Path(HOME, "settings.json").write_text(json.dumps({
     "space_help": True, "update_check": False, "sync_asked": True, "tray_told": True, "follow_ups": True,
 }), encoding="utf-8")
 
-from lanterna import __version__, diskmap, gui, morning, plans, sent, sources  # noqa: E402
+from lanterna import __version__, agent, diskmap, gui, morning, plans, sent, sources  # noqa: E402
 from lanterna.i18n import t  # noqa: E402
 from lanterna import local as ollama  # noqa: E402
 from lanterna.hardware import Hardware, advise  # noqa: E402
@@ -359,10 +359,21 @@ def seed(api: Api) -> dict[str, int]:
     st.add(tid, "assistant", morning.text(c, LANG), "", "", morning.keep(c))
     st._q("UPDATE threads SET updated=?, created=? WHERE id=?", (now - 0.1 * HOUR, now - 0.1 * HOUR, tid))
     api.settings.morning_thread = ids["morning"] = tid
+    # Lanterna writes first: one of its own notes, and what the user asked for later in the chef chat
+    tid = st.new_thread("🏮 " + t("From Lanterna", LANG))
+    st.add(tid, "assistant", "У понеділок у тебе іспит з фізики, а в чаті «Фізика» ми зупинились на механіці. "
+           "Повторимо завтра ввечері 20 хвилин?" if UK else "Your physics exam is on Monday, and in the «Physics» chat "
+           "we stopped at mechanics. Shall we go over it tomorrow evening for 20 minutes?", "groq · openai/gpt-oss-120b",
+           "", agent.keep("notice", "study"))
+    st._q("UPDATE threads SET updated=?, created=? WHERE id=?", (now - 0.05 * HOUR, now - 0.05 * HOUR, tid))
+    api.settings.agent_thread = ids["own"] = tid
+    st.add(ids["chef"], "assistant", "Перевірила: у магазині поруч сьогодні знижка на моцарелу, тож лазанья вийде "
+           "дешевше." if UK else "I checked: the shop nearby has mozzarella on sale today, so the lasagna will cost "
+           "less.", "groq · llama-3.3-70b-versatile", "", agent.keep("later"))
     api.settings.save()
     st.pin(ids["plan"])
-    for fact in FACTS:
-        st.add_fact(fact, force=True)
+    for i, fact in enumerate(FACTS):                # where each came from, as the real app keeps it
+        st.add_fact(fact, force=True, src=("you", "chat:" + st.thread_uid(ids["chef"]), "auto:" + st.thread_uid(ids["plan"]))[i % 3])
     return ids
 
 
@@ -418,7 +429,7 @@ REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thre
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
         "check_private", "forget_private", "edit_last", "workdir", "backup_status", "sync_status", "github_status",
         "drive_status", "mail_status", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
-        "desktop_status", "action_cancel", "action_confirm", "pulls"}
+        "desktop_status", "action_cancel", "action_confirm", "pulls", "agent_less", "agent_reset"}
 DEMO_HW = Hardware(gpu="NVIDIA GeForce RTX 3060", vram_gb=12.0, vram_exact=True, ram_gb=32.0,
                    disk_free_gb=61.4, disk_total_gb=445.0, os="win32")     # the same disk as DISK_FIG
 DEMO_OLLAMA = [{"name": "qwen3:8b", "size_gb": 5.2, "vision": False, "tools": True, "chat": True}]
@@ -445,6 +456,10 @@ class Demo:
         return morning.view(morning.keep(morning.card(self.api.store, s.name, s.morning_city, LANG, dt.datetime.now(),
                                                       weather=lambda city, lang: {"place": city, "tmin": -2, "tmax": 8,
                                                                                   "rain": 10, "code": 45})))
+
+    def agent_try(self) -> str:              # Settings → Check now, without a model
+        time.sleep(0.6)
+        return ""
 
     def save_settings(self, patch: dict) -> dict:
         patch = {k: v for k, v in (patch or {}).items() if k not in ("autostart", "hotkey")}

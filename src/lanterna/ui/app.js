@@ -884,12 +884,14 @@ async function watchAlerts() {
   try {
     const list = await api.alerts();
     list.forEach(a => a.kind
-      ? toast(a.text, true, null, { tidy: "folder", task: "auto", morning: "sun" }[a.kind] || "disk")
+      ? toast(a.text, true, a.kind === "own" && a.tid && a.tid !== thread ? { label: t("Open"), run: () => openThread(a.tid) } : null,
+          { tidy: "folder", task: "auto", morning: "sun", own: "spark" }[a.kind] || "disk")
       : toast(`${t("Reminder")}: ${a.text}`, true, a.id ? {
           label: t("Snooze 10 min"),
           run: async () => { if (await api.snooze_reminder(a.id, 10)) toast(t("I'll remind you again in 10 minutes."), false, null, "bell"); },
         } : null, "bell"));
     if (list.some(a => a.tid)) refreshThreads();
+    if (thread && !busy && list.some(a => a.tid === thread)) openThread(thread, false, true);   // it wrote here: show it
   } catch (e) { /* app closing */ }
   setTimeout(watchAlerts, 10000);
 }
@@ -2201,11 +2203,11 @@ async function openThread(id, priv, keep) {   // keep: a redraw of the same new 
   if (id < 0) msgs.prepend(privBar());
   items.forEach(m => {
     if (m.after_summary) msgs.append(h(`<div class="switch">${esc("↑ " + t("Older messages are summarized for the model"))}</div>`));
-    m.role === "user" ? addUser(m.content) : addBot(m.content, m.model, m.sent, m.second, m.sources, m.disk, m.morning);
+    m.role === "user" ? addUser(m.content) : addBot(m.content, m.model, m.sent, m.second, m.sources, m.disk, m.morning, m.own);
   });
   // a chat only Lanterna wrote in (the morning summary): no model wrote it, so none is named on top
   const ch = $("#model");
-  if (ch) ch.hidden = !shownModel || (!!items.length && items.every(m => m.role === "assistant" && m.morning && m.morning.items));
+  if (ch) ch.hidden = !shownModel || (!!items.length && items.every(m => m.role === "assistant" && (m.morning && m.morning.items || m.own && m.own.kind)));
   // an opened chat comes in as one piece, not every old message on its own
   msgs.querySelectorAll(".msg").forEach(m => m.classList.add("old"));
   if (items.length) motion(msgs, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], 360);
@@ -2290,6 +2292,7 @@ function paintLastActions() {
   while (ui >= 0 && all[ui].classList.contains("bot")) ui--;     // a second opinion: the answers after the question
   const user = all[ui], bots = all.slice(ui + 1);
   if (!bot || !user || !bot.classList.contains("bot") || !user.classList.contains("user") || bot.querySelector(".ask")) return;
+  if (bot.querySelector(".own-tag")) return;      // Lanterna wrote after the answer on its own: not an answer to retry
   const edit = h(`<div class="last-act user-act"><button class="btn ghost small">${icon("edit")} ${esc(t("Edit"))}</button></div>`);
   edit.querySelector("button").onclick = async () => {
     if (busy) return;
@@ -2447,9 +2450,9 @@ function morningActs(el) {
   });
 }
 
-function addBot(text, model, sent, second = false, sources = null, disk = null, morning = null) {    // second: a second opinion, with its own small title
+function addBot(text, model, sent, second = false, sources = null, disk = null, morning = null, own = null) {    // second: a second opinion, with its own small title
   const e = $(".empty"); if (e) e.remove();
-  const el = h(`<div class="msg bot${second ? " second" : ""}"><div class="body">${second ? `<div class="second-tag">${icon("users")} ${esc(t("Second opinion"))}</div>` : ""}<span class="sr-only">Lanterna: </span>${diskFig(disk)}<div class="md"></div>${sourcesBox(sources)}${model ? `<div class="meta">${esc(model)}</div>` : ""}${sentBox(sent)}</div></div>`);
+  const el = h(`<div class="msg bot${second ? " second" : ""}"><div class="body">${second ? `<div class="second-tag">${icon("users")} ${esc(t("Second opinion"))}</div>` : ownTag(own)}<span class="sr-only">Lanterna: </span>${diskFig(disk)}<div class="md"></div>${sourcesBox(sources)}${model ? `<div class="meta">${esc(model)}</div>` : ""}${sentBox(sent)}</div></div>`);
   if (text === null) {      // still working: the small lamp burns (its flame breathes) and goes out at the end
     el.classList.add("live");
     el.querySelector(".md").before(h(`<div class="think"><span class="lamp">${lamp()}</span><span class="think-tx"><span>${t("Thinking…")}</span></span></div>`));
@@ -2457,7 +2460,48 @@ function addBot(text, model, sent, second = false, sources = null, disk = null, 
   else if (!model && !second && noteLine(text)) el.querySelector(".md").innerHTML = noteLine(text);
   else if (morning && morning.items) { el.classList.add("morning"); el.querySelector(".md").innerHTML = morningCard(morning); morningActs(el); addSay(el, text); addCopy(el, text); }
   else { el.querySelector(".md").innerHTML = md(text); addSay(el, text); addCopy(el, text); }
+  const less = el.querySelector("[data-less]");
+  if (less) less.onclick = async () => {
+    less.disabled = true;
+    const r = await api.agent_less(less.dataset.less);
+    if (r && r.ok) { less.replaceWith(h(`<span class="own-less-done">${esc(t(r.n >= 2 ? "Got it: no more on this topic." : "Got it: only important ones on this topic."))}</span>`)); S = await api.state(); }
+    else less.disabled = false;
+  };
   $("#msgs").append(el); return el;
+}
+
+// Settings → Memory: when each fact was saved and where it came from (store.add_fact's src)
+function factMeta(f) {
+  const d = f.at ? new Date(f.at * 1000) : null;
+  const when = d ? `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}` : "";
+  const kind = String(f.src || "").split(":")[0];
+  const chat = f.chat && f.chat_title ? `<a class="link" data-chat="${f.chat}">«${esc(f.chat_title)}»</a>` : "";
+  const where = kind === "you" ? esc(t("added by you"))
+    : kind === "chat" ? (chat ? esc(t("from the chat")) + " " + chat : esc(t("from a chat")))
+    : kind === "auto" ? (chat ? esc(t("noticed in the chat")) + " " + chat : esc(t("noticed in a chat"))) : "";
+  const line = [when, where].filter(Boolean).join(" · ");
+  return line ? `<small class="fact-meta">${line}</small>` : "";
+}
+
+// Settings → Lanterna writes first: the topics «Less of this» turned down, and a way to bring them back
+const TOPIC_WORDS = { plans: "Plans and deadlines", study: "Studies", pc: "The computer", mail: "Mail", news: "News on what you asked about", other: "Other" };
+function paintLess(box) {
+  if (!box) return;
+  const less = Object.entries(S.settings.agent_less || {}).filter(([k, v]) => v && TOPIC_WORDS[k]);
+  box.innerHTML = less.length ? `<p class="muted" style="margin:8px 0 4px;font-size:13px">${t("Less of:")} ${less.map(([k, v]) =>
+    `${esc(t(TOPIC_WORDS[k]))} (${esc(t(v >= 2 ? "never" : "only important"))})`).join(", ")}</p>
+    <button class="btn ghost small" id="agent-reset">${t("Bring back every topic")}</button>` : "";
+  const b = box.querySelector("#agent-reset");
+  if (b) b.onclick = async () => { S = await api.agent_reset(); paintLess(box); };
+}
+
+// a message Lanterna wrote on its own (agent.py): said so on top, «Less of this» under her own ideas
+const OWN_TAGS = { notice: "Lanterna wrote first", digest: "Lanterna wrote first", later: "As you asked earlier", done: "Lanterna wrote first" };
+function ownTag(own) {
+  if (!own || !OWN_TAGS[own.kind]) return "";
+  const less = own.kind === "notice" && own.topic
+    ? `<button class="own-less" data-less="${esc(own.topic)}" title="${esc(t("Lanterna will write less about this"))}">${t("Less of this")}</button>` : "";
+  return `<div class="second-tag own-tag">${icon(own.kind === "later" ? "hourglass" : "spark")} <span>${esc(t(OWN_TAGS[own.kind]))}</span>${less}</div>`;
 }
 
 // what a card did, kept in the chat by Lanterna (✅ done, ✖ cancelled, ⚠️ failed; chat.CARD_MARKS): a line, not an answer
@@ -2729,7 +2773,8 @@ async function send(retryText) {
         : k === "empty" ? t("The model sent no answer. Press Retry or ask in other words.")
         : k === "file" ? p.error.message
         : t("Something went wrong: {e}", { e: p.error.message });
-      box.innerHTML = `<div class="err-box">${esc(msg)}</div><button class="btn ghost small" style="margin-top:10px">${icon("refresh")} ${t("Retry")}</button>`;
+      const later = p.error.retry_at ? " " + t("I'll try again by myself at {time} and write here.", { time: p.error.retry_at }) : "";
+      box.innerHTML = `<div class="err-box">${esc(msg + later)}</div><button class="btn ghost small" style="margin-top:10px">${icon("refresh")} ${t("Retry")}</button>`;
       if (thread === sentTo) announce(msg);
       box.querySelector("button").onclick = () => { bot.remove(); send(second ? { retry: true, text: "", files: [], second: true } : { retry: true, text, files, again: true }); };
     }
@@ -2893,7 +2938,7 @@ const remindNote = on => on ? WAKES[S.platform] : "Reminders pop up while Lanter
 const SET_TABS = [
   ["general", "General", ["Language", "Text size", "Theme", "Name", "Mode", "Local models", "Updates"]],
   ["models", "Models", ["Services", "Limits", "Free models right now"]],
-  ["memory", "Memory", ["Memory", "Reminders", "Regular tasks"]],
+  ["memory", "Memory", ["Memory", "Reminders", "Lanterna writes first", "Regular tasks"]],
   ["chats", "Chats", ["Working folder", "Chats", "Instructions and roles", "Backups"]],
   ["voice", "Voice", ["Voice input", "Reading aloud"]],
   ["pc", "Computer", ["Always at hand", "Computer", "MCP servers", "Connectors"]],
@@ -2997,6 +3042,22 @@ function openSettings() {
         <button class="btn ghost small" id="morning-show">${t("Show it now")}</button>
       </div>
       <div id="morning-card" class="morning-prev" hidden></div>
+      <h4 style="margin-top:22px" id="agent">${t("Lanterna writes first")}</h4>
+      <label class="check"><input type="checkbox" id="agent-on" ${S.settings.agent_on !== false ? "checked" : ""}>
+        <span><b>${t("Lanterna may write to you first")}</b><small>${t("What you asked for later, an answer it finishes after the limits come back, and once or twice a day a word if your plans, chats or mail need it. Most days it says nothing.")}</small></span></label>
+      <div class="agent-set" ${S.settings.agent_on !== false ? "" : "hidden"}>
+        <label class="agent-row"><span>${t("Look for something worth saying")}</span><select class="field" id="agent-checks">
+          ${[[2, "Twice a day (10:00 and 18:30)"], [1, "Once a day (10:00)"], [0, "Never: only what I ask for"]].map(([v, l]) => `<option value="${v}" ${+S.settings.agent_checks === v ? "selected" : ""}>${t(l)}</option>`).join("")}</select></label>
+        <label class="agent-row"><span>${t("Where its messages go")}</span><select class="field" id="agent-where">
+          <option value="chat" ${S.settings.agent_where !== "one" ? "selected" : ""}>${t("Into the chat they are about")}</option>
+          <option value="one" ${S.settings.agent_where === "one" ? "selected" : ""}>${t("All into one chat «From Lanterna»")}</option></select></label>
+        <label class="agent-row"><span>${t("At most a day")}</span><input class="field" id="agent-cap" type="number" min="1" max="20" value="${esc(S.settings.agent_cap || 8)}"></label>
+        <div class="agent-row"><span>${t("Quiet hours")}</span><span class="agent-quiet"><input class="field" id="agent-qf" type="time" value="${esc(S.settings.agent_quiet_from || "23:00")}" aria-label="${esc(t("From"))}"><span>–</span><input class="field" id="agent-qt" type="time" value="${esc(S.settings.agent_quiet_to || "07:30")}" aria-label="${esc(t("To"))}"></span></div>
+        <label class="check"><input type="checkbox" id="agent-notify" ${S.settings.agent_notify !== false ? "checked" : ""}>
+          <span><b>${t("Notifications")}</b><small>${t("A notification for each of its own messages. Off: they wait quietly in the chat. What you asked for always comes with one.")}</small></span></label>
+        <div id="agent-less"></div>
+        <div class="agent-try"><button class="btn ghost small" id="agent-try">${t("Check now")}</button><small class="faint">${t("One request to a model")}</small></div>
+      </div>
       <h4 style="margin-top:22px">${t("Regular tasks")}</h4>
       <p class="muted" style="margin:0 0 6px;font-size:13px">${t("Lanterna does these on its own and sends you the result. They run while Lanterna is open or in the tray and stay on this computer.")}</p>
       <div id="tasks"></div>
@@ -3179,6 +3240,22 @@ function openSettings() {
     mo.onchange = async () => { S = await api.save_settings({ morning: mo.checked }); $(".morning-set", body).hidden = !mo.checked; };
     $("#morning-at", body).onchange = async e => { S = await api.save_settings({ morning_at: e.target.value }); };
     $("#morning-city", body).onchange = async e => { S = await api.save_settings({ morning_city: e.target.value.trim() }); };
+    const ag = $("#agent-on", body);
+    ag.onchange = async () => { S = await api.save_settings({ agent_on: ag.checked }); $(".agent-set", body).hidden = !ag.checked; };
+    [["#agent-checks", "agent_checks", v => +v], ["#agent-where", "agent_where", v => v], ["#agent-cap", "agent_cap", v => +v],
+     ["#agent-qf", "agent_quiet_from", v => v], ["#agent-qt", "agent_quiet_to", v => v]].forEach(([sel, key, f]) => {
+      $(sel, body).onchange = async e => { S = await api.save_settings({ [key]: f(e.target.value) }); e.target.value = S.settings[key]; };
+    });
+    $("#agent-notify", body).onchange = async e => { S = await api.save_settings({ agent_notify: e.target.checked }); };
+    paintLess($("#agent-less", body));
+    $("#agent-try", body).onclick = async e => {
+      e.target.disabled = true;
+      try {
+        const said = await api.agent_try();
+        toast(said ? t("Lanterna wrote to you: {text}", { text: said.slice(0, 160) }) : t("Nothing worth saying right now."), false, null, "spark");
+        if (said) refreshThreads();
+      } finally { e.target.disabled = false; }
+    };
     $("#morning-show", body).onclick = async e => {
       e.target.disabled = true;
       try {
@@ -3291,9 +3368,14 @@ function openSettings() {
   };
   const paintFacts = async () => {
     const list = await api.facts(), box = $("#facts", body);
-    box.innerHTML = list.length ? list.map(f => `<div class="row"><div class="grow">${esc(f.text)}</div><button class="btn ghost small" data-f="${f.id}" title="${t("Remove")}">${icon("trash")}</button></div>`).join("")
+    box.innerHTML = list.length ? list.map(f => `<div class="row"><div class="grow">${esc(f.text)}${factMeta(f)}</div><button class="btn ghost small" data-f="${f.id}" title="${t("Remove")}">${icon("trash")}</button></div>`).join("")
       : `<p class="faint" style="margin:4px 0;font-size:13px">${t("Nothing yet. Say “remember that…” in a chat.")}</p>`;
     box.querySelectorAll("[data-f]").forEach(b => b.onclick = async () => { await api.delete_fact(+b.dataset.f); paintFacts(); });
+    box.querySelectorAll("[data-chat]").forEach(a => a.onclick = () => {      // the chat it came from
+      const id = +a.dataset.chat;
+      v.querySelector("header button").click();
+      setTimeout(() => openThread(id), 50);
+    });
   };
   const paintMcp = async () => {
     const st = await api.mcp_status();

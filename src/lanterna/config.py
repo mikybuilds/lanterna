@@ -80,6 +80,22 @@ class Settings:
     morning_city: str = ""                 # the weather line; "" = no weather
     morning_last: str = ""                 # the day (YYYY-MM-DD) the last note was shown
     morning_thread: int = 0                # the chat the notes go to
+    # Lanterna writes first (agent.py): a check once or twice a day, quiet hours, a limit a day, «Less of this»
+    agent_on: bool = True
+    agent_checks: int = 2                  # model checks a day: 0 (none), 1 (10:00) or 2 (10:00 and 18:30)
+    agent_where: str = "chat"              # chat = into the chat it is about | one = all into one chat «From Lanterna»
+    agent_notify: bool = True              # a system notification for each own message
+    agent_cap: int = 8                     # own messages a day ("write me later" and reminders never count)
+    agent_quiet_from: str = "23:00"
+    agent_quiet_to: str = "07:30"
+    agent_less: dict = field(default_factory=dict)   # {"mail": 1}: «Less of this» presses per topic
+    agent_day: str = ""                    # the day agent_sent counts (YYYY-MM-DD)
+    agent_sent: int = 0
+    agent_slot: str = ""                   # the last check done ("YYYY-MM-DD#1")
+    agent_held: list = field(default_factory=list)   # kept back in quiet hours / over the limit: the next digest
+    agent_said: list = field(default_factory=list)   # the last own messages ({at, text}), so they aren't repeated
+    agent_thread: int = 0                  # the chat «From Lanterna»
+    agent_mail_seen: int = 0               # the newest mail uid the checks already looked at
     # how much Lanterna asks first (workspace.PC_MODES): "ask" = a card before every change, "semi" = only before
     # important ones (mail, GitHub, Drive, removing programs, outside tools; in Chrome: sending, deleting, downloads,
     # giving access), "full" = no cards. Linked: one mode for the computer and Chrome (Settings → Chrome unlinks them).

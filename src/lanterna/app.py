@@ -85,6 +85,7 @@ class _Stream:
         self.weak = ""                     # a weaker model makes changes on the computer: its name, said once
         self.counted = ("", 0.0)           # pc_disk's count so far for the "what I'm doing" line, and when it was read
         self.tid = 0                       # the chat it answers in
+        self.auto = False                  # Lanterna asked again by itself after the limits ran out (finish_due)
         self.panel = False                 # asked from Chrome's side panel: the browser tools are on offer
         self.browser = False               # its tools worked in Chrome (Stop on the page stops it)
         self.lock = threading.Lock()
@@ -208,6 +209,8 @@ class Api:
         self._dl_allowed = 0.0                                # when a click that downloads a file was allowed
         self._recorded: dict | None = None                    # …and what came of them: a shortcut to save
         make = self._make_tools()
+        from . import agent
+        make.append(agent.later_tool(self.store, lambda: self.actions.tid(), dt.datetime.now))
         self.toolbox = Toolbox(self.store, lang=lambda: self.settings.lang,
                                extra=lambda: folder_tools(self.workspace) + gdrive.drive_tools(self.drive, self.workspace, self.actions)
                                + github.github_tools(self.github, self.workspace, self.actions) + self._pc_tools()
@@ -215,6 +218,7 @@ class Api:
                                + self._browser_tools() + self._help_tools() + self._role_tools() + make)
         self.actions.on_auto = self._auto_run                 # "do it on your own" in a chat (see _auto_tools)
         self.toolbox.after = self._auto_said
+        self.toolbox.thread = lambda: self.actions.tid()
         self._router: Router | None = None
         self._streams: dict[str, _Stream] = {}
         self._titling: dict[int, threading.Event] = {}   # chats whose name a side model is writing now
@@ -230,6 +234,7 @@ class Api:
         self._learned: dict[int, tuple[threading.Event, list[dict]]] = {}  # facts the side model added after an answer
         self._lock = threading.Lock()
         self._alerts: list[dict] = []       # reminders that fired, waiting for the UI
+        self._retry: dict[int, dict] = {}   # chats whose answer ran out of limits: {tid: {at, tries}} (finish_due)
         self._hw: hardware.Hardware | None = None
         self._downloads = local.Downloads()
         self._hf = None                     # hfhub.Hub, made when the catalog is first opened
@@ -284,7 +289,8 @@ class Api:
 
     _BOOLS = {"onboarded", "auto_cloud", "update_check", "warn_private", "sync_asked", "pc_access", "tidy_weekly", "space_help",
               "local_fallback", "ai_titles", "follow_ups", "compact_chats", "ask_first", "auto_memory", "tray", "tray_told",
-              "hotkey_moved", "copied_text", "morning", "tts_auto", "remind_closed", "modes_linked", "browser_on"}
+              "hotkey_moved", "copied_text", "morning", "tts_auto", "remind_closed", "modes_linked", "browser_on",
+              "agent_on", "agent_notify"}
 
     def save_settings(self, patch: dict) -> dict:
         from . import shell
@@ -299,6 +305,7 @@ class Api:
         if "morning_at" in (patch or {}):
             from .tasks import clean_time
             self.settings.morning_at = clean_time(str(patch.get("morning_at") or ""), self.settings.morning_at)
+        self._save_agent(patch or {})
         if patch.get("voice", "off") not in voice.ENGINES:
             patch.pop("voice")
         if patch.get("voice_model", "small") not in voice.MODELS:
@@ -334,6 +341,22 @@ class Api:
         if "remind_closed" in (patch or {}):
             self._wake.set()                               # the loop sets or takes away the alarm at once
         return self.state()
+
+    def _save_agent(self, patch: dict) -> None:
+        """Settings → Lanterna writes first: the values that are checked, not just copied."""
+        from .tasks import clean_time
+        s = self.settings
+        for k in ("agent_quiet_from", "agent_quiet_to"):
+            if k in patch:
+                setattr(s, k, clean_time(str(patch.get(k) or ""), getattr(s, k)))
+        if patch.get("agent_where") in ("chat", "one"):
+            s.agent_where = patch["agent_where"]
+        for k, lo, hi in (("agent_checks", 0, 2), ("agent_cap", 1, 20)):
+            if k in patch:
+                try:
+                    setattr(s, k, max(lo, min(hi, int(patch[k]))))
+                except (TypeError, ValueError):
+                    pass
 
     # ---------------------------------------------------------------- keys
     def check_key(self, provider: str, key: str) -> dict:
@@ -1371,7 +1394,7 @@ class Api:
 
     def messages(self, tid: int) -> list[dict]:
         """Messages for display: attached file contents are shown as a short 📎 line."""
-        from . import morning, sent, sources
+        from . import agent, morning, sent, sources
         out, lang = [], self.settings.lang
         upto = self.store.summary(int(tid))[1] if self.settings.compact_chats else 0
         for i, m in enumerate(self.store.messages(int(tid))):
@@ -1387,6 +1410,7 @@ class Api:
             m["sent"] = sent.view(raw, lang) if m["role"] == "assistant" else []
             m["disk"] = sources.disk(m.get("sources", "")) if m["role"] == "assistant" else {}
             m["morning"] = morning.view(m.get("sources", "")) if m["role"] == "assistant" else {}
+            m["own"] = agent.view(m.get("sources", "")) if m["role"] == "assistant" else {}
             m["sources"] = sources.view(m.get("sources", "")) if m["role"] == "assistant" else {}
             out.append(m)
         return out
@@ -1462,7 +1486,7 @@ class Api:
             ev2, got = threading.Event(), []
             self._learned[tid] = (ev2, got)
             st.learning = True
-            threading.Thread(target=self._learn, args=(router, question, reply, got, ev2), daemon=True).start()
+            threading.Thread(target=self._learn, args=(router, question, reply, got, ev2, tid), daemon=True).start()
 
     def wait_memory(self, tid: int, timeout: float = 20) -> list[dict]:
         """Facts the side model just added to Memory after the last answer: [{"id", "text"}] (the UI offers Undo)."""
@@ -1472,10 +1496,12 @@ class Api:
         item[0].wait(timeout)
         return list(item[1])
 
-    def _learn(self, router: Router, question: str, reply: str, out: list[dict], ev: threading.Event) -> None:
+    def _learn(self, router: Router, question: str, reply: str, out: list[dict], ev: threading.Event,
+               tid: int = 0) -> None:
         try:
+            uid = self.store.thread_uid(tid)
             for text in learn_facts(router.quick, question, reply, [f["text"] for f in self.store.facts()]):
-                fid = self.store.add_fact(text)
+                fid = self.store.add_fact(text, src=f"auto:{uid}" if uid else "auto")
                 if fid > 0:
                     out.append({"id": fid, "text": text})
         except Exception as e:                              # noqa: BLE001  memory is never worth an error
@@ -2273,7 +2299,8 @@ class Api:
             return {"ok": False, "text": ""}
         return {"ok": True, "text": _short_files(self._undo_last(int(tid)))}
 
-    def send(self, tid: int, text: str, files: list[dict] | None = None, again: bool = False, where: str = "") -> dict:
+    def send(self, tid: int, text: str, files: list[dict] | None = None, again: bool = False, where: str = "",
+             auto: bool = False) -> dict:
         """again: answer the last question again (Retry) — it replaces the old answer instead of piling up.
         where="panel": asked in Chrome's side panel (the browser tools are on offer, about the tab in front)."""
         text = (text or "").strip()
@@ -2300,6 +2327,7 @@ class Api:
         sid = uuid.uuid4().hex
         st = _Stream(self.settings.lang)
         st.panel = where == "panel"
+        st.auto = auto
         self._streams[sid] = st
         history = _history(self.store.messages(tid))
         full = "\n\n".join(x for x in (text, prep.text) if x)
@@ -2500,6 +2528,14 @@ class Api:
             st.sources = sources.dumps(noted)
             if reply.strip():                               # stopped before a word: nothing is kept
                 self.store.add(tid, "assistant", reply, cur.label if cur else "", st.sent, st.sources)
+                self._retry.pop(tid, None)
+                if st.auto:                                 # finished by itself after the limits came back
+                    th = self.store.thread(tid) or {}
+                    msg = t("I finished the answer in «{chat}».", self.settings.lang, chat=th.get("title") or "…")
+                    if self.settings.agent_notify:
+                        notify("Lanterna ✓", msg)
+                    with self._lock:
+                        self._alerts.append({"kind": "own", "text": msg, "tid": tid})
             if (not stopped and not st.second and reply.strip() and any(n == "plan" for n, _ in st.used)
                     and not conv.out_of_rounds):
                 closed = plans.close_last(plans.load(self.store.plan(tid)))   # the answer was the last step
@@ -2522,6 +2558,10 @@ class Api:
                 if e.kind == "rate" and self._router:          # out of limits: say when the first model is back
                     st.error.update(back_in=self._back_in(self._router),
                                     more_keys=any(not p.local and not keys.get_key(p.id) for p in PROVIDERS.values()))
+                if (e.kind == "rate" or e.kind == "network" and self.settings.mode != "local") and not st.second:
+                    at = self._finish_later(tid, st.error.get("back_in", 0))   # Lanterna asks again by itself
+                    if at:
+                        st.error["retry_at"] = time.strftime("%H:%M", time.localtime(at))
         except Exception as e:                              # never leave the UI waiting
             bugreport.remember_error(type(e).__name__, str(e))
             with st.lock:
@@ -2531,6 +2571,11 @@ class Api:
             self._here.st = None
             with st.lock:
                 st.done = True
+            if st.auto:                                     # nobody polls it: it goes now
+                self._streams.pop(sid, None)
+                r = self._retry.get(tid)
+                if r:
+                    r["running"] = False
             if st.browser:                                  # "Lanterna is working in this tab" goes away
                 threading.Thread(target=self._browser_quiet, args=("idle",), daemon=True).start()
 
@@ -3112,7 +3157,7 @@ class Api:
     def add_fact(self, text: str) -> list[dict]:
         text = " ".join(str(text or "").split())[:300]
         if text:
-            self.store.add_fact(text, force=True)            # typed by the user: always kept
+            self.store.add_fact(text, force=True, src="you")  # typed by the user: always kept
         return self.store.facts()
 
     def delete_fact(self, fid: int) -> list[dict]:
@@ -3190,6 +3235,166 @@ class Api:
         s = self.settings
         return morning.build(self.store, s.name, s.morning_city, s.lang, dt.datetime.now())
 
+    # ---------------------------------------------------------------- Lanterna writes first (agent.py)
+    def _post(self, tid: int, new_title: str, text: str, model: str, src: str, icon: str = "🏮",
+              loud: bool = True) -> int:
+        """A message Lanterna writes on its own: into chat `tid` (a new one when it is gone), a notification (loud)
+        and the in-app notice. Returns the chat."""
+        if not tid or tid < 0 or not self.store.thread(tid):
+            tid = self.store.new_thread(new_title[:60])
+        self.store.add(tid, "assistant", text, model, sources=src)
+        if loud:
+            notify(f"Lanterna {icon}", text[:300])
+        with self._lock:
+            self._alerts.append({"kind": "own", "text": text[:240], "tid": tid})
+        return tid
+
+    def _own_thread(self) -> int:
+        """The chat «From Lanterna» (made when it is first needed or was deleted)."""
+        s = self.settings
+        if not s.agent_thread or not self.store.thread(s.agent_thread):
+            s.agent_thread = self.store.new_thread("🏮 " + t("From Lanterna", s.lang))
+            s.save()
+        return s.agent_thread
+
+    def _say_own(self, text: str, kind: str, topic: str, tid: int, model: str, now: dt.datetime) -> int:
+        """One own message that passed the gate: counted for the day, into its chat or «From Lanterna»."""
+        from . import agent
+        s = self.settings
+        if s.agent_where != "chat" or not tid or not self.store.thread(tid):
+            tid = self._own_thread()
+        agent.count(s, now)
+        if kind == "notice":
+            s.agent_said = (list(s.agent_said or []) + [{"at": now.strftime("%d.%m"), "text": text[:160]}])[-agent.SAID_MAX:]
+        s.save()
+        return self._post(tid, "🏮 " + t("From Lanterna", s.lang), text, model, agent.keep(kind, topic),
+                          loud=s.agent_notify)
+
+    def check_agent(self, now: dt.datetime | None = None, wait: bool = False) -> str:
+        """From the reminder loop: the digest after quiet hours, and the day's checks at their time (the model's
+        request runs on its own thread unless wait). Returns what was said ("" = nothing, or not yet)."""
+        from . import agent
+        now = now or dt.datetime.now()
+        s = self.settings
+        if not s.agent_on:
+            return ""
+        if agent.digest_due(s, now):
+            held, s.agent_held = list(s.agent_held), []
+            text = agent.digest(held, lambda x, **kw: t(x, s.lang, **kw))
+            self._say_own(text, "digest", "", 0, "", now)
+            return text
+        key = agent.slot_due(s, now)
+        if not key:
+            return ""
+        s.agent_slot = key                                # marked first: never twice, even if the model is slow
+        s.save()
+        if agent.quiet(now, s.agent_quiet_from, s.agent_quiet_to) or agent.sent_today(s, now) >= s.agent_cap:
+            return ""
+        if not wait:
+            threading.Thread(target=self._agent_check, args=(now,), daemon=True).start()
+            return ""
+        return self._agent_check(now)
+
+    def _agent_check(self, now: dt.datetime) -> str:
+        """One check: what Lanterna knows → one request → SKIP, or a message through the gate."""
+        from . import agent
+        s = self.settings
+        try:
+            mail = self._new_mail()
+            ctx, allowed = agent.context(self.store, s, now, {s.morning_thread, s.agent_thread}, mail)
+            if not allowed and not mail and not self.store.facts():
+                return ""                                  # nothing to look at: no request at all
+            reply, model = agent.ask(self._get_router(), [{"role": "system", "content": agent.SYSTEM},
+                                                          {"role": "user", "content": ctx}])
+        except Exception as e:                              # noqa: BLE001  no keys, no internet: next time
+            bugreport.remember_error(type(e).__name__, str(e))
+            return ""
+        d = agent.parse(reply, allowed)
+        if not d:
+            return ""
+        how = agent.gate(s, d["topic"], d["important"], now)
+        if how == "drop":
+            return ""
+        if how == "hold":
+            agent.hold(s, d["say"], d["topic"], d["chat"])
+            s.save()
+            return ""
+        self._say_own(d["say"], "notice", d["topic"], d["chat"], model, now)
+        return d["say"]
+
+    def _new_mail(self) -> list[dict]:
+        """Unread letters that came since the last check (headers only); [] without mail or on any error. The very
+        first check only notes where the mailbox is, so old unread mail isn't brought up."""
+        s = self.settings
+        try:
+            if not self.mail.status()["connected"]:
+                return []
+            items = self.mail.box().list("INBOX", "", True, 20)
+        except Exception:                                   # noqa: BLE001  mail is a bonus here
+            return []
+        uid = lambda m: int(m["uid"]) if str(m.get("uid", "")).isdigit() else 0    # noqa: E731
+        top = max((uid(m) for m in items), default=0)
+        new = [m for m in items if uid(m) > s.agent_mail_seen] if s.agent_mail_seen else []
+        if top > s.agent_mail_seen:
+            s.agent_mail_seen = top
+            s.save()
+        return new
+
+    def agent_less(self, topic: str) -> dict:
+        """«Less of this» under an own message: once = only important ones on that topic, twice = none."""
+        from . import agent
+        if topic not in agent.TOPICS:
+            return {"ok": False}
+        s = self.settings
+        n = min(2, int((s.agent_less or {}).get(topic, 0)) + 1)
+        s.agent_less = {**(s.agent_less or {}), topic: n}
+        s.save()
+        return {"ok": True, "topic": topic, "n": n}
+
+    def agent_reset(self) -> dict:
+        """Settings → «Bring back every topic»."""
+        self.settings.agent_less = {}
+        self.settings.save()
+        return self.state()
+
+    def agent_try(self) -> str:
+        """Settings → «Check now»: one check right away (one request), whatever the time; what it said or ""."""
+        return self._agent_check(dt.datetime.now())
+
+    def _finish_later(self, tid: int, back: int) -> float:
+        """Out of limits (or offline) in the middle of an answer: Lanterna asks again by itself later, up to 3
+        times. Returns when (0: it won't)."""
+        if tid <= 0 or not self.settings.agent_on:
+            return 0
+        r = self._retry.get(tid) or {"tries": 0}
+        if r["tries"] >= 3:
+            self._retry.pop(tid, None)
+            return 0
+        at = time.time() + max(int(back or 0) + 60, 10 * 60 * (r["tries"] + 1))
+        self._retry[tid] = {"at": at, "tries": r["tries"] + 1}
+        return at
+
+    def finish_due(self, now: float | None = None) -> int:
+        """The loop: one answer that ran out of limits is asked again when its time comes (the chat it is in must
+        still end with that question). Returns the chat started (0 = none)."""
+        now = time.time() if now is None else now
+        for tid, r in list(self._retry.items()):
+            if r.get("running") or now < r["at"]:
+                continue
+            if any(not x.done for x in self._streams.values()):
+                return 0                                    # the user is getting an answer: later
+            msgs = self.store.messages(tid) if self.store.thread(tid) else []
+            if not msgs or msgs[-1]["role"] != "user":      # answered meanwhile (Retry) or the chat went on
+                self._retry.pop(tid, None)
+                continue
+            r["running"] = True
+            res = self.send(tid, "", again=True, auto=True)
+            if not res.get("ok"):
+                self._retry.pop(tid, None)
+                continue
+            return tid
+        return 0
+
     # ---------------------------------------------------------------- regular tasks
     def check_tasks(self, now: float | None = None) -> int:
         """Starts the tasks whose time has come (each in its own thread); a run missed by hours is skipped."""
@@ -3197,6 +3402,14 @@ class Api:
         now = time.time() if now is None else now
         started = 0
         for task in self.store.due_tasks(now):
+            if task["every"] == tk.ONCE:                   # "write me later": once, also late (the PC was off)
+                self.store.update_task(task["id"], paused=1)
+                if now - task["next"] > tk.ONCE_LATE:
+                    self.store.delete_task(task["id"])
+                    continue
+                threading.Thread(target=self._run_task, args=(task,), daemon=True).start()
+                started += 1
+                continue
             nxt = tk.next_run(task["every"], task["at"], task["day"], dt.datetime.fromtimestamp(now)).timestamp()
             self.store.update_task(task["id"], next=nxt)   # moved first: a slow run is never started twice
             if now - task["next"] > tk.LATE_LIMIT:
@@ -3208,8 +3421,10 @@ class Api:
     def _run_task(self, task: dict) -> str:
         """One run: the model does the task with safe tools only; the result goes to the task's chat,
         a notification and the in-app notice. "" when there is nothing to tell (or it failed)."""
+        from . import agent
         from . import tasks as tk
         lang = self.settings.lang
+        once = task.get("every") == tk.ONCE
         try:
             from . import browser
             box = tk.safe_toolbox(self.store, lambda: lang)
@@ -3218,7 +3433,7 @@ class Api:
             conv = Conversation(self._get_router(), self.settings.name, lang=lang, toolbox=box,
                                 browser_note=browser.system_note(self.browser, self._mode("browser"))
                                 if self._browser_tools() else "")
-            for _ in conv.ask(tk.TASK_SYSTEM + "\n\n" + tk.prompt(task, dt.datetime.now())):
+            for _ in conv.ask((tk.LATER_SYSTEM if once else tk.TASK_SYSTEM) + "\n\n" + tk.prompt(task, dt.datetime.now())):
                 pass
             reply = (conv.last_reply or "").strip()
             used = used_model(conv.router)
@@ -3226,6 +3441,12 @@ class Api:
         except Exception as e:                              # noqa: BLE001  no internet, no keys…: try next time
             self.store.update_task(task["id"], last=time.time(), last_result="⚠ " + str(e)[:200])
             bugreport.remember_error(type(e).__name__, str(e))
+            if once:                                        # asked for once: said in its chat, then it goes
+                self.store.delete_task(task["id"])
+                msg = t("I couldn't do what you asked for later (“{task}”): {error}", lang, task=tk.title(task),
+                        error=str(e)[:160])
+                self._post(task.get("thread") or 0, "⏳ " + tk.title(task), msg, "", agent.keep("later"), "⏳")
+                return ""
             if not str(task.get("last_result") or "").startswith("⚠"):     # say it once, not on every failed run
                 msg = t("Couldn't do the regular task “{task}” this time. Lanterna will try again next time.",
                         lang, task=task["text"][:80])
@@ -3233,6 +3454,12 @@ class Api:
                 with self._lock:
                     self._alerts.append({"kind": "task", "text": msg, "tid": task.get("thread") or 0})
             return ""
+        if once:
+            self.store.delete_task(task["id"])
+            if not reply or tk.is_skip(reply):
+                return ""
+            self._post(task.get("thread") or 0, "⏳ " + tk.title(task), reply, model, agent.keep("later"), "⏳")
+            return reply
         if not reply or tk.is_skip(reply):
             self.store.update_task(task["id"], last=time.time(), last_result="")
             return ""
@@ -3275,7 +3502,9 @@ class Api:
     def task_pause(self, task_id: int, paused: bool) -> list[dict]:
         from . import tasks as tk
         x = self.store.task(int(task_id))
-        if x:
+        if x and x["every"] == tk.ONCE:                     # its own date and time stay
+            self.store.update_task(x["id"], paused=int(bool(paused)))
+        elif x:
             nxt = tk.next_run(x["every"], x["at"], x["day"], dt.datetime.now()).timestamp()
             self.store.update_task(x["id"], paused=int(bool(paused)), next=nxt)
         return self.task_list()
@@ -3371,6 +3600,8 @@ class Api:
                 self._arm_for_closed()
                 self.check_tasks()
                 self.check_morning()
+                self.check_agent()
+                self.finish_due()
                 if time.time() - last_check > 3600:
                     self.check_backup()
                     last_check = time.time()

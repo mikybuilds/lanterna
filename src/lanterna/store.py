@@ -40,7 +40,7 @@ _ADDED = {"threads": ["uid TEXT", "title_at REAL NOT NULL DEFAULT 0", "summary T
                       "folder TEXT NOT NULL DEFAULT ''", "folder_at REAL NOT NULL DEFAULT 0",
                       "role TEXT NOT NULL DEFAULT ''", "role_at REAL NOT NULL DEFAULT 0"], "messages": ["uid TEXT", "sent TEXT NOT NULL DEFAULT ''",
                                                                  "sources TEXT NOT NULL DEFAULT ''"],
-          "facts": ["uid TEXT"], "reminders": ["uid TEXT", "changed REAL NOT NULL DEFAULT 0",
+          "facts": ["uid TEXT", "src TEXT NOT NULL DEFAULT ''"], "reminders": ["uid TEXT", "changed REAL NOT NULL DEFAULT 0",
                                                    "repeat TEXT NOT NULL DEFAULT ''"]}
 MAX_FACTS = 60
 _MARKS = re.compile(r"(\*\*|__|`)(?=\S)(.+?)(?<=\S)\1|(?<![\w*])([*_])(?=\S)([^*_\n]+?)(?<=\S)\3(?![\w*])")
@@ -344,9 +344,11 @@ class Store:
         return out
 
     # memory: short facts about the user, shown to the model in the system prompt
-    def add_fact(self, text: str, force: bool = False) -> int:
+    def add_fact(self, text: str, force: bool = False, src: str = "") -> int:
         """The new fact's id; 0 if it is already there; -1 if memory is full (nothing old is dropped behind the
-        user's back: they choose what to forget). force: the user added it by hand, so it goes in anyway."""
+        user's back: they choose what to forget). force: the user added it by hand, so it goes in anyway.
+        src: where it came from — "you" (typed in Settings), "chat:<chat uid>" (the model saved it in that chat),
+        "auto:<chat uid>" (memory that updates itself noticed it there); "" = not known (older facts)."""
         text = plain_fact(text)
         if not text:
             return 0
@@ -356,11 +358,23 @@ class Store:
             if not force and self._db.execute("SELECT COUNT(*) FROM facts").fetchone()[0] >= MAX_FACTS:
                 return -1
             self.changes += 1
-            return self._db.execute("INSERT INTO facts(uid, text, at) VALUES (?,?,?)", (new_uid(), text, time.time())).lastrowid
+            return self._db.execute("INSERT INTO facts(uid, text, at, src) VALUES (?,?,?,?)",
+                                    (new_uid(), text, time.time(), str(src or "")[:60])).lastrowid
 
     def facts(self) -> list[dict]:
         """Shown and sent without Markdown marks (facts saved before 1.1.4 may have them; the saved text stays)."""
-        return [{**f, "text": plain_fact(f["text"]) or f["text"]} for f in self._q("SELECT id, text, at FROM facts ORDER BY id")]
+        rows = self._q("SELECT f.id, f.text, f.at, f.src, t.id AS chat, t.title AS chat_title FROM facts f "
+                       "LEFT JOIN threads t ON t.uid = substr(f.src, instr(f.src, ':') + 1) AND instr(f.src, ':') > 0 "
+                       "ORDER BY f.id")
+        return [{**f, "text": plain_fact(f["text"]) or f["text"], "chat": f["chat"] or 0, "chat_title": f["chat_title"] or ""}
+                for f in rows]
+
+    def thread_uid(self, tid: int) -> str:
+        """A chat's uid (the same on every synced computer); "" for none or a private chat."""
+        if tid <= 0:
+            return ""
+        r = self._q("SELECT uid FROM threads WHERE id=?", (int(tid),))
+        return r[0]["uid"] or "" if r else ""
 
     def delete_fact(self, fid: int) -> None:
         with self._lock, self._db:
@@ -505,7 +519,8 @@ class Store:
                 "messages": {r["uid"]: {"thread": tuid[r["thread"]], "role": r["role"], "content": r["content"],
                                         "model": r["model"], "at": r["at"]}
                              for r in q("SELECT uid, thread, role, content, model, at FROM messages") if r["thread"] in tuid},
-                "facts": {r["uid"]: {"text": r["text"], "at": r["at"]} for r in q("SELECT uid, text, at FROM facts")},
+                "facts": {r["uid"]: {"text": r["text"], "at": r["at"], "src": r["src"]}
+                          for r in q("SELECT uid, text, at, src FROM facts")},
                 "reminders": {r["uid"]: {"text": r["text"], "due": r["due"], "done": r["done"], "created": r["created"],
                                          "changed": r["changed"], "repeat": r["repeat"]}
                               for r in q("SELECT uid, text, due, done, created, changed, repeat FROM reminders")},
@@ -575,7 +590,8 @@ class Store:
             have = {r[0] for r in db.execute("SELECT uid FROM facts")}
             for uid, f in snap.get("facts", {}).items():
                 if uid not in have and uid not in gone:
-                    db.execute("INSERT INTO facts(uid, text, at) VALUES (?,?,?)", (uid, f["text"], f["at"]))
+                    db.execute("INSERT INTO facts(uid, text, at, src) VALUES (?,?,?,?)",
+                               (uid, f["text"], f["at"], str(f.get("src") or "")[:60]))
                     n += 1
             have = {r[0] for r in db.execute("SELECT uid FROM reminders")}
             for uid, r in snap.get("reminders", {}).items():
@@ -662,7 +678,8 @@ class Store:
                 text = str(f.get("text") or "").strip()
                 if not text or alias(uid) in have or text.casefold() in texts:
                     continue
-                db.execute("INSERT INTO facts(uid, text, at) VALUES (?,?,?)", (alias(uid), text, f.get("at") or now))
+                db.execute("INSERT INTO facts(uid, text, at, src) VALUES (?,?,?,?)",
+                           (alias(uid), text, f.get("at") or now, str(f.get("src") or "")[:60]))
                 texts.add(text.casefold())
                 out["facts"] += 1
             have = {r[0] for r in db.execute("SELECT uid FROM reminders")}

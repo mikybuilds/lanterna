@@ -11,8 +11,10 @@ import datetime as dt
 import re
 
 EVERY = ("day", "weekday", "week", "hour")
+ONCE = "once"                      # "check it in two hours and write to me": one run, then it goes (agent.py)
 MAX_TASKS = 10
 LATE_LIMIT = 6 * 3600              # a run missed by more than this (PC off) is skipped, not done late
+ONCE_LATE = 3 * 86400              # …but what the user asked for once is still done late, within 3 days
 SKIP = "SKIP"
 SAFE_TOOLS = ("weather", "web_search", "read_page", "calculate", "date_calc")
 _TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
@@ -49,6 +51,9 @@ def describe(task: dict, t) -> str:
     """"Every day at 08:00" in the app's language (t = a translate function with the language bound)."""
     at = clean_time(task.get("at", ""))
     every = task.get("every", "day")
+    if every == ONCE:
+        return t("Once, {date} at {time}", date=dt.datetime.fromtimestamp(task.get("next") or 0).strftime("%d.%m"),
+                 time=at)
     if every == "hour":
         return t("Every hour at :{mm}", mm=at[3:])
     if every == "weekday":
@@ -61,6 +66,9 @@ def describe(task: dict, t) -> str:
 TASK_SYSTEM = ("Lanterna is now doing a regular task the user scheduled earlier; the user is not in the chat. "
                "Do the task now, using tools if needed (for weather use the weather tool), and write the result "
                "briefly: 1-5 sentences, the user's language, no questions back, no offers of more help.")
+LATER_SYSTEM = ("Lanterna is now doing what the user asked for earlier in this chat to be done later and told to them; "
+                "the user is not in the chat. Do it now, using tools if needed, and write the result to the user "
+                "briefly: 1-5 sentences, their language, no questions back.")
 
 
 def prompt(task: dict, now: dt.datetime) -> str:
@@ -106,6 +114,25 @@ def add(store, what: str, every: str, at: str, day: int, only_if: str, now: dt.d
     when = next_run(every, at, day, now)
     return store.add_task(what, every, at, day, " ".join(str(only_if or "").split())[:200], when.timestamp(),
                           " ".join(str(name or "").split())[:60]), when
+
+
+def add_once(store, what: str, when: dt.datetime, only_if: str, now: dt.datetime, name: str = "",
+             thread: int = 0) -> int:
+    """"Write to me later": a task done once at `when`, its result goes to the chat it was asked in."""
+    what = " ".join(str(what or "").split())[:300]
+    if not what:
+        raise ValueError("say what to do later")
+    if when <= now:
+        raise ValueError(f"{when:%Y-%m-%d %H:%M} is in the past (now is {now:%Y-%m-%d %H:%M})")
+    if when - now > dt.timedelta(days=366):
+        raise ValueError("at most a year ahead")
+    if len(store.tasks()) >= MAX_TASKS:
+        raise ValueError(f"there are already {MAX_TASKS} tasks; one has to go first")
+    tid = store.add_task(what, ONCE, when.strftime("%H:%M"), 0, " ".join(str(only_if or "").split())[:200],
+                         when.timestamp(), " ".join(str(name or "").split())[:60])
+    if thread and thread > 0:
+        store.update_task(tid, thread=int(thread))
+    return tid
 
 
 def safe_toolbox(store, lang):

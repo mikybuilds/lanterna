@@ -591,6 +591,7 @@ class Toolbox:
         self.focus = ""                              # the question being answered: read_page keeps the parts that fit it
         self.page_limit = PAGE_LIMIT                 # page characters for the current model (set by the chat)
         self.after: Callable[[str], str] | None = None   # looks at each tool's answer (changes done on their own)
+        self.thread: Callable[[], int] = lambda: 0      # the chat being answered (memory notes where a fact came from)
 
     @property
     def tools(self) -> dict[str, Tool]:
@@ -623,17 +624,28 @@ class Toolbox:
             return f"Error: {e.__class__.__name__}: {e}"
 
     # memory --------------------------------------------------------------------------------
-    def _remember(self, fact: str) -> str:
+    def _remember(self, fact: str, replaces: str = "") -> str:
         fact = " ".join(str(fact).split())[:300]
         if not fact:
             return "Error: empty fact."
-        got = self.store.add_fact(fact)
+        old = " ".join(str(replaces or "").split()).casefold()
+        gone = ""
+        if old:                                                  # a correction: the old fact goes, if it is clear which
+            hits = [f for f in self.store.facts() if old in f["text"].casefold()]
+            if len(hits) > 1:
+                return "Error: `replaces` matches several facts: " + "; ".join(f["text"] for f in hits[:5]) + \
+                    ". Give the whole old fact."
+            if hits:
+                self.store.delete_fact(hits[0]["id"])
+                gone = f" (instead of: {hits[0]['text']})"
+        uid = self.store.thread_uid(self.thread() or 0) if hasattr(self.store, "thread_uid") else ""
+        got = self.store.add_fact(fact, src=f"chat:{uid}" if uid else "chat")
         if got == 0:
             return f"Already in memory: {fact}"
         if got < 0:
             return ("Memory is full, so nothing was saved. Tell the user, and ask which old things to forget "
                     "(they can also remove them in Settings → Memory).")
-        return f"Saved to memory: {fact}"
+        return f"Saved to memory: {fact}{gone}"
 
     def _forget(self, fact: str) -> str:
         n = self.store.forget_facts(str(fact))
@@ -776,7 +788,9 @@ class Toolbox:
                  _obj({"fact": {**s, "description": "short fact in the language the user writes in, starting with the "
                                                     "verb, with no subject or pronoun (not 'They…' or 'The user…'), plain "
                                                     "text without Markdown, e.g. 'Is allergic to peanuts', 'Studies at ITI "
-                                                    "in Ferrara', in Ukrainian 'Любить підліткові фільми'"}},
+                                                    "in Ferrara', in Ukrainian 'Любить підліткові фільми'"},
+                       "replaces": {**s, "description": "when this corrects or updates a fact already in memory (a new "
+                                                        "city, job, age): that old fact, word for word; it is removed"}},
                       ["fact"]),
                  self._remember, "🧠"),
             Tool("forget", "Remove facts from memory that contain this text.", _obj({"fact": s}, ["fact"]),
@@ -786,7 +800,7 @@ class Toolbox:
                  "hour to call mum' → text='Call mum', in_minutes=30; 'tomorrow at 8 the bus' → text='Bus', "
                  "at='<tomorrow's date> 08:00'; 'remind me every day at 9 to take my pills' → text='Take the pills', "
                  "at='<the next 09:00>', repeat='day'. repeat: day | weekday (Mon-Fri) | week | month; leave it out "
-                 "for once.",
+                 "for once. Only fixed words: to look something up later and write the result, use write_later.",
                  _obj({"text": s, "at": s, "in_minutes": {"type": "number"},
                        "repeat": {"type": "string", "enum": ["day", "weekday", "week", "month"]}}, ["text"]),
                  self._set_reminder, "⏰"),
@@ -797,7 +811,7 @@ class Toolbox:
                  "today in Kyiv', every='day', at='08:00'; 'tell me in the evening if it will rain tomorrow' → "
                  "what='Check tomorrow's weather in Kyiv', every='day', at='19:00', only_if='it will rain tomorrow'; "
                  "'every Monday at 9 give me 3 tech news' → every='week', day=0, at='09:00'. For a one-time thing "
-                 "use set_reminder instead, and for the same fixed words each time ('every day at 9 remind me to take "
+                 "use write_later (or set_reminder for fixed words), and for the same fixed words each time ('every day at 9 remind me to take "
                  "my pills') use set_reminder with repeat: it needs no model. Put the city or details the task needs "
                  "into `what`. `name` is the task's short title for the user's lists and morning summary: 2-5 "
                  "words in the user's language, like a calendar entry, without the user's name ('Free game in Epic', "

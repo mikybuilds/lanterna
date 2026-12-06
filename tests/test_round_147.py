@@ -182,10 +182,10 @@ def _ui(name):
 
 def test_the_window_draws_the_figure_live_and_in_an_opened_chat():
     js = _ui("app.js")
-    assert "function addBot(text, model, sent, second = false, sources = null, disk = null, morning = null)" in js
+    assert "function addBot(text, model, sent, second = false, sources = null, disk = null, morning = null, own = null)" in js
     assert "${diskFig(disk)}" in js                                        # above the words of the reply
     assert 'if (p.disk && !bot.querySelector(".dfig"))' in js              # live: once, as soon as it is counted
-    assert "m.sources, m.disk, m.morning)" in js                                      # an opened chat draws it again
+    assert "m.sources, m.disk, m.morning, m.own)" in js                                      # an opened chat draws it again
 
 
 def test_the_new_words_are_in_every_language():

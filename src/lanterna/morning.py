@@ -85,7 +85,7 @@ def card(store, name: str, city: str, lang: str, now: dt.datetime, weather=weath
     end = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time()).timestamp()
     items = [{"due": r["due"], "text": r["text"], "kind": "reminder", "repeat": bool(r.get("repeat"))}
              for r in store.reminders() if r["due"] < end]
-    items += [{"due": x["next"], "text": title(x), "kind": "task", "repeat": True}
+    items += [{"due": x["next"], "text": title(x), "kind": "task", "repeat": x.get("every") != "once"}
               for x in store.tasks() if not x["paused"] and x["next"] < end]
     items.sort(key=lambda x: x["due"])
     out["items"] = [{"at": dt.datetime.fromtimestamp(x.pop("due")).strftime("%H:%M"), **x} for x in items[:MAX_ITEMS]]
@@ -106,7 +106,7 @@ def text(c: dict, lang: str) -> str:
                      rain=w["rain"] if w["rain"] is not None else "?"))
     if c["items"]:
         lines.append(tr("Today:"))
-        lines += [f"• {x['at']} {'🔁 ' if x['kind'] == 'task' else ''}{x['text']}" for x in c["items"]]
+        lines += [f"• {x['at']} {'🔁 ' if x['kind'] == 'task' and x.get('repeat', True) else ''}{x['text']}" for x in c["items"]]
         if c.get("more"):
             lines.append(f"• … +{c['more']}")
     else:

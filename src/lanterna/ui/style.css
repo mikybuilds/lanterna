@@ -803,6 +803,15 @@ body.quick .under { display: flex; }
 .toast.out { opacity: 0; transform: translateY(-4px); }
 .morning-set { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0 0 30px; }
 .morning-set #morning-at { width: 120px; } .morning-set #morning-city { flex: 1; min-width: 160px; }
+.agent-set { display: grid; gap: 8px; margin: 8px 0 0 30px; }
+.agent-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.agent-row > span:first-child { color: var(--muted); }
+.agent-row select.field { width: 250px; } .agent-row #agent-cap { width: 80px; }
+.agent-quiet { display: flex; align-items: center; gap: 6px; } .agent-quiet .field { width: 110px; }
+.agent-set .check { margin: 4px 0 0 -30px; }
+.agent-try { display: flex; align-items: center; gap: 10px; }
+.fact-meta { display: block; margin-top: 2px; font-size: 12px; color: var(--faint); }
+.fact-meta .link { cursor: pointer; }
 
 /* ---------------------------------------------------------------- local models */
 .local-card { text-align: left; cursor: default; display: block; }
@@ -1007,6 +1016,11 @@ details.srcs-s li { margin: 3px 0; overflow-wrap: anywhere; }
 .msg.bot.second .body { border-left: 2px solid var(--line-2); padding-left: 16px; }
 .second-tag { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font: 500 11px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
 .second-tag svg { width: 14px; height: 14px; }
+.own-tag { flex-wrap: wrap; }
+.own-less { margin-left: auto; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: var(--r2); background: none;
+  font: inherit; letter-spacing: inherit; text-transform: inherit; color: var(--faint); cursor: pointer; }
+.own-less:hover, .own-less:focus-visible { color: var(--text); border-color: var(--text); }
+.own-less-done { margin-left: auto; text-transform: none; letter-spacing: 0; font-family: var(--sans, inherit); }
 
 /* the role of a chat: a chip next to the folder */
 .role-btn .role-ic { display: grid; place-items: center; }

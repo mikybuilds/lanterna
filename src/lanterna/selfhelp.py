@@ -24,7 +24,7 @@ TOPIC = "lanterna: what it is, where it runs, installing, updating, Settings; ch
 # Settings, tab by tab, as the window shows them (ui/app.js SET_TABS; a test keeps the two the same)
 SETTINGS = (("General", ("Language", "Text size", "Theme", "Name", "Mode", "Local models", "Updates")),
             ("Models", ("Services", "Limits", "Free models right now")),
-            ("Memory", ("Memory", "Reminders", "Regular tasks")),
+            ("Memory", ("Memory", "Reminders", "Lanterna writes first", "Regular tasks")),
             ("Chats", ("Working folder", "Chats", "Instructions and roles", "Backups")),
             ("Voice", ("Voice input", "Reading aloud")),
             ("Computer", ("Always at hand", "Computer", "MCP servers", "Connectors")),
@@ -67,6 +67,9 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         "local models through Ollama. It remembers facts and chats, sets reminders, searches the web, works with "
         "files and photos, helps with this computer (folders, programs, safe settings), and works in Chrome with "
         "an extension of its own (lanterna_help, topic chrome).",
+        "- It writes first (on its own): what was asked for later, an answer finished after the limits return, and "
+        "a word once or twice a day if plans, chats or mail need it; at most 8 a day, none at night "
+        f"({q('Lanterna writes first')} in {q('Memory')}).",
         "- Where it runs: Windows 10 and 11 (a window, with the tray and a quick window) and Linux (a full-screen "
         "app in the terminal; its own window is optional). macOS isn't tested yet, and there is no app for phones. "
         "Chats, settings and keys can go to the user's other computers through their Google Drive "
@@ -85,20 +88,16 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         f"suggests the ones that fit this computer, and {q('More models from Hugging Face')} lists any GGUF model "
         "people use now, as on huggingface.co, with a search, each file's size and whether it runs here; Ollama "
         "downloads the chosen file. In the terminal: `lanterna local search <words>`.",
-        f"- Folders for chats: in the list on the left, {q('Move to folder')} in a chat's ⋯ menu (or drag the chat "
-        f"onto a folder); {q('New folder')} is the + next to {q('Folders')}. Deleting a folder keeps its chats. "
-        "Folders go to the user's other computers with the chats. In the terminal: the same command in the menu "
-        "(Ctrl+P).",
+        f"- Folders for chats: {q('Move to folder')} in a chat's ⋯ menu (or drag it onto a folder); {q('New folder')} "
+        f"is the + next to {q('Folders')}. Deleting a folder keeps its chats. Terminal: the menu (Ctrl+P).",
         f"- How long it thinks: the {q('Thinking')} button under the message box, for one chat: {q('Quick')} "
         f"answers at once and briefly, {q('Medium')} is as usual, {q('Long thinking')} thinks longer and checks itself, for "
         "hard tasks (slower). In the terminal: F5.",
         f"- Roles and the user's own helpers: the {q('Role')} button under the message box gives one chat a role: "
-        f"{q('Tutor')}, {q('Translator')}, {q('Proofreader')} or one of the user's own helpers. {q('New helper')} at "
-        "the bottom of that list makes one: a name, an icon, instructions (who it is and how it answers, up to 1500 "
-        "characters) and up to 3 example questions, which a new chat with it shows as buttons. Helpers are changed "
-        f"or deleted there or in {q('Settings')} → {q('Chats')} → {q('My helpers')}, and they go to the user's other "
-        "computers with sync. In the terminal: F6 (a list), and `lanterna ask --role <its name>`. A role described "
-        "in a chat becomes a helper by itself.",
+        f"{q('Tutor')}, {q('Translator')}, {q('Proofreader')} or a helper of the user's. {q('New helper')} at the "
+        "end of that list makes one (name, icon, instructions up to 1500 characters, 3 example questions); change "
+        f"them there or in {q('Settings')} → {q('Chats')} → {q('My helpers')}. Terminal: F6, `lanterna ask --role "
+        "<name>`. A role described in a chat becomes a helper by itself.",
         f"- This computer: {here}.",
         f"- {q('Settings')}, tab by tab: {settings_map(lang)}.",
     ])

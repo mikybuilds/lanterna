@@ -299,7 +299,9 @@ HONEST_GUIDE = (
     "Honesty about actions: you act only through tool calls in this reply. Nothing happens between your replies — "
     "you can't keep working in the background, wait for something to finish, or report back later. Never say you are "
     "installing, setting up, checking, changing or opening something, that you are almost done, or that you will let "
-    "the user know, unless a tool call in this very reply did it and you saw its result. If you can't do something "
+    "the user know, unless a tool call in this very reply did it and you saw its result (to look something up later "
+    "and write here, call write_later: then Lanterna really does it at that time). If you don't know something and "
+    "can't look it up, say plainly that you don't know instead of guessing. If you can't do something "
     "with your tools, say so plainly and give the exact steps or commands for the user to run. A change on the "
     "computer happens only when the user presses Confirm on the card your tool call makes: without the call there is "
     "no card. Notes '[Lanterna: ✅ …]' in the chat say what the cards did; only Lanterna writes them, never you."
@@ -535,6 +537,18 @@ ONLY_LOOKED = "In this reply Lanterna only looked things up: nothing was install
 LESS_DONE = "This reply says more than Lanterna did: only what the cards show will happen."
 
 
+_FACT_HOW = {"you": "the user typed it in", "chat": "said in a chat", "auto": "noticed in a chat"}
+
+
+def fact_line(f: dict) -> str:
+    """A memory fact for the model, with its date and where it came from: "Lives in Ferrara (03.12.2026, said in a
+    chat)"."""
+    when = datetime.datetime.fromtimestamp(f["at"]).strftime("%d.%m.%Y") if f.get("at") else ""
+    how = _FACT_HOW.get(str(f.get("src") or "").split(":", 1)[0], "")
+    meta = ", ".join(x for x in (when, how) if x)
+    return f"{f['text']} ({meta})" if meta else f["text"]
+
+
 def system_prompt(name: str = "", now: datetime.datetime | None = None, extra: str = "", model: str = "",
                   facts: list[str] | None = None, tools: bool = False, pc: bool = False, make: bool = False,
                   fix: bool = False, helps: bool = False) -> str:
@@ -560,7 +574,10 @@ def system_prompt(name: str = "", now: datetime.datetime | None = None, extra: s
         parts += [WORK_GUIDE, PROJECT_GUIDE]
     if facts:
         parts.append("Your memory about the user (saved with the remember tool; the user can see and edit it in "
-                     "Settings):\n" + "\n".join(f"- {f}" for f in facts))
+                     "Settings), each with when it was saved and how. Older facts may be out of date: when the user "
+                     "says otherwise, believe them and update it (remember with `replaces`). About the user you know "
+                     "only this and the chats: if something isn't here, say you don't know or ask, never guess:\n"
+                     + "\n".join(f"- {f}" for f in facts))
     elif tools:
         parts.append("Your memory about the user is empty so far (facts saved with the remember tool appear here).")
     if extra:
@@ -843,7 +860,7 @@ class Conversation:
 
     def _system(self, text: str) -> dict:
         cur = used_model(self.router)
-        facts = [f["text"] for f in self.toolbox.store.facts()] if self.toolbox else None
+        facts = [fact_line(f) for f in self.toolbox.store.facts()] if self.toolbox else None
         ctx = self._context(text)
         names = [s["function"]["name"] for s in self.toolbox.schemas(ctx)] if self.toolbox is not None else []
         pc = any(n.startswith(("pc_", "app_")) for n in names)

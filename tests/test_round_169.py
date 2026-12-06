@@ -90,8 +90,8 @@ def test_todays_card_takes_the_place_of_yesterdays_but_never_of_a_talk(tmp_path,
 
 def test_the_window_draws_the_card_and_names_no_model_on_top():
     js = (UI / "app.js").read_text(encoding="utf-8")
-    assert "function morningCard(d)" in js and "m.morning)" in js
-    assert 'items.every(m => m.role === "assistant" && m.morning && m.morning.items)' in js
+    assert "function morningCard(d)" in js and "m.morning, m.own)" in js
+    assert 'items.every(m => m.role === "assistant" && (m.morning && m.morning.items || m.own && m.own.kind))' in js
     assert "api.morning_card()" in js and "toast(await api.morning_preview()" not in js
     from lanterna import gui
     assert "morning_card" in gui.METHODS
