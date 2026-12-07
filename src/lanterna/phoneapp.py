@@ -49,6 +49,7 @@ DOWNLOAD_PAGE = "https://github.com/cloudflare/cloudflared/releases/latest"   # 
 # the app's own files on a fixed page (tools/phone_app_site.py puts them there), so the address to open on the
 # phone stays the same; only the app's files are there: it finds this computer by the code, through ntfy
 SITE = "https://mikybuilds.github.io/lanterna/app-test/"
+RETRY_S = (5, 15, 30, 60, 120, 300)        # ntfy.sh is sometimes slow or away a moment: the address is said again
 REPOST_S = 6 * 3600                        # ntfy.sh keeps a message 12 hours: the address is said again before that
 MAX_BODY = 64_000
 MAX_DEVICES = 10
@@ -236,9 +237,16 @@ class PhoneApp:
 
     def link(self, code: str) -> str:
         """What the QR code on the screen opens: the app with the code after #, so the phone pairs by itself (the
-        part after # never goes to the page's server). Only while a code waits and the tunnel is up."""
-        url = SITE or (self.tunnel.url if self.tunnel else "")
-        return f"{url}#{code[:5]}-{code[5:]}" if code and url and self.tunnel and self.tunnel.url else ""
+        part after # never goes to the page's server). From the fixed page it also carries the tunnel's name, so the
+        phone reaches this computer at once, without ntfy. Only while a code waits and the tunnel is up."""
+        tunnel = self.tunnel.url if self.tunnel else ""
+        if not (code and tunnel):
+            return ""
+        code = f"{code[:5]}-{code[5:]}"
+        if not SITE:
+            return f"{tunnel}#{code}"
+        name = tunnel.split("//", 1)[1].split(".", 1)[0]
+        return f"{SITE}#{code}&t={name}"
 
     def _qr(self, link: str) -> list[str]:
         if not link:
@@ -321,7 +329,7 @@ class PhoneApp:
     def _new_code(self) -> None:
         self.code, self.until, self.wrong = _alphabet_code(), time.time() + PAIR_S, 0
         if self.tunnel and self.tunnel.url:
-            self._say(pair_topic(self.code), self.tunnel.url)
+            self._tell(self.code, self.tunnel.url)
 
     def send_link(self) -> dict:
         """The address to open on the phone, through Telegram or ntfy when one of them is on (the code isn't sent:
@@ -343,9 +351,30 @@ class PhoneApp:
     # ---------------------------------------------------------------- where the phone finds this computer
     def _on_url(self, url: str) -> None:
         self._posted = time.time()
-        self._say(self.topic(), url)
+        self._tell("", url)
         if self.code and time.time() < self.until:
-            self._say(pair_topic(self.code), url)
+            self._tell(self.code, url)
+
+    def _tell(self, code: str, url: str) -> None:
+        """Says the address in ntfy: in the app's own topic (code "") for the paired phones, or in a code's topic for
+        the phone pairing with it. When the server doesn't take it, it is said again a little later, while that
+        address (and that code) still stand."""
+        def topic() -> str:
+            if not code:
+                return self.topic()
+            return pair_topic(code) if code == self.code and time.time() < self.until else ""
+
+        def still() -> bool:
+            return bool(self.srv and self.tunnel and self.tunnel.url == url and topic())
+        if not topic() or self._say(topic(), url):
+            return
+
+        def again() -> None:
+            for wait in RETRY_S:
+                time.sleep(wait)
+                if not still() or self._say(topic(), url):
+                    return
+        threading.Thread(target=again, daemon=True, name="phone-app-retry").start()
 
     def _keep_saying(self) -> None:
         if self._timer and self._timer.is_alive():
@@ -357,7 +386,7 @@ class PhoneApp:
                 t = self.tunnel
                 if t and t.url and time.time() - self._posted > REPOST_S:
                     self._posted = time.time()
-                    self._say(self.topic(), t.url)
+                    self._tell("", t.url)
         self._timer = threading.Thread(target=loop, daemon=True, name="phone-app-address")
         self._timer.start()
 

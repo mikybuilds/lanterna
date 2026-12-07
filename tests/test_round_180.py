@@ -136,7 +136,7 @@ def test_the_window_shows_a_code_only_while_one_waits(pa):  # noqa: F811
     st = _on(api)
     code = st["code"]
     link = api.phone_app.link(code.replace("-", ""))
-    assert link == f"{phoneapp.SITE}#{code}"
+    assert link == f"{phoneapp.SITE}#{code}&t=brave-lantern-words-here"       # the tunnel's name: no ntfy needed
     assert st["qr"] == qr.rows(link) and read([[c == "1" for c in r] for r in st["qr"]]) == link
     api.phone_app.code = ""
     assert api.phone_app.status()["qr"] == []
@@ -156,6 +156,7 @@ def test_the_phone_pairs_from_the_link_and_forgets_the_code():
     js = (ROOT / "src/lanterna/phone_app/app.js").read_text("utf-8")
     assert "location.hash.slice(1)" in js
     assert 'history.replaceState(null, "", location.pathname + location.search)' in js
+    assert "/^[a-z0-9-]{1,63}$/.test(name)" in js and '"https:" + "//" + name + ".trycloudflare.com"' in js
     i = js.index("async function start()")
     assert "cleanCode(linkCode)" in js[i:i + 400] and "pair(code)" in js[i:i + 400]
 

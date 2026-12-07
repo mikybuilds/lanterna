@@ -13,9 +13,15 @@ let STR = {}, lang = S.lang || (navigator.language || "en").slice(0, 2).toLowerC
 let current = { tid: 0, sid: "", title: "" };
 // the QR code on the computer opens the app with the code after # (that part never reaches the page's server);
 // it is taken off the address at once, so it isn't kept in the history or on the home screen
-let linkCode = "";
+// From the fixed page the link also names the computer's tunnel (&t=), so the phone reaches it without ntfy.
+let linkCode = "", linkTunnel = "";
 if (location.hash) {
-  try { linkCode = decodeURIComponent(location.hash.slice(1)); } catch { /* not a code */ }
+  try {
+    const [code, ...rest] = decodeURIComponent(location.hash.slice(1)).split("&");
+    const name = new URLSearchParams(rest.join("&")).get("t") || "";
+    linkCode = code;
+    if (/^[a-z0-9-]{1,63}$/.test(name)) linkTunnel = "https:" + "//" + name + ".trycloudflare.com";   // (split: not an address in the sources)
+  } catch { /* not a code */ }
   history.replaceState(null, "", location.pathname + location.search);
 }
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -50,6 +56,15 @@ async function ping(base) {
     const r = await fetch(base + "/api/ping", { cache: "no-store", signal: timeout(6000) });
     return r.ok && (await r.json()).lanterna === 1;
   } catch { return false; }
+}
+
+// a tunnel just made can take a few seconds before its name is known everywhere
+async function pingSoon(base) {
+  for (let i = 0; i < 3; i++) {
+    if (await ping(base)) return true;
+    if (i < 2) await sleep(2500);
+  }
+  return false;
 }
 
 async function fromNtfy(server, topic) {
@@ -135,9 +150,10 @@ async function pair(typed) {
   btn.disabled = true; err.textContent = ""; btn.textContent = t("Looking for your computer…");
   try {
     let base = location.protocol !== "file:" && await ping(location.origin) ? location.origin : "";
+    if (!base && linkTunnel && await pingSoon(linkTunnel)) base = linkTunnel;
     if (!base) {
       const url = await fromNtfy(NTFY, await pairTopic(code));
-      base = url && await ping(url) ? url : "";
+      base = url && await pingSoon(url) ? url : "";
     }
     if (!base) { err.textContent = t("Can't find your computer. Is it on, with Lanterna running and the phone app turned on?"); return; }
     const r = await fetch(base + "/api/pair", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
