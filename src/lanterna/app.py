@@ -162,7 +162,8 @@ def _counted(st: _Stream, now: float | None = None) -> str:
 def _history(msgs: list[dict]) -> list[dict]:
     """The saved chat as Conversation gets it. A card's line (✅ / ✖ / ⚠️, written by Lanterna, not by a model) is
     marked as a note: the model gets it as Lanterna's words, never as its own answer."""
-    return [{"role": m["role"], "content": m["content"], **({"note": True} if is_card_note(m) else {})} for m in msgs]
+    return [{"role": m["role"], "content": m["content"], **({"note": True} if is_card_note(m) else {}),
+             **({"at": m["at"]} if m.get("at") and m["role"] == "user" else {})} for m in msgs]
 
 
 class Api:
@@ -1447,6 +1448,88 @@ class Api:
         self.store.pin(int(tid), bool(on))
         return True
 
+    # ---------------------------------------------------------------- a chat's pinned notes and files
+    # The model sees them with every message and keeps them up to date (chat_notes, pinned_file); the user sees and
+    # edits them in the chat's Pinned panel, on the PC and on the phone. Synced like the chat's name.
+    def pins(self, tid) -> dict:
+        from .store import MAX_NOTES, MAX_PIN_FILES, MAX_PIN_TEXT
+        tid = int(tid or 0)
+        d = self.store.pins(tid) if tid and self.store.thread(tid) else {"notes": "", "files": []}
+        return {**d, "limits": {"notes": MAX_NOTES, "files": MAX_PIN_FILES, "text": MAX_PIN_TEXT}}
+
+    def _pins_of(self, tid) -> tuple[int, dict | None]:
+        tid = int(tid or 0)
+        return tid, (self.store.pins(tid) if tid and self.store.thread(tid) else None)
+
+    def save_pin_notes(self, tid, notes: str = "") -> dict:
+        from .store import MAX_NOTES
+        tid, d = self._pins_of(tid)
+        if d is None:
+            return {"ok": False, "error": "no_chat"}
+        notes = str(notes or "")
+        if len(notes.strip()) > MAX_NOTES:
+            return {"ok": False, "error": "too_long", "limit": MAX_NOTES}
+        d["notes"] = notes
+        return {"ok": True, **self.store.set_pins(tid, d)}
+
+    def save_pin_file(self, tid, name: str = "", text: str = "", old: str = "") -> dict:
+        """Saves a pinned file: a new one (old = ""), or the one called `old` (a new name renames it)."""
+        from .store import MAX_PIN_FILES, MAX_PIN_TEXT, pin_name
+        tid, d = self._pins_of(tid)
+        if d is None:
+            return {"ok": False, "error": "no_chat"}
+        name, old, text = pin_name(name), pin_name(old), str(text or "")
+        if not name:
+            return {"ok": False, "error": "no_name"}
+        if len(text) > MAX_PIN_TEXT:
+            return {"ok": False, "error": "too_long", "limit": MAX_PIN_TEXT}
+        f = next((x for x in d["files"] if old and x["name"].casefold() == old.casefold()), None)
+        if any(x is not f and x["name"].casefold() == name.casefold() for x in d["files"]):
+            return {"ok": False, "error": "exists"}
+        if f is None:
+            if old:
+                return {"ok": False, "error": "missing"}
+            if len(d["files"]) >= MAX_PIN_FILES:
+                return {"ok": False, "error": "too_many", "limit": MAX_PIN_FILES}
+            f = {}
+            d["files"].append(f)
+        f.update(name=name, text=text, at=time.time())
+        return {"ok": True, **self.store.set_pins(tid, d)}
+
+    def delete_pin_file(self, tid, name: str = "") -> dict:
+        tid, d = self._pins_of(tid)
+        if d is None:
+            return {"ok": False, "error": "no_chat"}
+        left = [x for x in d["files"] if x["name"].casefold() != str(name or "").strip().casefold()]
+        if len(left) == len(d["files"]):
+            return {"ok": False, "error": "missing"}
+        d["files"] = left
+        return {"ok": True, **self.store.set_pins(tid, d)}
+
+    def add_pin_file(self, tid, file: dict | None = None) -> dict:
+        """Pins a file the user picked (a text file, a document or a PDF with text: its text is kept)."""
+        from pathlib import Path as _P
+        from .files import doc_text, read_upload
+        from .store import MAX_PIN_TEXT
+        try:
+            name, data = read_upload(file or {})
+            if len(data) > 20 * 1024 * 1024:
+                return {"ok": False, "error": "too_big"}
+            ext = _P(name).suffix.lower()
+            if ext in (".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".odt", ".ods", ".odp", ".epub"):
+                text = doc_text(name, data)
+            elif b"\x00" in data[:4096]:
+                return {"ok": False, "error": "not_text"}
+            else:
+                text = data.decode("utf-8-sig", errors="replace")
+        except FileError:
+            return {"ok": False, "error": "not_text"}
+        if not text.strip():
+            return {"ok": False, "error": "not_text"}
+        cut = len(text) > MAX_PIN_TEXT
+        out = self.save_pin_file(tid, _P(name).stem or name, text[:MAX_PIN_TEXT])
+        return {**out, "cut": cut} if out.get("ok") else out
+
     def wait_title(self, tid: int, timeout: float = 10) -> str:
         """After the first answer: waits (a few seconds at most) for the model-written chat name, then returns
         the chat's title. The window and the terminal call it so the list shows the new name."""
@@ -2656,7 +2739,8 @@ class Api:
                                 if self._browser_tools() else "",
                                 context_note="(browser)" if st.panel else "",
                                 depth=self.settings.chat_depths.get(str(tid), ""),
-                                code_note=self._code_note(tid) if not st.second else "")
+                                code_note=self._code_note(tid) if not st.second else "",
+                                pins=None if st.second else self.store.pins(tid))
             gen = conv.ask(text, images or None)
             for p in gen:
                 if st.stop.is_set():

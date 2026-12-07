@@ -5,6 +5,7 @@ sync (sync.py). Deleted things leave a small note in `deleted` so they don't com
 """
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import threading
@@ -38,11 +39,50 @@ _ADDED = {"threads": ["uid TEXT", "title_at REAL NOT NULL DEFAULT 0", "summary T
                       "summary_upto INTEGER NOT NULL DEFAULT 0", "pinned INTEGER NOT NULL DEFAULT 0",
                       "pinned_at REAL NOT NULL DEFAULT 0", "plan TEXT NOT NULL DEFAULT ''",
                       "folder TEXT NOT NULL DEFAULT ''", "folder_at REAL NOT NULL DEFAULT 0",
-                      "role TEXT NOT NULL DEFAULT ''", "role_at REAL NOT NULL DEFAULT 0"], "messages": ["uid TEXT", "sent TEXT NOT NULL DEFAULT ''",
+                      "role TEXT NOT NULL DEFAULT ''", "role_at REAL NOT NULL DEFAULT 0",
+                      "pins TEXT NOT NULL DEFAULT ''", "pins_at REAL NOT NULL DEFAULT 0"], "messages": ["uid TEXT", "sent TEXT NOT NULL DEFAULT ''",
                                                                  "sources TEXT NOT NULL DEFAULT ''"],
           "facts": ["uid TEXT", "src TEXT NOT NULL DEFAULT ''"], "reminders": ["uid TEXT", "changed REAL NOT NULL DEFAULT 0",
                                                    "repeat TEXT NOT NULL DEFAULT ''"]}
 MAX_FACTS = 60
+# A chat's pinned part: notes the model keeps up to date and files (a gym diary, a project plan). The model sees them
+# with every message, so nothing in them is forgotten in a long chat.
+MAX_NOTES = 4000
+MAX_PIN_FILES = 12
+MAX_PIN_TEXT = 60_000
+_PIN_NAME = re.compile(r"[\x00-\x1f/\\:*?\"<>|]+")
+
+
+def pin_name(name: str) -> str:
+    """A pinned file's name: one line, no path, at most 60 characters ("" = no name)."""
+    return " ".join(_PIN_NAME.sub(" ", str(name or "")).split())[:60].strip(" .")
+
+
+def clean_pins(d) -> dict:
+    """The pinned part of a chat in its stored form: {"notes": str, "files": [{"name", "text", "at"}]} (cut to size,
+    no two files of the same name)."""
+    d = d if isinstance(d, dict) else {}
+    files, seen = [], set()
+    for f in d.get("files") or []:
+        if not isinstance(f, dict):
+            continue
+        name = pin_name(f.get("name"))
+        if not name or name.casefold() in seen:
+            continue
+        seen.add(name.casefold())
+        try:
+            at = float(f.get("at") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        files.append({"name": name, "text": str(f.get("text") or "")[:MAX_PIN_TEXT], "at": at})
+    return {"notes": str(d.get("notes") or "").strip()[:MAX_NOTES], "files": files[:MAX_PIN_FILES]}
+
+
+def load_pins(raw: str) -> dict:
+    try:
+        return clean_pins(json.loads(raw)) if raw else clean_pins({})
+    except ValueError:
+        return clean_pins({})
 _MARKS = re.compile(r"(\*\*|__|`)(?=\S)(.+?)(?<=\S)\1|(?<![\w*])([*_])(?=\S)([^*_\n]+?)(?<=\S)\3(?![\w*])")
 
 
@@ -241,6 +281,29 @@ class Store:
                 if p.get("role") == uid:
                     p["role"] = ""
             return True
+
+    def pins(self, tid: int) -> dict:
+        """The chat's pinned notes and files (clean_pins form)."""
+        if tid < 0:
+            with self._lock:
+                return clean_pins((self._private.get(tid) or {}).get("pins"))
+        r = self._q("SELECT pins FROM threads WHERE id=?", (tid,))
+        return load_pins(r[0]["pins"]) if r else clean_pins({})
+
+    def set_pins(self, tid: int, d: dict) -> dict:
+        """Keeps the chat's pinned part (synced: the newer change wins). Returns it as kept."""
+        d = clean_pins(d)
+        if tid < 0:
+            with self._lock:
+                if tid in self._private:
+                    self._private[tid]["pins"] = d
+            return d
+        empty = not d["notes"] and not d["files"]
+        with self._lock, self._db:
+            self.changes += 1
+            self._db.execute("UPDATE threads SET pins=?, pins_at=? WHERE id=?",
+                             ("" if empty else json.dumps(d, ensure_ascii=False), time.time(), tid))
+        return d
 
     def summary(self, tid: int) -> tuple[str, int]:
         """A long chat's summary of its older part and how many of its first messages it covers."""
@@ -509,9 +572,10 @@ class Store:
                 "threads": {r["uid"]: {"title": r["title"], "title_at": r["title_at"], "created": r["created"],
                                        **({"pinned": r["pinned"], "pinned_at": r["pinned_at"]} if r["pinned_at"] else {}),
                                        **({"folder": r["folder"], "folder_at": r["folder_at"]} if r["folder_at"] else {}),
-                                       **({"role": r["role"], "role_at": r["role_at"]} if r["role_at"] else {})}
+                                       **({"role": r["role"], "role_at": r["role_at"]} if r["role_at"] else {}),
+                                       **({"pins": load_pins(r["pins"]), "pins_at": r["pins_at"]} if r["pins_at"] else {})}
                             for r in q("SELECT uid, title, title_at, created, pinned, pinned_at, folder, folder_at, "
-                                       "role, role_at FROM threads")},
+                                       "role, role_at, pins, pins_at FROM threads")},
                 "helpers": {r["uid"]: {"name": r["name"], "icon": r["icon"], "text": r["text"],
                                        "examples": [x for x in r["examples"].split("\n") if x],
                                        "created": r["created"], "changed": r["changed"]}
@@ -549,6 +613,9 @@ class Store:
                 pin, pin_at = 1 if t.get("pinned") else 0, t.get("pinned_at") or 0
                 folder, folder_at = str(t.get("folder") or "")[:40], t.get("folder_at") or 0
                 role, role_at = str(t.get("role") or "")[:40], t.get("role_at") or 0
+                pins_at = t.get("pins_at") or 0
+                pins = clean_pins(t.get("pins"))
+                pins = "" if not pins["notes"] and not pins["files"] else json.dumps(pins, ensure_ascii=False)
                 if uid in ids:
                     n += db.execute("UPDATE threads SET title=?, title_at=? WHERE uid=? AND title_at<?",
                                     (t["title"], t["title_at"], uid, t["title_at"])).rowcount
@@ -561,11 +628,14 @@ class Store:
                     if role_at:
                         n += db.execute("UPDATE threads SET role=?, role_at=? WHERE uid=? AND role_at<?",
                                         (role, role_at, uid, role_at)).rowcount
+                    if pins_at:
+                        n += db.execute("UPDATE threads SET pins=?, pins_at=? WHERE uid=? AND pins_at<?",
+                                        (pins, pins_at, uid, pins_at)).rowcount
                 elif uid not in gone:
                     ids[uid] = db.execute("INSERT INTO threads(uid, title, title_at, created, updated, pinned, pinned_at,"
-                                          " folder, folder_at, role, role_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                          " folder, folder_at, role, role_at, pins, pins_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                           (uid, t["title"], t["title_at"], t["created"], t["created"], pin, pin_at,
-                                           folder, folder_at, role, role_at)).lastrowid
+                                           folder, folder_at, role, role_at, pins, pins_at)).lastrowid
                     n += 1
             have = {r[0] for r in db.execute("SELECT uid FROM helpers")}
             for uid, hp in snap.get("helpers", {}).items():
@@ -653,12 +723,15 @@ class Store:
                 created = t.get("created") or now
                 role = str(t.get("role") or "")
                 role = role if role in ROLES else hmap.get(role, "")
+                pins = clean_pins(t.get("pins"))
+                pins = "" if not pins["notes"] and not pins["files"] else json.dumps(pins, ensure_ascii=False)
                 back[uid] = db.execute("INSERT INTO threads(uid, title, title_at, created, updated, pinned, pinned_at,"
-                                       " folder, folder_at, role, role_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                       " folder, folder_at, role, role_at, pins, pins_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                        (alias(uid), str(t.get("title") or ""), t.get("title_at") or 0, created,
                                         created, 1 if t.get("pinned") else 0, t.get("pinned_at") or 0,
                                         str(t.get("folder") or "")[:40], t.get("folder_at") or 0,
-                                        role, (t.get("role_at") or now) if role else 0)).lastrowid
+                                        role, (t.get("role_at") or now) if role else 0,
+                                        pins, (t.get("pins_at") or now) if pins else 0)).lastrowid
                 out["chats"] += 1
             have = {r[0] for r in db.execute("SELECT uid FROM messages")}
             for uid, m in sorted((data.get("messages") or {}).items(), key=lambda kv: kv[1].get("at") or 0):

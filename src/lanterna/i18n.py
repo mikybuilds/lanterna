@@ -2636,3 +2636,31 @@ _T.update({
 _T.update({
     "Scan this code with the phone's camera: the phone pairs by itself. Or do it by hand:": {"uk": "Відскануй цей код камерою телефона: телефон під'єднається сам. Або вручну:", "it": "Inquadra questo codice con la fotocamera del telefono: il telefono si abbina da solo. Oppure a mano:"},
 })
+
+# Round 182 (1.1.12b18): the chat's memory (notes and files the model keeps), the new phone app.
+_T.update({
+    "Chat memory": {"uk": "Пам'ять розмови", "it": "Memoria della chat"},
+    "Notes": {"uk": "Нотатки", "it": "Note"},
+    "New file": {"uk": "Новий файл", "it": "Nuovo file"},
+    "File name": {"uk": "Назва файлу", "it": "Nome del file"},
+    "No files yet.": {"uk": "Файлів ще немає.", "it": "Ancora nessun file."},
+    "Add from the phone": {"uk": "Додати з телефона", "it": "Aggiungi dal telefono"},
+    "Add a file": {"uk": "Додати файл", "it": "Aggiungi un file"},
+    "Answer again": {"uk": "Відповісти ще раз", "it": "Rispondi di nuovo"},
+    "Attach a file": {"uk": "Прикріпити файл", "it": "Allega un file"},
+    "A file with this name is already here.": {"uk": "Файл із такою назвою вже є.", "it": "C'è già un file con questo nome."},
+    "Couldn't save. Try again.": {"uk": "Не вдалося зберегти. Спробуй ще раз.", "it": "Non sono riuscita a salvare. Riprova."},
+    "Delete this file?": {"uk": "Видалити цей файл?", "it": "Eliminare questo file?"},
+    "It will be deleted on the computer too.": {"uk": "Вона видалиться і на комп'ютері.", "it": "Verrà eliminata anche sul computer."},
+    "It's too long: up to {n} characters.": {"uk": "Задовго: щонайбільше {n} символів.", "it": "È troppo lungo: al massimo {n} caratteri."},
+    "There can be up to {n} files here.": {"uk": "Тут може бути щонайбільше {n} файлів.", "it": "Qui possono esserci al massimo {n} file."},
+    "Only text files, documents and PDFs can be kept here.": {"uk": "Тут можна тримати лише текстові файли, документи й PDF.", "it": "Qui si possono tenere solo file di testo, documenti e PDF."},
+    "The file is too big (up to 8 MB).": {"uk": "Файл завеликий (до 8 МБ).", "it": "Il file è troppo grande (fino a 8 MB)."},
+    "This chat is gone.": {"uk": "Цієї розмови вже немає.", "it": "Questa chat non c'è più."},
+    "Write the first message first.": {"uk": "Спершу напиши перше повідомлення.", "it": "Prima scrivi il primo messaggio."},
+    "Yesterday": {"uk": "Вчора", "it": "Ieri"},
+    "Lanterna keeps here what this chat must not forget: where you are, goals, decisions. It sees this with every message, and you can change it.": {"uk": "Тут Lanterna тримає те, що ця розмова не має забути: де ти зараз, цілі, рішення. Вона бачить це з кожним повідомленням, а ти можеш це змінити.", "it": "Qui Lanterna tiene ciò che questa chat non deve dimenticare: a che punto sei, obiettivi, decisioni. Lo vede a ogni messaggio, e tu puoi cambiarlo."},
+    "Records Lanterna sees with every message, like a training diary or a plan.": {"uk": "Записи, які Lanterna бачить з кожним повідомленням: наприклад, щоденник тренувань чи план.", "it": "Testi che Lanterna vede a ogni messaggio, come un diario di allenamento o un piano."},
+    "Rename": {"uk": "Перейменувати"},
+    "Lanterna writes here by itself as you talk; you can change it too.": {"uk": "Lanterna сама пише сюди, поки ви розмовляєте; ти теж можеш це змінювати.", "it": "Lanterna scrive qui da sola mentre parlate; puoi cambiarlo anche tu."},
+})

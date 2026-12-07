@@ -105,6 +105,8 @@ ModalScreen { align: center middle; background: $background 70%; }
 #updbox .row { margin-top: 1; }
 #bugtext { height: 6; }
 #hptext { height: 6; }
+#memnotes { height: 7; }
+#memftext { height: 10; }
 #bugpreview { height: auto; max-height: 10; padding: 0 1; background: $boost; color: $text-muted; }
 #bugbox .row { margin-top: 1; }
 .dialog { width: 80; max-width: 100%; height: auto; max-height: 90%; border: round $primary; background: $surface; padding: 1 2; }
@@ -615,6 +617,96 @@ class HelperScreen(ModalScreen[dict]):
         self.dismiss({})
 
 
+PIN_ERRS = {"too_long": "It's too long: up to {n} characters.", "exists": "A file with this name is already here.",
+            "not_text": "Only text files, documents and PDFs can be kept here.",
+            "too_many": "There can be up to {n} files here."}
+
+
+class MemoryScreen(ModalScreen[None]):
+    """The chat's memory: notes and files Lanterna sees with every message (it keeps them up to date itself; here the
+    user reads and changes them). Save keeps the notes and the file shown below them."""
+
+    BINDINGS = [Binding("escape", "close", show=False)]
+
+    def __init__(self, tid: int):
+        super().__init__()
+        self.tid, self.open = tid, ""
+
+    def compose(self) -> ComposeResult:
+        lang = L(self.app)
+        m = self.app.api.pins(self.tid)
+        self.memory = m
+        with VerticalScroll(classes="dialog", id="memorybox"):
+            yield Label(t("Chat memory", lang), classes="h")
+            yield Label(t("Notes", lang))
+            yield Static(t(MEMORY_ABOUT, lang), classes="muted", markup=False)
+            yield TextArea(m.get("notes", ""), id="memnotes")
+            yield Label(t("Files", lang))
+            yield Static(t("Records Lanterna sees with every message, like a training diary or a plan.", lang),
+                         classes="muted", markup=False)
+            yield Select([(t("New file", lang), "")] + [(f["name"], f["name"]) for f in m.get("files", [])],
+                         value="", allow_blank=False, id="memfile")
+            yield Label(t("File name", lang))
+            yield Input("", max_length=60, id="memfname")
+            yield TextArea("", id="memftext")
+            yield Static("", id="memerr", classes="bad", markup=False)
+            with Horizontal(classes="row"):
+                yield Button(t("Save", lang), id="yes", variant="primary")
+                yield Button(t("Delete", lang), id="del", variant="error", disabled=True)
+                yield Button(t("Close", lang), id="no")
+
+    def on_mount(self) -> None:
+        self.query_one("#memnotes", TextArea).focus()
+
+    @on(Select.Changed, "#memfile")
+    def _pick(self, e: Select.Changed) -> None:
+        name = e.value if isinstance(e.value, str) else ""
+        f = next((x for x in self.memory.get("files", []) if x["name"] == name), None)
+        self.open = f["name"] if f else ""
+        self.query_one("#memfname", Input).value = f["name"] if f else ""
+        self.query_one("#memftext", TextArea).text = f["text"] if f else ""
+        self.query_one("#del", Button).disabled = not f
+
+    def _err(self, r: dict) -> None:
+        self.query_one("#memerr", Static).update(t(PIN_ERRS.get(r.get("error"), "Couldn't save. Try again."), L(self.app),
+                                                   n=r.get("limit", "")))
+
+    @on(Button.Pressed, "#yes")
+    def _yes(self) -> None:
+        api, lang = self.app.api, L(self.app)
+        notes = self.query_one("#memnotes", TextArea).text
+        if notes != self.memory.get("notes", ""):
+            r = api.save_pin_notes(self.tid, notes)
+            if not r.get("ok"):
+                return self._err(r)
+            self.memory.update(r)
+        name, text = self.query_one("#memfname", Input).value.strip(), self.query_one("#memftext", TextArea).text
+        old = next((x for x in self.memory.get("files", []) if x["name"] == self.open), None)
+        if name and (not old or old["name"] != name or old["text"] != text):
+            r = api.save_pin_file(self.tid, name, text, self.open)
+            if not r.get("ok"):
+                return self._err(r)
+            self.memory.update(r)
+        self.app.notify(t("Saved", lang), timeout=3)
+        self.dismiss(None)
+
+    @on(Button.Pressed, "#del")
+    def _del(self) -> None:
+        lang, name = L(self.app), self.open
+
+        def done(yes: bool | None) -> None:
+            if yes and name:
+                self.app.api.delete_pin_file(self.tid, name)
+                self.app.notify(t("Deleted", lang), timeout=3)
+                self.dismiss(None)
+        if name:
+            self.app.push_screen(ConfirmScreen(t("Delete this file?", lang) + f" «{escape(name)}»", t("Delete", lang)), done)
+
+    @on(Button.Pressed, "#no")
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
 # the names of the helpers' icons (the window says them to a screen reader; the terminal lists them by their sign)
 ICON_NAMES = {"role": "Person", "cap": "Study", "book": "Books", "globe": "Languages", "edit": "Writing", "bulb": "Ideas",
               "chat": "Talk", "calc": "Math", "chart": "Numbers", "code": "Code", "palette": "Art", "music": "Music",
@@ -643,6 +735,8 @@ def helper_list(app, lang: str) -> None:
     app.push_screen(ChoiceScreen(t("My helpers", lang), choices, t(HELPERS_ABOUT, lang)), picked)
 
 
+MEMORY_ABOUT = ("Lanterna keeps here what this chat must not forget: where you are, goals, decisions. It sees "
+                "this with every message, and you can change it.")
 HELPERS_ABOUT = "A helper is a role you write yourself: for example a chef, an English teacher or a fitness coach. Pick it for a chat with F6."
 
 
@@ -3761,6 +3855,13 @@ class _ChatScreen(Screen):
         """The open chat if it is a saved one (a private chat isn't in the list, so it has no name or pin)."""
         return self.app.api.store.thread(self.tid) if self.tid and self.tid > 0 else None
 
+    def action_chat_memory(self) -> None:
+        """The chat's notes and files Lanterna sees with every message."""
+        if not self.tid:
+            self.app.notify(t("Write the first message first.", L(self.app)), timeout=3)
+            return
+        self.app.push_screen(MemoryScreen(self.tid))
+
     def action_rename_chat(self) -> None:
         th = self._saved_chat()
         if not th:
@@ -4205,6 +4306,7 @@ CHAT_COMMANDS = [
     ("Code mode", "toggle_code", ""),
     ("Undo the last code changes", "undo_code", ""),
     ("Save chat", "save_chat", "Ctrl+X"),
+    ("Chat memory", "chat_memory", ""),
     ("Rename chat", "rename_chat", ""),
     ("Pin chat", "pin_chat", ""),
     ("Move to folder", "move_to_folder", ""),

@@ -517,6 +517,7 @@ LOOKUP_TOOLS = ("calculate", "date_calc", "currency", "convert_units", "weather"
 # Tools that only look: they change nothing, open nothing and propose no card. A reply that says it installs or sets
 # something up needs more than these (see chat.false_claim). A tool missing here counts as one that acts.
 READ_ONLY_TOOLS = frozenset((*LOOKUP_TOOLS, "list_reminders", "list_tasks", "search_chats", "read_chat",
+                             "search_this_chat",
                              "folder_list", "folder_search", "folder_read", "drive_list", "github_repos", "github_list",
                              "github_read", "mail_folders", "mail_list", "mail_read", "pc_info", "pc_load", "pc_startup",
                              "pc_power", "pc_look", "pc_space", "pc_folders", "pc_overview", "pc_list", "pc_find",
@@ -687,6 +688,104 @@ class Toolbox:
             body = "…" + body[-self.CHAT_LIMIT:]
         return f"Chat #{id} «{th['title'] or '…'}»:\n{body}"
 
+    # this chat: its pinned notes and files, and its own old messages ------------------------
+    PIN_READ = 12_000
+
+    def _here(self) -> int:
+        tid = self.thread() or 0
+        if not tid or not hasattr(self.store, "pins"):
+            raise ValueError("there is no chat here")
+        return tid
+
+    def _chat_notes(self, notes: str) -> str:
+        from .store import MAX_NOTES
+        tid = self._here()
+        d = self.store.pins(tid)
+        text = str(notes or "").strip()
+        cut = len(text) > MAX_NOTES
+        d["notes"] = text[:MAX_NOTES]
+        self.store.set_pins(tid, d)
+        if not text:
+            return "The chat's pinned notes are now empty."
+        return ("Pinned notes saved" + (f" (cut to {MAX_NOTES} characters: keep them shorter)" if cut else "") +
+                ". The user sees them in the chat's Pinned panel.")
+
+    def _pinned_file(self, action: str, name: str, text: str = "", old: str = "", new: str = "", start: int = -1) -> str:
+        from .store import MAX_PIN_FILES, MAX_PIN_TEXT, pin_name
+        tid = self._here()
+        d = self.store.pins(tid)
+        name = pin_name(name)
+        if not name:
+            return "Error: give the file's name."
+        f = next((x for x in d["files"] if x["name"].casefold() == name.casefold()), None)
+        action = str(action or "").strip().lower()
+        if action == "read":
+            if not f:
+                return f"Error: no pinned file «{name}». Pinned files: " + (", ".join(x["name"] for x in d["files"]) or "none")
+            body, size = f["text"], len(f["text"])
+            if 0 <= int(start) < size:
+                part = body[int(start):int(start) + self.PIN_READ]
+                return f"«{f['name']}», characters {int(start)}–{int(start) + len(part)} of {size}:\n{part}"
+            if size > self.PIN_READ:
+                return (f"«{f['name']}» has {size} characters; its end (read with start=0 for the beginning):\n…"
+                        + body[-self.PIN_READ:])
+            return f"«{f['name']}» ({size} characters):\n{body}"
+        if action not in ("write", "append", "replace"):
+            return "Error: action is read, write, append or replace."
+        if not f:
+            if action == "replace":
+                return f"Error: no pinned file «{name}» to change."
+            if len(d["files"]) >= MAX_PIN_FILES:
+                return f"Error: this chat already has {MAX_PIN_FILES} pinned files; add to one of them instead."
+            f = {"name": name, "text": "", "at": 0}
+            d["files"].append(f)
+        if action == "write":
+            f["text"] = str(text or "")
+        elif action == "append":
+            add = str(text or "").strip("\n")
+            if not add.strip():
+                return "Error: nothing to add."
+            f["text"] = (f["text"].rstrip("\n") + "\n" if f["text"].strip() else "") + add
+        else:
+            old = str(old or "")
+            n = f["text"].count(old) if old else 0
+            if n != 1:
+                return (f"Error: `old` is in «{f['name']}» {n} times; give a piece of text that is there exactly once"
+                        " (read the file first).")
+            f["text"] = f["text"].replace(old, str(new or ""), 1)
+        if len(f["text"]) > MAX_PIN_TEXT:
+            return f"Error: «{f['name']}» would be longer than {MAX_PIN_TEXT} characters: nothing changed."
+        import time as _time
+        f["at"] = _time.time()
+        self.store.set_pins(tid, d)
+        return f"Pinned file «{f['name']}» saved ({len(f['text'])} characters). The user sees it in the chat's Pinned panel."
+
+    def _search_this_chat(self, words: str) -> str:
+        tid = self._here()
+        words = " ".join(str(words or "").split())[:80]
+        if len(words) < 2:
+            return "Error: give a word or two to look for."
+        msgs = self.store.messages(tid)
+        low = [" ".join(str(m.get("content") or "").split()) for m in msgs]
+        tries = [words, *sorted((w for w in words.split() if len(w) > 2), key=len, reverse=True)[:3]]
+        hits: list[int] = []
+        for w in tries:
+            w = w.casefold()
+            hits += [i for i, c in enumerate(low) if w in c.casefold() and i not in hits]
+            if len(hits) >= 8:
+                break
+        if not hits:
+            return f"No message of this chat has the words: {words}"
+        lines = []
+        for i in sorted(hits, reverse=True)[:8]:            # the newest first: they say how things are now
+            c, m = low[i], msgs[i]
+            at = c.casefold().find(next((w.casefold() for w in tries if w.casefold() in c.casefold()), ""))
+            snip = c[max(0, at - 160):at + 340]
+            when = dt.datetime.fromtimestamp(m["at"]).strftime("%a %d.%m.%Y %H:%M") if m.get("at") else "?"
+            who = "User" if m.get("role") == "user" else "You"
+            lines.append(f"#{i + 1} [{when}] {who}: " + ("…" if at > 160 else "") + snip + ("…" if len(c) > at + 340 else ""))
+        return (f"This chat has {len(msgs)} messages; {len(hits)} have these words (newest first):\n" + "\n".join(lines))
+
     # reminders -----------------------------------------------------------------------------
     def _set_reminder(self, text: str, at: str = "", in_minutes: float = 0, repeat: str = "") -> str:
         from .store import REPEATS
@@ -789,7 +888,9 @@ class Toolbox:
                  _obj({"text": {**s, "description": "the whole message or link, exactly as the user gave it"}}, ["text"]),
                  lambda text: scam.report(text), "🛡", group="scam"),
             Tool("remember", "Save a lasting fact about the user when they share one or ask you to remember something. "
-                 "Not for one-time things (today's plans, a single question) — those don't need saving.",
+                 "Not for one-time things (today's plans, a single question) — those don't need saving. Not for where the "
+                 "user is in something ongoing in this chat (a programme's week and day, a project's progress, numbers "
+                 "that keep changing): that goes in chat_notes.",
                  _obj({"fact": {**s, "description": "short fact in the language the user writes in, starting with the "
                                                     "verb, with no subject or pronoun (not 'They…' or 'The user…'), plain "
                                                     "text without Markdown, e.g. 'Is allergic to peanuts', 'Studies at ITI "
@@ -800,6 +901,27 @@ class Toolbox:
                  self._remember, "🧠"),
             Tool("forget", "Remove facts from memory that contain this text.", _obj({"fact": s}, ["fact"]),
                  self._forget, "🧠"),
+            Tool("chat_notes", "Rewrite this chat's pinned notes: the short state of things this chat must never lose "
+                 "(the current week and day of a programme, goals, decisions, numbers, names, what comes next). They "
+                 "are shown to you with every message, and the user sees and edits them. Give the whole new text: it "
+                 "replaces the old notes. Plain short lines, in the user's language, at most 3000 characters.",
+                 _obj({"notes": {**s, "description": "the whole notes, e.g. 'Programme: 12 weeks, 4 days a week\n"
+                                                     "Now: week 3, next is day 2 (legs)\nGoal: 100 kg bench by March'"}},
+                      ["notes"]),
+                 self._chat_notes, "📌"),
+            Tool("pinned_file", "This chat's pinned files: longer records the user keeps here (a training diary, a "
+                 "project plan, a list). They are shown to you with every message (long ones only their end). "
+                 "append = add an entry at the end (start it with the date, e.g. '05.12 Wed, week 3 day 2: …'); "
+                 "write = the whole text (a new file, or all of it again); replace = change the one piece `old` into "
+                 "`new`; read = the whole file (`start` = a character to read from).",
+                 _obj({"action": {"type": "string", "enum": ["append", "write", "replace", "read"]},
+                       "name": {**s, "description": "the file's name, e.g. 'Gym diary'"}, "text": s, "old": s, "new": s,
+                       "start": {"type": "integer"}}, ["action", "name"]),
+                 self._pinned_file, "📎"),
+            Tool("search_this_chat", "Search ALL messages of this chat, also the old ones you no longer see, with their "
+                 "dates. Use it before saying you don't remember, and never guess what was said or done earlier.",
+                 _obj({"words": {**s, "description": "a word or two, e.g. 'bench press' or 'week 2'"}}, ["words"]),
+                 self._search_this_chat, "🔎"),
             Tool("set_reminder", "Set a reminder. Use `in_minutes` for 'in 20 minutes' or `at` as local "
                  "'YYYY-MM-DD HH:MM' for a time (the first time, for a repeating one). Examples: 'remind me in half an "
                  "hour to call mum' → text='Call mum', in_minutes=30; 'tomorrow at 8 the bus' → text='Bus', "

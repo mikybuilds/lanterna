@@ -6,11 +6,16 @@ const NTFY = "https://ntfy.sh";
 const ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const TUNNEL = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
 const KEY = "lanterna-app";
+const MAX_FILE = 8 * 1024 * 1024;          // one attached file (a photo is made smaller first)
+const MAX_FILES = 4;
 
 const S = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { return {}; } })();
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 let STR = {}, lang = S.lang || (navigator.language || "en").slice(0, 2).toLowerCase();
-let current = { tid: 0, sid: "", title: "" };
+// the open chat; text = the answer coming in (it is drawn again when the chat is painted again)
+let current = { tid: 0, sid: "", title: "", text: "", role: "" };
+let ROLES = null;                          // the roles a chat may have (asked once)
+let attached = [];                         // files picked for the next message: {name, data, thumb}
 // the QR code on the computer opens the app with the code after # (that part never reaches the page's server);
 // it is taken off the address at once, so it isn't kept in the history or on the home screen
 // From the fixed page the link also names the computer's tunnel (&t=), so the phone reaches it without ntfy.
@@ -48,6 +53,26 @@ async function loadStrings() {
   } catch { /* the English words then */ }
   document.documentElement.lang = lang;
 }
+
+// ---------------------------------------------------------------- icons (line icons, like the window's)
+const ICON = {
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  memory: '<path d="M7 3.5h10a1 1 0 0 1 1 1V21l-6-4-6 4V4.5a1 1 0 0 1 1-1z"/>',
+  dots: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+  clip: '<path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7"/>',
+  send: '<path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
+  again: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>',
+  file: '<path d="M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3.5V8h4.5M9 13h6M9 16.5h4"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  pen: '<path d="M4.5 19.5l1-4L16 5a2 2 0 0 1 3 3L8.5 18.5z"/>',
+  role: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+  trash: '<path d="M4.5 7h15M10 7V4.5h4V7M6.5 7l1 13h9l1-13"/>',
+};
+const icon = (id, size = 22) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[id]}</svg>`;
 
 // ---------------------------------------------------------------- finding the computer
 async function ping(base) {
@@ -104,20 +129,148 @@ async function call(name, args = {}) {
   return r.json();
 }
 
-// ---------------------------------------------------------------- screens
-function screen(html) {
-  app.innerHTML = html;
-  window.scrollTo(0, 0);
+// ---------------------------------------------------------------- the frame: header, the part that scrolls, the bottom
+// The app is as tall as what is visible (the keyboard takes the rest), so the header with Back never scrolls away
+// and nothing sits under the status bar, the island or the home bar.
+function fit() {
+  const vv = window.visualViewport;
+  const h = vv ? vv.height : window.innerHeight;
+  document.documentElement.style.setProperty("--app-h", h + "px");
+  app.style.top = (vv ? vv.offsetTop : 0) + "px";
+  app.classList.toggle("kb", !!vv && window.innerHeight - vv.height > 120);    // the keyboard is open
+}
+if (window.visualViewport) {
+  visualViewport.addEventListener("resize", fit);
+  visualViewport.addEventListener("scroll", fit);
+}
+addEventListener("resize", fit);
+
+function screen(top, body, bottom = "") {
+  app.innerHTML = `${top}<div class="scroll" id="scroll">${body}</div>${bottom}`;
+  fit();
 }
 
-function head(title, back) {
-  return `<header class="top">${back ? `<button class="icon-btn" id="back" aria-label="${esc(t("Back"))}">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>` : ""}
-    <h1>${esc(title)}</h1><span class="grow"></span>${back ? "" : `<button class="btn primary small" id="new">${esc(t("New chat"))}</button>`}</header>`;
+function bar(title, opts = {}) {
+  const back = opts.back ? `<button class="icon-btn" id="back" aria-label="${esc(t("Back"))}">${icon("back")}</button>` : "";
+  const sub = opts.sub ? `<span class="sub" id="sub">${esc(opts.sub)}</span>` : `<span class="sub" id="sub" hidden></span>`;
+  return `<header class="top">${back}<div class="titles"><h1 id="title">${esc(title)}</h1>${sub}</div>${opts.right || ""}</header>`;
 }
 
+const scroller = () => $("#scroll");
+const bottom = () => { const s = scroller(); if (s) s.scrollTop = s.scrollHeight; };
+const nearBottom = () => { const s = scroller(); return !s || s.scrollHeight - s.scrollTop - s.clientHeight < 120; };
+
+// ---------------------------------------------------------------- going back: the header's Back, a swipe from the left
+// edge, Android's back button. Each screen is a step in the browser's history.
+const stack = [];
+function go(paint) {
+  stack.push(paint);
+  history.pushState({ lanterna: stack.length }, "");
+  paint();
+}
+function home(paint) {
+  stack.length = 0;
+  stack.push(paint);
+  history.replaceState({ lanterna: 1 }, "");
+  paint();
+}
+function back() {
+  closeSheet();
+  if (stack.length > 1) history.back();
+}
+addEventListener("popstate", () => {
+  if ($(".sheet")) { closeSheet(); history.pushState({ lanterna: stack.length }, ""); return; }
+  if (stack.length > 1) stack.pop();
+  if (stack.length) stack[stack.length - 1]();
+});
+
+(() => {
+  let x0 = 0, y0 = 0, on = false, dx = 0;
+  app.addEventListener("touchstart", e => {
+    const p = e.touches[0];
+    on = stack.length > 1 && p.clientX < 28 && !$(".sheet");
+    x0 = p.clientX; y0 = p.clientY; dx = 0;
+  }, { passive: true });
+  app.addEventListener("touchmove", e => {
+    if (!on) return;
+    const p = e.touches[0];
+    dx = p.clientX - x0;
+    if (Math.abs(p.clientY - y0) > 40 && dx < 30) { on = false; app.style.transform = ""; return; }
+    if (dx > 0) app.style.transform = `translateX(${Math.min(dx, innerWidth)}px)`;
+  }, { passive: true });
+  app.addEventListener("touchend", () => {
+    if (!on) return;
+    on = false;
+    app.classList.add("settle");
+    app.style.transform = "";
+    setTimeout(() => app.classList.remove("settle"), 200);
+    if (dx > 80) back();
+  });
+})();
+
+// ---------------------------------------------------------------- small things: a note at the bottom, sheets
+function toast(text) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.setAttribute("role", "status");
+  el.textContent = text;
+  document.body.append(el);
+  setTimeout(() => el.remove(), 2000);
+}
+
+function sheet(html) {
+  closeSheet();
+  const el = document.createElement("div");
+  el.className = "sheet";
+  el.innerHTML = `<div class="shade" data-close></div><div class="panel" role="dialog" aria-modal="true">${html}</div>`;
+  document.body.append(el);
+  el.addEventListener("click", e => { if (e.target.closest("[data-close]")) closeSheet(); });
+  return $(".panel", el);
+}
+function closeSheet() {
+  for (const el of document.querySelectorAll(".sheet")) el.remove();
+}
+
+function ask(question, detail, yes, danger = true) {
+  return new Promise(done => {
+    const p = sheet(`<p class="q">${esc(question)}</p>${detail ? `<p class="muted small">${esc(detail)}</p>` : ""}
+      <div class="row end"><button class="btn ghost" data-close>${esc(t("Cancel"))}</button>
+      <button class="btn ${danger ? "danger" : "primary"}" id="yes">${esc(yes)}</button></div>`);
+    $("#yes", p).onclick = () => { closeSheet(); done(true); };
+    p.parentElement.addEventListener("click", e => { if (e.target.closest("[data-close]")) done(false); });
+  });
+}
+
+function promptText(title, value, label) {
+  return new Promise(done => {
+    const p = sheet(`<p class="q">${esc(title)}</p><label class="field-label" for="ask">${esc(label)}</label>
+      <input id="ask" class="field" maxlength="80" value="${esc(value)}">
+      <div class="row end"><button class="btn ghost" data-close>${esc(t("Cancel"))}</button>
+      <button class="btn primary" id="yes">${esc(t("Save"))}</button></div>`);
+    const input = $("#ask", p);
+    input.focus();
+    input.select();
+    const ok = () => { const v = input.value.trim(); if (!v) return; closeSheet(); done(v); };
+    $("#yes", p).onclick = ok;
+    input.addEventListener("keydown", e => { if (e.key === "Enter") ok(); });
+    p.parentElement.addEventListener("click", e => { if (e.target.closest("[data-close]")) done(""); });
+  });
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const a = document.createElement("textarea");
+    a.value = text; a.setAttribute("readonly", ""); a.style.position = "fixed"; a.style.opacity = "0";
+    document.body.append(a); a.select(); document.execCommand("copy"); a.remove();
+  }
+  toast(t("Copied"));
+}
+
+// ---------------------------------------------------------------- pairing
 function paintPair(error = "") {
-  screen(`<section class="pair">
+  stack.length = 0;
+  screen("", `<section class="pair">
       <img src="icon.svg" alt="" width="72" height="72">
       <h1>Lanterna</h1>
       <p class="muted">${esc(t("Lanterna on the computer: Connectors → Lanterna app on the phone → Turn on."))}</p>
@@ -182,7 +335,7 @@ function forgotten() {
 }
 
 function paintLost() {
-  screen(`<section class="pair"><img src="icon.svg" alt="" width="56" height="56">
+  screen("", `<section class="pair"><img src="icon.svg" alt="" width="56" height="56">
     <p class="muted">${esc(t("Can't find your computer. Is it on, with Lanterna running and the phone app turned on?"))}</p>
     <button class="btn primary" id="again">${esc(t("Try again"))}</button>
     <button class="btn ghost small" id="unpair">${esc(t("Unpair this phone"))}</button></section>`);
@@ -195,19 +348,44 @@ function unpair() {
   save(); paintPair();
 }
 
+// ---------------------------------------------------------------- the chats
+let searchFor = "";
+
 async function paintChats() {
-  current = { tid: 0, sid: "", title: "" };
-  screen(head(t("Chats")) + `<ul class="chats" id="list"><li class="faint">${esc(t("Lanterna is thinking…"))}</li></ul>
-    <footer class="foot">${standalone() ? "" : `<p class="faint small">${esc(t("Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen."))}</p>`}
-      <button class="btn ghost small" id="unpair">${esc(t("Unpair this phone"))}</button></footer>`);
-  $("#new").onclick = () => openChat(0, t("New chat"));
-  $("#unpair").onclick = unpair;
-  let list = [];
-  try { list = (await call("threads")).threads || []; } catch { return paintLost(); }
-  $("#list").innerHTML = list.length ? list.map(x => `<li><button class="chat-row" data-id="${x.id}">
-      <span class="title">${esc(x.title || t("New chat"))}</span><span class="when mono">${esc(when(x.updated))}</span></button></li>`).join("")
-    : `<li class="faint">${esc(t("No chats yet."))}</li>`;
-  for (const b of app.querySelectorAll(".chat-row")) b.onclick = () => openChat(+b.dataset.id, $(".title", b).textContent);
+  current = { tid: 0, sid: "", title: "", text: "", role: "" };
+  screen(bar(t("Chats"), { right: `<button class="btn primary small with-icon" id="new">${icon("plus", 18)}<span>${esc(t("New chat"))}</span></button>` }),
+    `<div class="search"><span class="lead">${icon("search", 18)}</span>
+       <input id="find" class="field" type="search" enterkeyhint="search" autocomplete="off" placeholder="${esc(t("Search chats"))}" value="${esc(searchFor)}"></div>
+     <ul class="chats" id="list"><li class="faint pad">${esc(t("Lanterna is thinking…"))}</li></ul>
+     <footer class="foot">${standalone() ? "" : `<p class="faint small">${esc(t("Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen."))}</p>`}
+       <button class="btn ghost small" id="unpair">${esc(t("Unpair this phone"))}</button></footer>`);
+  // a new chat gets its number with the first answer: coming back to it (from its memory) opens that one
+  $("#new").onclick = () => go(() => paintChat(current.tid, current.title || t("New chat")));
+  $("#unpair").onclick = async () => { if (await ask(t("Unpair this phone"), "", t("Unpair this phone"))) unpair(); };
+  let wait = 0;
+  $("#find").addEventListener("input", e => {
+    clearTimeout(wait);
+    wait = setTimeout(() => { searchFor = e.target.value.trim(); fillChats(); }, 300);
+  });
+  await fillChats();
+}
+
+async function fillChats() {
+  const list = $("#list");
+  if (!list) return;
+  let rows = [];
+  try {
+    rows = searchFor.length >= 2 ? (await call("search", { q: searchFor })).threads || [] : (await call("threads")).threads || [];
+  } catch { return paintLost(); }
+  if (!$("#list")) return;
+  $("#list").innerHTML = rows.length ? rows.map(x => `<li><button class="chat-row" data-id="${x.id}">
+      <span class="line"><span class="title">${esc(x.title || t("New chat"))}</span><span class="when mono">${esc(when(x.updated))}</span></span>
+      ${x.snippet ? `<span class="snip">${esc(x.snippet)}</span>` : ""}</button></li>`).join("")
+    : `<li class="faint pad">${esc(searchFor.length >= 2 ? t("Nothing found.") : t("No chats yet."))}</li>`;
+  for (const b of app.querySelectorAll(".chat-row")) b.onclick = () => {
+    const id = +b.dataset.id, title = $(".title", b).textContent;
+    go(() => paintChat(id, title));
+  };
 }
 
 function when(ts) {
@@ -218,31 +396,110 @@ function when(ts) {
     : d.toLocaleDateString(lang, { day: "numeric", month: "short" });
 }
 
+function dayName(ts) {
+  const d = new Date(ts * 1000), now = new Date(), y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return t("Today");
+  if (d.toDateString() === y.toDateString()) return t("Yesterday");
+  return d.toLocaleDateString(lang, { weekday: "short", day: "numeric", month: "long" });
+}
+
 // ---------------------------------------------------------------- one chat
-async function openChat(tid, title) {
-  current = { tid, sid: "", title };
-  screen(head(title, true) + `<div class="msgs" id="msgs"></div>
-    <form class="compose" id="compose"><textarea id="box" class="field" rows="1" placeholder="${esc(t("Message Lanterna"))}"></textarea>
-      <button class="btn primary" id="send" type="submit">${esc(t("Send"))}</button></form>`);
-  $("#back").onclick = paintChats;
+async function roles() {
+  if (!ROLES) try { ROLES = (await call("roles")).roles || []; } catch { ROLES = []; }
+  return ROLES;
+}
+const roleName = id => { const r = (ROLES || []).find(x => x.id === id); return r ? `${r.icon} ${r.name}` : ""; };
+
+async function paintChat(tid, title) {
+  const same = current.tid === tid && tid;
+  if (!same) current = { tid, sid: "", title, text: "", role: "" };
+  const right = `<button class="icon-btn" id="memory" aria-label="${esc(t("Chat memory"))}">${icon("memory")}<span class="badge" id="badge" hidden></span></button>
+    <button class="icon-btn" id="more" aria-label="${esc(t("More"))}">${icon("dots")}</button>`;
+  screen(bar(current.title || title, { back: true, right, sub: roleName(current.role) }), `<div class="msgs" id="msgs"></div>`,
+    `<form class="compose" id="compose">
+       <div class="chips" id="chips"></div>
+       <div class="bar">
+         <button type="button" class="icon-btn" id="attach" aria-label="${esc(t("Attach a file"))}">${icon("clip")}</button>
+         <textarea id="box" class="field" rows="1" enterkeyhint="send" placeholder="${esc(t("Message Lanterna"))}"></textarea>
+         <button class="send" id="send" type="submit" aria-label="${esc(t("Send"))}">${icon("send")}</button>
+       </div>
+       <input type="file" id="pick" class="hidden-input" multiple tabindex="-1" aria-hidden="true">
+     </form>`);
+  $("#back").onclick = back;
+  $("#memory").onclick = () => current.tid ? go(paintMemory) : toast(t("Write the first message first."));
+  $("#more").onclick = chatMenu;
   const box = $("#box");
-  box.addEventListener("input", () => { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 160) + "px"; });
+  box.addEventListener("input", grow);
+  box.addEventListener("focus", () => setTimeout(bottom, 300));
   $("#compose").onsubmit = e => { e.preventDefault(); current.sid ? stop() : send(box.value); };
+  $("#attach").onclick = () => $("#pick").click();
+  $("#pick").onchange = e => { pick([...e.target.files]); e.target.value = ""; };
+  paintChips();
+  busy(!!current.sid);
   if (!tid) return;
   try {
     const r = await call("messages", { tid });
-    $("#msgs").innerHTML = (r.messages || []).map(m => bubble(m.role, m.text)).join("");
+    if (r.error) { toast(t("This chat is gone.")); return back(); }
+    if (current.tid !== tid || !$("#msgs")) return;
+    current.title = r.title || current.title;
+    current.role = r.role || "";
+    $("#title").textContent = current.title || t("New chat");
+    await roles();
+    showRole();
+    setBadge(r.pins || 0);
+    paintMessages(r.messages || []);
     for (const c of r.cards || []) addCard(c);
+    if (current.sid) {
+      $("#msgs").insertAdjacentHTML("beforeend", `<div class="msg it live">${current.text ? md(current.text) : `<p class="faint">${esc(t("Lanterna is thinking…"))}</p>`}</div>`);
+    }
     bottom();
   } catch { paintLost(); }
 }
 
-function bubble(role, text) {
-  return `<div class="msg ${role === "user" ? "me" : "it"}">${role === "user" ? `<p>${esc(text).replace(/\n/g, "<br>")}</p>` : md(text)}</div>`;
+function grow() {
+  const box = $("#box");
+  if (!box) return;
+  box.style.height = "auto";
+  box.style.height = Math.min(box.scrollHeight, 168) + "px";
 }
 
-function bottom() {
-  window.scrollTo(0, document.body.scrollHeight);
+function showRole() {
+  const sub = $("#sub");
+  if (!sub) return;
+  const name = roleName(current.role);
+  sub.textContent = name;
+  sub.hidden = !name;
+}
+
+function setBadge(n) {
+  const b = $("#badge");
+  if (!b) return;
+  b.textContent = n > 9 ? "9+" : String(n);
+  b.hidden = !n;
+}
+
+function paintMessages(msgs) {
+  let day = "", html = "";
+  msgs.forEach((m, i) => {
+    const d = m.at ? new Date(m.at * 1000).toDateString() : day;
+    if (m.at && d !== day) { html += `<div class="day"><span>${esc(dayName(m.at))}</span></div>`; day = d; }
+    html += bubble(m.role, m.text, i === msgs.length - 1 && m.role === "assistant");
+  });
+  $("#msgs").innerHTML = html;
+  wireActs();
+}
+
+function bubble(role, text, last = false) {
+  if (role === "user") return `<div class="msg me"><p>${esc(text).replace(/\n/g, "<br>")}</p></div>`;
+  return `<div class="msg it" data-text="${esc(text)}">${md(text)}
+    <div class="acts"><button class="act" data-copy aria-label="${esc(t("Copy"))}">${icon("copy", 18)}</button>${last
+      ? `<button class="act" data-again aria-label="${esc(t("Answer again"))}">${icon("again", 18)}<span>${esc(t("Answer again"))}</span></button>` : ""}</div></div>`;
+}
+
+function wireActs() {
+  for (const b of app.querySelectorAll("[data-copy]")) b.onclick = () => copy(b.closest(".msg").dataset.text || "");
+  for (const b of app.querySelectorAll("[data-again]")) b.onclick = again;
 }
 
 function md(s) {
@@ -286,19 +543,96 @@ function table(rows) {
     <tbody>${body.map(r => `<tr>${r.map(c => `<td>${span(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
+// ---------------------------------------------------------------- attached files: photos are made smaller on the phone
+function b64(blob) {
+  return new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(",")[1] || "");
+    r.onerror = () => no(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+function shrink(file, side = 1600) {
+  return new Promise((ok, no) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      ok(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error("image")); };
+    img.src = url;
+  });
+}
+
+async function readPicked(f) {
+  if (/^image\/(jpeg|png|webp|heic|heif)/.test(f.type)) {
+    try {
+      const url = await shrink(f);
+      return { name: (f.name || "photo").replace(/\.[^.]+$/, "") + ".jpg", data: url.split(",")[1], thumb: url };
+    } catch { /* sent as it is */ }
+  }
+  if (f.size > MAX_FILE) throw new Error("big");
+  return { name: f.name || "file", data: await b64(f) };
+}
+
+async function pick(files) {
+  for (const f of files) {
+    if (attached.length >= MAX_FILES) break;
+    try { attached.push(await readPicked(f)); } catch { toast(t("The file is too big (up to 8 MB).")); }
+  }
+  paintChips();
+}
+
+function paintChips() {
+  const el = $("#chips");
+  if (!el) return;
+  el.innerHTML = attached.map((f, i) => `<span class="chip">${f.thumb ? `<img src="${f.thumb}" alt="">` : icon("file", 16)}
+    <span class="name">${esc(f.name)}</span><button type="button" class="x" data-drop="${i}" aria-label="${esc(t("Remove"))}">${icon("x", 14)}</button></span>`).join("");
+  for (const b of el.querySelectorAll("[data-drop]")) b.onclick = () => { attached.splice(+b.dataset.drop, 1); paintChips(); };
+}
+
+// ---------------------------------------------------------------- sending, the answer coming in, Stop, Again
+function busy(on) {
+  const b = $("#send");
+  if (!b) return;
+  b.innerHTML = icon(on ? "stop" : "send");
+  b.classList.toggle("stopping", on);
+  b.setAttribute("aria-label", t(on ? "Stop" : "Send"));
+}
+
 async function send(text) {
   text = text.trim();
-  if (!text || current.sid) return;
+  const files = attached.slice();
+  if ((!text && !files.length) || current.sid) return;
   const box = $("#box"), msgs = $("#msgs");
-  box.value = ""; box.style.height = "auto";
-  msgs.insertAdjacentHTML("beforeend", bubble("user", text));
-  msgs.insertAdjacentHTML("beforeend", `<div class="msg it live"><p class="faint">${esc(t("Lanterna is thinking…"))}</p></div>`);
+  box.value = ""; grow();
+  attached = []; paintChips();
+  for (const b of app.querySelectorAll("[data-again]")) b.remove();
+  const shown = [text, ...files.map(f => "📎 " + f.name)].filter(Boolean).join("\n");
+  msgs.insertAdjacentHTML("beforeend", bubble("user", shown));
+  await answer({ tid: current.tid, text, files: files.map(f => ({ name: f.name, data: f.data })) });
+}
+
+async function again() {
+  if (current.sid || !current.tid) return;
+  const last = [...app.querySelectorAll(".msg.it")].pop();
+  if (last) last.remove();
+  await answer({ tid: current.tid, again: true });
+}
+
+async function answer(args) {
+  $("#msgs").insertAdjacentHTML("beforeend", `<div class="msg it live"><p class="faint">${esc(t("Lanterna is thinking…"))}</p></div>`);
   bottom();
   let r;
-  try { r = await call("send", { tid: current.tid, text }); } catch { return answerFailed("?"); }
+  try { r = await call("send", args); } catch { return answerFailed("?"); }
   if (r.error) return answerFailed(r.error);
-  current.tid = r.tid; current.sid = r.stream;
-  $("#send").textContent = t("Stop");
+  current.tid = r.tid; current.sid = r.stream; current.text = "";
+  busy(true);
   await stream(r.stream);
 }
 
@@ -306,35 +640,35 @@ function answerFailed(error) {
   const live = $(".live");
   if (live) { live.classList.remove("live"); live.innerHTML = `<p class="err">${esc(t("Lanterna couldn't answer: {error}", { error }))}</p>`; }
   current.sid = "";
-  const b = $("#send");
-  if (b) b.textContent = t("Send");
+  busy(false);
 }
 
 async function stream(sid) {
-  let offset = 0, text = "", misses = 0;
+  let offset = 0, misses = 0;
   const seen = new Set();
   while (current.sid === sid) {
     let p;
     try { p = await call("poll", { sid, offset }); misses = 0; } catch { if (++misses > 10) return answerFailed("?"); await sleep(1500); continue; }
-    if (p.replace) text = p.text || "";
-    else if (p.text) text += p.text;
+    if (current.sid !== sid) break;
+    if (p.replace) current.text = p.text || "";
+    else if (p.text) current.text += p.text;
     if (typeof p.offset === "number") offset = p.offset;
-    if (typeof p.final === "string") text = p.final;
-    const live = $(".live");
-    if (live && text) live.innerHTML = md(text);
+    if (typeof p.final === "string") current.text = p.final;
+    const live = $(".live"), follow = nearBottom();
+    if (live && current.text) live.innerHTML = md(current.text);
     for (const c of p.cards || []) if (!seen.has(c.id) && c.state === "pending") { seen.add(c.id); addCard(c); }
     if (p.done) {
-      if (live) live.classList.remove("live");
-      if (p.error && !text) return answerFailed(p.error);
+      if (p.error && !current.text) return answerFailed(p.error);
+      if (live) live.outerHTML = bubble("assistant", current.text, true);
+      wireActs();
       break;
     }
-    bottom();
+    if (follow) bottom();
     await sleep(400);
   }
   current.sid = "";
-  const b = $("#send");
-  if (b) b.textContent = t("Send");
-  bottom();
+  busy(false);
+  if (nearBottom()) bottom();
 }
 
 async function stop() {
@@ -346,10 +680,10 @@ function addCard(c) {
   const msgs = $("#msgs");
   if (!msgs || $(`[data-card="${CSS.escape(c.id)}"]`)) return;
   msgs.insertAdjacentHTML("beforeend", `<div class="card" data-card="${esc(c.id)}"><p>${esc(c.title)}</p>
-    <div class="row"><button class="btn ghost small" data-no>${esc(t("Cancel"))}</button>
+    <div class="row end"><button class="btn ghost small" data-no>${esc(t("Cancel"))}</button>
     <button class="btn primary small" data-yes>${esc(t("Confirm"))}</button></div></div>`);
   const el = msgs.lastElementChild;
-  const answer = async yes => {
+  const reply = async yes => {
     for (const b of el.querySelectorAll("button")) b.disabled = true;
     try {
       const r = await call(yes ? "confirm" : "cancel", { id: c.id });
@@ -357,9 +691,161 @@ function addCard(c) {
       $(".row", el).outerHTML = `<p class="state ${r.state === "done" ? "ok" : ""}">${esc(word)}${r.text ? " · " + esc(r.text) : ""}</p>`;
     } catch { for (const b of el.querySelectorAll("button")) b.disabled = false; }
   };
-  $("[data-yes]", el).onclick = () => answer(true);
-  $("[data-no]", el).onclick = () => answer(false);
+  $("[data-yes]", el).onclick = () => reply(true);
+  $("[data-no]", el).onclick = () => reply(false);
   bottom();
+}
+
+// ---------------------------------------------------------------- the chat's menu: memory, role, name, delete
+function chatMenu() {
+  if (!current.tid) return toast(t("Write the first message first."));
+  const p = sheet(`<p class="q">${esc(current.title || t("New chat"))}</p>
+    <button class="menu-item" data-act="memory">${icon("memory")}<span>${esc(t("Chat memory"))}</span></button>
+    <button class="menu-item" data-act="role">${icon("role")}<span>${esc(t("Role"))}</span><span class="val">${esc(roleName(current.role) || t("No role"))}</span></button>
+    <button class="menu-item" data-act="rename">${icon("pen")}<span>${esc(t("Rename chat"))}</span></button>
+    <button class="menu-item danger" data-act="delete">${icon("trash")}<span>${esc(t("Delete chat"))}</span></button>
+    <button class="btn ghost wide" data-close>${esc(t("Cancel"))}</button>`);
+  for (const b of p.querySelectorAll("[data-act]")) b.onclick = () => {
+    closeSheet();
+    ({ memory: () => go(paintMemory), role: rolePicker, rename: renameChat, delete: deleteChat })[b.dataset.act]();
+  };
+}
+
+async function rolePicker() {
+  const list = await roles();
+  const row = (id, label) => `<button class="menu-item${current.role === id ? " on" : ""}" data-role="${esc(id)}" role="menuitemradio" aria-checked="${current.role === id}">
+    <span>${esc(label)}</span>${current.role === id ? `<span class="val">✓</span>` : ""}</button>`;
+  const p = sheet(`<p class="q">${esc(t("Role"))}</p><div class="menu-list">${row("", t("No role"))}${list.map(r => row(r.id, `${r.icon} ${r.name}`)).join("")}</div>
+    <button class="btn ghost wide" data-close>${esc(t("Cancel"))}</button>`);
+  for (const b of p.querySelectorAll("[data-role]")) b.onclick = async () => {
+    closeSheet();
+    try {
+      const r = await call("set_role", { tid: current.tid, role: b.dataset.role });
+      if (r.ok) { current.role = r.role || ""; showRole(); toast(t("Saved")); }
+    } catch { toast(t("Couldn't save. Try again.")); }
+  };
+}
+
+async function renameChat() {
+  const name = await promptText(t("Rename chat"), current.title, t("Chat name"));
+  if (!name || name === current.title) return;
+  try {
+    if ((await call("rename", { tid: current.tid, title: name })).ok) {
+      current.title = name;
+      if ($("#title")) $("#title").textContent = name;
+      toast(t("Saved"));
+    }
+  } catch { toast(t("Couldn't save. Try again.")); }
+}
+
+async function deleteChat() {
+  if (!await ask(t("Delete this chat?"), t("It will be deleted on the computer too."), t("Delete"))) return;
+  try {
+    if ((await call("delete", { tid: current.tid })).ok) { current.tid = 0; back(); }
+  } catch { toast(t("Couldn't save. Try again.")); }
+}
+
+// ---------------------------------------------------------------- the chat's memory: notes and files Lanterna sees
+// with every message (it keeps them up to date itself; the user can change them too)
+let memory = { notes: "", files: [], limits: {} };
+
+function pinError(r) {
+  return t({ too_long: "It's too long: up to {n} characters.", exists: "A file with this name is already here.",
+    not_text: "Only text files, documents and PDFs can be kept here.", too_many: "There can be up to {n} files here.",
+    too_big: "The file is too big (up to 8 MB)." }[r.error] || "Couldn't save. Try again.", { n: r.limit || "" });
+}
+
+async function paintMemory() {
+  screen(bar(t("Chat memory"), { back: true, sub: current.title }),
+    `<section class="block"><h2>${esc(t("Notes"))}</h2>
+       <p class="faint small">${esc(t("Lanterna keeps here what this chat must not forget: where you are, goals, decisions. It sees this with every message, and you can change it."))}</p>
+       <textarea id="notes" class="field notes" rows="7"></textarea>
+       <div class="row end"><span class="state" id="nstate" role="status"></span><button class="btn primary small" id="nsave" disabled>${esc(t("Save"))}</button></div></section>
+     <section class="block"><h2>${esc(t("Files"))}</h2>
+       <p class="faint small">${esc(t("Records Lanterna sees with every message, like a training diary or a plan."))}</p>
+       <ul class="files" id="files"><li class="faint">${esc(t("Lanterna is thinking…"))}</li></ul>
+       <div class="row"><button class="btn ghost small with-icon" id="fnew">${icon("plus", 18)}<span>${esc(t("New file"))}</span></button>
+         <button class="btn ghost small with-icon" id="fadd">${icon("clip", 18)}<span>${esc(t("Add from the phone"))}</span></button></div>
+       <input type="file" id="fpick" class="hidden-input" accept=".txt,.md,.csv,.json,.pdf,.docx,.odt,.xlsx,text/*" tabindex="-1" aria-hidden="true"></section>`);
+  $("#back").onclick = back;
+  try { memory = await call("pins", { tid: current.tid }); } catch { return paintLost(); }
+  const notes = $("#notes"), nsave = $("#nsave");
+  if (!notes) return;
+  notes.value = memory.notes || "";
+  notes.maxLength = (memory.limits && memory.limits.notes) || 4000;
+  notes.addEventListener("input", () => { nsave.disabled = notes.value === (memory.notes || ""); $("#nstate").textContent = ""; });
+  nsave.onclick = async () => {
+    nsave.disabled = true;
+    try {
+      const r = await call("pin_notes", { tid: current.tid, notes: notes.value });
+      if (!r.ok) { $("#nstate").textContent = pinError(r); nsave.disabled = false; return; }
+      memory = { ...memory, ...r };
+      $("#nstate").textContent = t("Saved");
+    } catch { $("#nstate").textContent = t("Couldn't save. Try again."); nsave.disabled = false; }
+  };
+  paintFiles();
+  $("#fnew").onclick = () => go(() => paintFile(""));
+  $("#fadd").onclick = () => $("#fpick").click();
+  $("#fpick").onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > MAX_FILE) return toast(t("The file is too big (up to 8 MB)."));
+    try {
+      const r = await call("pin_upload", { tid: current.tid, file: { name: f.name, data: await b64(f) } });
+      if (!r.ok) return toast(pinError(r));
+      memory = { ...memory, ...r };
+      paintFiles();
+      toast(t("Saved"));
+    } catch { toast(t("Couldn't save. Try again.")); }
+  };
+}
+
+function paintFiles() {
+  const el = $("#files");
+  if (!el) return;
+  const files = memory.files || [];
+  el.innerHTML = files.length ? files.map((f, i) => `<li><button class="file-row" data-i="${i}">${icon("file")}
+      <span class="name">${esc(f.name)}</span><span class="when mono">${esc(when(f.at))}</span></button></li>`).join("")
+    : `<li class="faint small">${esc(t("No files yet."))}</li>`;
+  for (const b of el.querySelectorAll(".file-row")) b.onclick = () => {
+    const name = files[+b.dataset.i].name;
+    go(() => paintFile(name));
+  };
+}
+
+function paintFile(name) {
+  const f = (memory.files || []).find(x => x.name === name) || { name: "", text: "" };
+  screen(bar(name || t("New file"), { back: true, sub: current.title }),
+    `<section class="block grow-block"><label class="field-label" for="fname">${esc(t("File name"))}</label>
+       <input id="fname" class="field" maxlength="60" value="${esc(f.name)}">
+       <textarea id="ftext" class="field ftext" spellcheck="true"></textarea>
+       <div class="row"><span class="state" id="fstate" role="status"></span><span class="grow"></span>
+         ${name ? `<button class="btn ghost small danger-text" id="fdel">${esc(t("Delete"))}</button>` : ""}
+         <button class="btn primary small" id="fsave">${esc(t("Save"))}</button></div></section>`);
+  $("#back").onclick = back;
+  const text = $("#ftext");
+  text.value = f.text || "";
+  text.maxLength = (memory.limits && memory.limits.text) || 60000;
+  $("#fsave").onclick = async () => {
+    const newName = $("#fname").value.trim();
+    if (!newName) { $("#fstate").textContent = t("File name"); $("#fname").focus(); return; }
+    try {
+      const r = await call("pin_file", { tid: current.tid, name: newName, text: text.value, old: name });
+      if (!r.ok) { $("#fstate").textContent = pinError(r); return; }
+      memory = { ...memory, ...r };
+      toast(t("Saved"));
+      back();
+    } catch { $("#fstate").textContent = t("Couldn't save. Try again."); }
+  };
+  const del = $("#fdel");
+  if (del) del.onclick = async () => {
+    if (!await ask(t("Delete this file?"), name, t("Delete"))) return;
+    try {
+      const r = await call("pin_delete", { tid: current.tid, name });
+      if (r.ok) { memory = { ...memory, ...r }; back(); }
+    } catch { toast(t("Couldn't save. Try again.")); }
+  };
 }
 
 // ---------------------------------------------------------------- start
@@ -371,17 +857,18 @@ async function start() {
     if (code) { $("#code").value = code; pair(code); }
     return;
   }
-  screen(`<section class="pair"><img src="icon.svg" alt="" width="56" height="56"><p class="muted">${esc(t("Looking for your computer…"))}</p></section>`);
+  screen("", `<section class="pair"><img src="icon.svg" alt="" width="56" height="56"><p class="muted">${esc(t("Looking for your computer…"))}</p></section>`);
   if (!await findComputer()) return paintLost();
   try {
     const h = await call("hello");
     if (h.lang && h.lang !== lang) { lang = S.lang = h.lang; save(); document.documentElement.lang = lang; }
   } catch { return; }
-  paintChats();
+  home(paintChats);
 }
 
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && S.token && !current.sid && !current.tid && $(".chats")) paintChats();
+  if (document.visibilityState === "visible" && S.token && !current.sid && !current.tid && $(".chats")) fillChats();
 });
+fit();
 loadStrings().then(start);

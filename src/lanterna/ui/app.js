@@ -409,6 +409,21 @@ const STR = {
   "Unpin": { uk: "Відкріпити", it: "Non fissare più" },
   "Rename": { uk: "Перейменувати", it: "Rinomina" },
   "Rename chat": { uk: "Перейменувати розмову", it: "Rinomina la chat" },
+  // the chat's memory (1.1.12b18): notes and files the model sees with every message
+  "Chat memory": { uk: "Пам'ять розмови", it: "Memoria della chat" },
+  "Notes": { uk: "Нотатки", it: "Note" },
+  "New file": { uk: "Новий файл", it: "Nuovo file" },
+  "File name": { uk: "Назва файлу", it: "Nome del file" },
+  "No files yet.": { uk: "Файлів ще немає.", it: "Ancora nessun file." },
+  "Add a file": { uk: "Додати файл", it: "Aggiungi un file" },
+  "Delete this file?": { uk: "Видалити цей файл?", it: "Eliminare questo file?" },
+  "Couldn't save. Try again.": { uk: "Не вдалося зберегти. Спробуй ще раз.", it: "Non sono riuscita a salvare. Riprova." },
+  "It's too long: up to {n} characters.": { uk: "Задовго: щонайбільше {n} символів.", it: "È troppo lungo: al massimo {n} caratteri." },
+  "A file with this name is already here.": { uk: "Файл із такою назвою вже є.", it: "C'è già un file con questo nome." },
+  "Only text files, documents and PDFs can be kept here.": { uk: "Тут можна тримати лише текстові файли, документи й PDF.", it: "Qui si possono tenere solo file di testo, documenti e PDF." },
+  "There can be up to {n} files here.": { uk: "Тут може бути щонайбільше {n} файлів.", it: "Qui possono esserci al massimo {n} file." },
+  "Lanterna keeps here what this chat must not forget: where you are, goals, decisions. It sees this with every message, and you can change it.": { uk: "Тут Lanterna тримає те, що ця розмова не має забути: де ти зараз, цілі, рішення. Вона бачить це з кожним повідомленням, а ти можеш це змінити.", it: "Qui Lanterna tiene ciò che questa chat non deve dimenticare: a che punto sei, obiettivi, decisioni. Lo vede a ogni messaggio, e tu puoi cambiarlo." },
+  "Records Lanterna sees with every message, like a training diary or a plan.": { uk: "Записи, які Lanterna бачить з кожним повідомленням: наприклад, щоденник тренувань чи план.", it: "Testi che Lanterna vede a ogni messaggio, come un diario di allenamento o un piano." },
   "Chat name": { uk: "Назва розмови", it: "Nome della chat" },
   // for screen readers (NVDA, Narrator, Orca): buttons with a name, and what happens is said aloud
   "Send": { uk: "Надіслати", it: "Invia" },
@@ -1441,7 +1456,7 @@ function renderMain() {
       </div>
     </aside>
     <main class="main">
-      <div class="top"><button class="menu" id="menu" title="${esc(t("Chats"))}" aria-label="${esc(t("Chats"))}">${icon("menu")}</button><div class="title" id="title" role="heading" aria-level="1">Lanterna</div><div class="chip" id="model" hidden><i></i><span></span></div><button class="iconbtn" id="save-chat" title="${esc(t("Save chat"))}" hidden>${icon("save")}</button></div>
+      <div class="top"><button class="menu" id="menu" title="${esc(t("Chats"))}" aria-label="${esc(t("Chats"))}">${icon("menu")}</button><div class="title" id="title" role="heading" aria-level="1">Lanterna</div><div class="chip" id="model" hidden><i></i><span></span></div><button class="iconbtn" id="memory-chat" title="${esc(t("Chat memory"))}" aria-label="${esc(t("Chat memory"))}" hidden>${icon("pin")}<b class="mem-count" hidden></b></button><button class="iconbtn" id="save-chat" title="${esc(t("Save chat"))}" hidden>${icon("save")}</button></div>
       <div class="scroll" id="scroll"><div class="msgs" id="msgs"></div></div>
       <div class="composer">
         <button class="to-end" id="to-end" title="${esc(t("To the latest message"))}" aria-label="${esc(t("To the latest message"))}">${icon("down")}</button>
@@ -2134,6 +2149,111 @@ function privateDialog(w) {
   });
 }
 
+// ---------------------------------------------------------------- the chat's memory: notes and files Lanterna sees with
+// every message. The model keeps them up to date itself (chat_notes, pinned_file); the user can change them here too
+async function paintMemoryCount(id) {
+  const b = $("#memory-chat .mem-count");
+  if (!b) return;
+  b.hidden = true;
+  if (!id) return;
+  const m = await api.pins(id);
+  if (thread !== id) return;
+  const n = (m.files || []).length + (m.notes ? 1 : 0);
+  b.textContent = n > 9 ? "9+" : String(n);
+  b.hidden = !n;
+}
+
+function pinError(r) {
+  return t({ too_long: "It's too long: up to {n} characters.", exists: "A file with this name is already here.",
+    not_text: "Only text files, documents and PDFs can be kept here.", too_many: "There can be up to {n} files here." }[r.error]
+    || "Couldn't save. Try again.", { n: r.limit || "" });
+}
+
+async function chatMemory(tid) {
+  let m = await api.pins(tid);
+  const v = dialog(t("Chat memory"), `<section class="mem">
+    <h3>${esc(t("Notes"))}</h3>
+    <p class="muted">${esc(t("Lanterna keeps here what this chat must not forget: where you are, goals, decisions. It sees this with every message, and you can change it."))}</p>
+    <textarea class="field mem-notes" id="mem-notes" rows="6" aria-label="${esc(t("Notes"))}"></textarea>
+    <div class="dlg-btns"><small class="mem-state" id="mem-nstate" role="status"></small><button class="btn primary small" id="mem-nsave" disabled>${esc(t("Save"))}</button></div>
+    <h3>${esc(t("Files"))}</h3>
+    <p class="muted">${esc(t("Records Lanterna sees with every message, like a training diary or a plan."))}</p>
+    <ul class="mem-files" id="mem-files"></ul>
+    <div class="mem-edit" id="mem-edit" hidden>
+      <label class="cn-field"><b>${esc(t("File name"))}</b><input class="field" id="mem-fname" maxlength="60" autocomplete="off"></label>
+      <textarea class="field mem-text" id="mem-ftext" rows="14" aria-label="${esc(t("Files"))}"></textarea>
+      <div class="dlg-btns"><small class="mem-state" id="mem-fstate" role="status"></small>
+        <button class="btn ghost small danger" id="mem-fdel">${esc(t("Delete"))}</button>
+        <button class="btn ghost small" id="mem-fno">${esc(t("Cancel"))}</button>
+        <button class="btn primary small" id="mem-fsave">${esc(t("Save"))}</button></div>
+    </div>
+    <div class="dlg-btns" id="mem-fbtns"><button class="btn ghost small" id="mem-fnew">${icon("plus")} ${esc(t("New file"))}</button>
+      <button class="btn ghost small" id="mem-fadd">${icon("clip")} ${esc(t("Add a file"))}</button>
+      <input type="file" id="mem-fpick" hidden accept=".txt,.md,.csv,.json,.log,.pdf,.docx,.odt,.xlsx,text/*"></div>
+  </section>`, () => paintMemoryCount(thread));
+  const notes = $("#mem-notes", v), nsave = $("#mem-nsave", v), edit = $("#mem-edit", v);
+  notes.value = m.notes || "";
+  notes.maxLength = (m.limits && m.limits.notes) || 4000;
+  notes.oninput = () => { nsave.disabled = notes.value === (m.notes || ""); $("#mem-nstate", v).textContent = ""; };
+  nsave.onclick = async () => {
+    nsave.disabled = true;
+    const r = await api.save_pin_notes(tid, notes.value);
+    if (!r.ok) { $("#mem-nstate", v).textContent = pinError(r); nsave.disabled = false; return; }
+    m = { ...m, ...r };
+    $("#mem-nstate", v).textContent = t("Saved");
+  };
+  let open = null;                                       // the file being changed: its name ("" = a new one)
+  const list = () => {
+    const files = m.files || [];
+    $("#mem-files", v).innerHTML = files.length ? files.map((f, i) => `<li><button class="mem-file" data-i="${i}">${icon("file")}
+        <span>${esc(f.name)}</span><small class="muted">${esc(f.at ? new Date(f.at * 1000).toLocaleString(LANG, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "")}</small></button></li>`).join("")
+      : `<li class="muted">${esc(t("No files yet."))}</li>`;
+    v.querySelectorAll(".mem-file").forEach(b => { b.onclick = () => editFile(files[+b.dataset.i]); });
+  };
+  const editFile = f => {
+    open = f ? f.name : "";
+    $("#mem-fname", v).value = f ? f.name : "";
+    $("#mem-ftext", v).value = f ? f.text : "";
+    $("#mem-ftext", v).maxLength = (m.limits && m.limits.text) || 60000;
+    $("#mem-fdel", v).hidden = !f;
+    $("#mem-fstate", v).textContent = "";
+    edit.hidden = false;
+    $("#mem-fbtns", v).hidden = true;
+    (f ? $("#mem-ftext", v) : $("#mem-fname", v)).focus();
+  };
+  const shut = () => { edit.hidden = true; $("#mem-fbtns", v).hidden = false; open = null; };
+  $("#mem-fno", v).onclick = shut;
+  $("#mem-fsave", v).onclick = async () => {
+    const name = $("#mem-fname", v).value.trim();
+    if (!name) { $("#mem-fname", v).focus(); return; }
+    const r = await api.save_pin_file(tid, name, $("#mem-ftext", v).value, open || "");
+    if (!r.ok) { $("#mem-fstate", v).textContent = pinError(r); return; }
+    m = { ...m, ...r };
+    shut(); list();
+    toast(t("Saved"));
+  };
+  $("#mem-fdel", v).onclick = async () => {
+    if (!open || !confirm(t("Delete this file?"))) return;
+    const r = await api.delete_pin_file(tid, open);
+    if (r.ok) { m = { ...m, ...r }; shut(); list(); }
+  };
+  $("#mem-fnew", v).onclick = () => editFile(null);
+  $("#mem-fadd", v).onclick = () => $("#mem-fpick", v).click();
+  $("#mem-fpick", v).onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > MAX_FILE) { toast(`${f.name} ${t("is bigger than 20 MB")}`); return; }
+    const r = await api.add_pin_file(tid, { name: f.name, data: await readFile(f) });
+    if (!r.ok) { toast(pinError(r)); return; }
+    m = { ...m, ...r };
+    list();
+    toast(t("Saved"));
+  };
+  list();
+  notes.focus();
+}
+
 function renameChat(x) {
   const back = () => setTimeout(() => { const b = $(`#threads .th[data-id="${x.id}"]`); if (b) b.focus(); }, 0);
   const v = dialog(t("Rename chat"), `<section class="mcp-risk">
@@ -2189,6 +2309,9 @@ async function openThread(id, priv, keep) {   // keep: a redraw of the same new 
   thread = id;
   const sv = $("#save-chat");
   if (sv) { sv.hidden = !id; sv.onclick = async () => { if (thread) savedToast(await api.export_chat(thread)); }; }
+  const mb = $("#memory-chat");
+  if (mb) { mb.hidden = !id; mb.onclick = () => { if (thread) chatMemory(thread); }; }
+  paintMemoryCount(id);
   if (!(keep && !id)) { newChatFolder = undefined; newChatRole = ""; newChatDepth = ""; newChatCode = false; }
   paintFolder();
   paintRole();

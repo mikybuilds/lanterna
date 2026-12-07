@@ -130,7 +130,11 @@ def merge(a: dict, b: dict) -> dict:
         # …and so has its role (a built-in one or a helper)
         role = max((ta.get(uid) or {}, tb.get(uid) or {}), key=lambda r: r.get("role_at") or 0)
         if (role.get("role_at") or 0) > (row.get("role_at") or 0):
-            out["threads"][uid] = {**row, "role": role.get("role") or "", "role_at": role["role_at"]}
+            out["threads"][uid] = row = {**row, "role": role.get("role") or "", "role_at": role["role_at"]}
+        # …and so have its pinned notes and files (written on the phone, a title changed on the PC)
+        pins = max((ta.get(uid) or {}, tb.get(uid) or {}), key=lambda r: r.get("pins_at") or 0)
+        if (pins.get("pins_at") or 0) > (row.get("pins_at") or 0):
+            out["threads"][uid] = {**row, "pins": pins.get("pins") or {}, "pins_at": pins["pins_at"]}
     out["messages"] = {u: m for u, m in out["messages"].items() if m.get("thread") in out["threads"]}
     for part in ("profile", "prefs"):
         pa, pb = a.get(part, {}), b.get(part, {})

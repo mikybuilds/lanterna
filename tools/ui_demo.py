@@ -495,7 +495,8 @@ REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thre
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
         "check_private", "forget_private", "edit_last", "workdir", "backup_status", "sync_status", "github_status",
         "drive_status", "mail_status", "calendar_status", "calendar_connect", "calendar_disconnect", "phone_status", "phone_connect", "phone_unpair", "phone_remove", "phone_notices", "ntfy_status", "ntfy_on", "ntfy_off", "ntfy_test", "ntfy_text", "phone_app_status", "phone_app_on", "phone_app_off", "phone_app_code", "phone_app_forget", "phone_app_send_link", "mcp_status", "mcp_presets", "connectors", "voice_status", "tts_status", "tts_pick", "tts_catalog",
-        "desktop_status", "action_cancel", "action_confirm", "pulls", "agent_less", "agent_reset"}
+        "desktop_status", "action_cancel", "action_confirm", "pulls", "agent_less", "agent_reset",
+        "pins", "save_pin_notes", "save_pin_file", "delete_pin_file", "add_pin_file"}
 DEMO_HW = Hardware(gpu="NVIDIA GeForce RTX 3060", vram_gb=12.0, vram_exact=True, ram_gb=32.0,
                    disk_free_gb=61.4, disk_total_gb=445.0, os="win32")     # the same disk as DISK_FIG
 DEMO_OLLAMA = [{"name": "qwen3:8b", "size_gb": 5.2, "vision": False, "tools": True, "chat": True}]

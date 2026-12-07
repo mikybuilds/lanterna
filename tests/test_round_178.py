@@ -227,7 +227,8 @@ def test_a_whole_chat_from_the_phone(pa):
         time.sleep(0.02)
     assert p["done"] and "nothing planned" in text
     msgs = _call(api, token, "messages", tid=r["tid"]).json()["messages"]
-    assert msgs[0] == {"role": "user", "text": "What do I have tomorrow?"} and msgs[-1]["role"] == "assistant"
+    assert {k: msgs[0][k] for k in ("role", "text")} == {"role": "user", "text": "What do I have tomorrow?"}
+    assert msgs[0]["at"] > 0 and msgs[-1]["role"] == "assistant"
     ids = [x["id"] for x in _call(api, token, "threads").json()["threads"]]
     assert r["tid"] in ids
     assert _call(api, token, "messages", tid=999999).json() == {"error": "chat"}
@@ -299,7 +300,8 @@ def test_the_app_speaks_every_language_of_lanterna(pa):
             assert i18n.catalog(lang).get(s) or s == "Lanterna", (lang, s)
     js = (phoneapp.APP_DIR / "app.js").read_text(encoding="utf-8")
     import re
-    used = set(re.findall(r'\bt\("((?:[^"\\]|\\.)*)"', js)) | set(re.findall(r'(?:expired|tries): "([^"]+)"', js))
+    used = set(re.findall(r'\bt\("((?:[^"\\]|\\.)*)"', js)) | set(
+        re.findall(r'(?:expired|tries|too_long|exists|not_text|too_many|too_big): "([^"]+)"', js))
     assert used <= set(phoneapp.STRINGS), used - set(phoneapp.STRINGS)
 
 

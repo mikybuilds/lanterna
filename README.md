@@ -184,7 +184,8 @@ Write to Lanterna from your phone through your own Telegram bot. The answers com
 
 - The tunnel's address changes each time Lanterna starts. The app keeps its own files on the phone and finds the new address by itself in a secret ntfy topic, so the icon keeps working.
 - Each phone gets its own long key; the computer keeps only its hash. The same window lists the paired phones and removes any of them at once, and **Turn off the app** closes the tunnel.
-- The phone reaches only the chats: no settings, keys, files or connectors.
+- In the app: search the chats, start, rename or delete one, give it a role, copy an answer, ask again or stop it, send photos and files, and read or edit the chat's memory. **Back** is always at the top, or swipe from the left edge.
+- The phone reaches only the chats and their memory: no settings, keys, files on the computer or connectors.
 - Nothing on the computer listens to the network: the small server is on 127.0.0.1 and `cloudflared` only connects out. The text goes through Cloudflare, which opens the https there.
 - Tested on the computer in a phone-sized browser, with a real tunnel. Not yet on a real iPhone or Android.
 
@@ -251,6 +252,7 @@ Lanterna comes with a Chrome extension. With it Lanterna works in your Chrome, i
 
 - **Remember** things you tell it ("remember that I'm allergic to peanuts"). You can see and edit the list in Settings.
 - **Reminders** ("remind me in 20 minutes to stretch", "every weekday at 8 the bus"): a system notification, with "Snooze 10 min" while Lanterna is open. They can repeat every day, on weekdays, every week or every month without using a model. **Also when Lanterna is closed:** at a reminder's time the system starts it for a moment to show it (Windows: a task of your own in Task Scheduler, no admin rights; Linux: a systemd user timer), and one missed while the computer was off comes right after you sign in. Nothing runs in between; with no reminders left the task or timer goes away. Settings → Memory and reminders turns it off.
+- **Chat memory for long chats**: each chat keeps its own notes and pinned files (a training plan, a project spec) that go with every message, so the model doesn't lose the week, the day or what was decided when the chat gets long. The model keeps them up to date itself; you open and edit them with the pin button above the chat (in the terminal app: **Chat memory** in the chat commands, on the phone: the chat's menu). It can also find an older message of the chat by words, and it knows the day and time of each of your messages.
 - **Search the web** (DuckDuckGo, no key) and read pages, with the site name as the source.
 - **Weather and air quality** for any city (Open-Meteo, no key).
 - **Exchange rates and units**: today's official National Bank of Ukraine rate for about 60 currencies, and exact unit conversions (miles, sotkas, °F…) that work offline.

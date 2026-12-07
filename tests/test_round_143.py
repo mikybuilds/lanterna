@@ -89,7 +89,7 @@ def test_only_lines_without_a_model_are_card_notes(tmp_path):
     store.add(tid, "assistant", "✅ Moved 3 items to Downloads/Програми", "")     # Lanterna wrote it
     h = _history(store.messages(tid))
     assert [bool(m.get("note")) for m in h] == [False, False, True]
-    assert set(h[0]) == {"role", "content"}
+    assert set(h[0]) == {"role", "content", "at"}                # the user's words keep their time (chat._dated)
 
 
 # ---------------------------------------------------------------- saying it moved, but no tool did

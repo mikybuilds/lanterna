@@ -60,9 +60,18 @@ DOH = "https://cloudflare-dns.com/dns-query"   # Cloudflare's DNS: the tunnel is
 PID_FILE = "phone-tunnel.pid"              # the cloudflared Lanterna started, so one left behind (an update) is stopped
 RETRY_S = (5, 15, 30, 60, 120, 300)        # ntfy.sh is sometimes slow or away a moment: the address is said again
 REPOST_S = 6 * 3600                        # ntfy.sh keeps a message 12 hours: the address is said again before that
-MAX_BODY = 64_000
+MAX_BODY = 64_000                # a paired phone may send more: photos and files (MAX_FILES_BODY)
+MAX_FILES_BODY = 48_000_000           # four files of 8 MB, as base64
+MAX_SEND_FILES = 4
 MAX_DEVICES = 10
-CALLS = {"hello", "threads", "messages", "send", "poll", "stop", "confirm", "cancel"}
+
+
+class _NoChat(Exception):
+    """A call about a chat that isn't there (deleted on the computer meanwhile)."""
+
+
+CALLS = {"hello", "threads", "messages", "send", "poll", "stop", "confirm", "cancel", "search", "rename", "delete",
+         "pins", "pin_notes", "pin_file", "pin_delete", "pin_upload", "roles", "set_role"}
 LOG = {"app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phone app paired",
        "app_removed": "Phone removed from the app"}
 
@@ -74,7 +83,18 @@ STRINGS = ["Lanterna", "Type the code from your computer", "Lanterna on the comp
            "Lanterna is thinking…", "Lanterna couldn't answer: {error}", "No chats yet.", "Back",
            "This phone was removed on the computer. Pair it again with a new code.", "Unpair this phone",
            "Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen.",
-           "The phone app works while the computer is on and Lanterna is running.", "Too many wrong codes. Make a new one on the computer."]
+           "The phone app works while the computer is on and Lanterna is running.", "Too many wrong codes. Make a new one on the computer.",
+           # 1.1.12b18: the chat's menu and memory, files, search
+           "Search chats", "Nothing found.", "Today", "Yesterday", "More", "Copy", "Copied", "Answer again",
+           "Attach a file", "Remove", "The file is too big (up to 8 MB).", "Role", "No role", "Rename chat", "Chat name",
+           "Save", "Saved", "Couldn't save. Try again.", "Delete", "Delete chat", "Delete this chat?",
+           "It will be deleted on the computer too.", "This chat is gone.", "Write the first message first.",
+           "Chat memory", "Notes", "Files", "New file", "File name", "No files yet.", "Add from the phone",
+           "Delete this file?",
+           "Lanterna keeps here what this chat must not forget: where you are, goals, decisions. It sees this with every message, and you can change it.",
+           "Records Lanterna sees with every message, like a training diary or a plan.",
+           "It's too long: up to {n} characters.", "A file with this name is already here.",
+           "Only text files, documents and PDFs can be kept here.", "There can be up to {n} files here."]
 
 
 def _alphabet_code(n: int = CODE_LEN) -> str:
@@ -533,30 +553,71 @@ class PhoneApp:
 
     # ---------------------------------------------------------------- what the phone may do
     def call(self, device: dict, name: str, args: dict) -> dict:
+        try:
+            return self._call(device, name, args)
+        except _NoChat:
+            return {"error": "chat"}
+
+    def _call(self, device: dict, name: str, args: dict) -> dict:
         api, lang = self.api, self.s.lang
         if name == "hello":
             from . import __version__
             return {"lang": lang, "version": __version__, "device": device.get("name", ""),
                     "full_mode": self.status()["full_mode"]}
         if name == "threads":
-            return {"threads": [{"id": x["id"], "title": x.get("title") or "", "updated": x.get("updated") or 0}
-                                for x in api.threads()[:60]]}
+            return {"threads": [{"id": x["id"], "title": x.get("title") or "", "updated": x.get("updated") or 0,
+                                 "pinned": bool(x.get("pinned"))}
+                                for x in api.threads()[:80] if x["id"] > 0]}
+        if name == "search":
+            return {"threads": [{"id": x["id"], "title": x.get("title") or "", "updated": x.get("updated") or 0,
+                                 "snippet": str(x.get("snippet") or "")[:200]}
+                                for x in api.search_chats(str(args.get("q") or "")[:100]) if x["id"] > 0][:40]}
         if name == "messages":
-            tid = int(args.get("tid") or 0)
-            if tid <= 0 or not api.store.thread(tid):
-                return {"error": "chat"}
-            msgs = [{"role": m["role"], "text": str(m.get("content") or "")[:20000]}
+            tid = self._tid(args)
+            msgs = [{"role": m["role"], "text": str(m.get("content") or "")[:20000], "at": m.get("at") or 0}
                     for m in api.messages(tid) if m.get("role") in ("user", "assistant")][-60:]
-            return {"messages": msgs, "cards": [self._card(c) for c in api.cards(tid)]}
+            pins = api.store.pins(tid)
+            return {"messages": msgs, "cards": [self._card(c) for c in api.cards(tid)],
+                    "title": (api.store.thread(tid) or {}).get("title") or "",
+                    "pins": len(pins["files"]) + (1 if pins["notes"] else 0), "role": self._role_of(tid)}
+        if name in ("rename", "delete"):
+            tid = self._tid(args)
+            if name == "rename":
+                title = " ".join(str(args.get("title") or "").split())[:80]
+                return {"ok": bool(title) and api.rename_thread(tid, title)}
+            self.api.phone.add_log("deleted", (api.store.thread(tid) or {}).get("title") or str(tid))
+            return {"ok": api.delete_thread(tid)}
+        if name == "pins":
+            return api.pins(self._tid(args))
+        if name == "pin_notes":
+            return api.save_pin_notes(self._tid(args), str(args.get("notes") or ""))
+        if name == "pin_file":
+            return api.save_pin_file(self._tid(args), str(args.get("name") or ""), str(args.get("text") or ""),
+                                     str(args.get("old") or ""))
+        if name == "pin_delete":
+            return api.delete_pin_file(self._tid(args), str(args.get("name") or ""))
+        if name == "pin_upload":
+            f = args.get("file") if isinstance(args.get("file"), dict) else {}
+            return api.add_pin_file(self._tid(args), {"name": str(f.get("name") or "file"), "data": str(f.get("data") or "")})
+        if name == "roles":
+            return {"roles": self._roles(), "role": self._role_of(self._tid(args)) if args.get("tid") else ""}
+        if name == "set_role":
+            r = api.set_chat_role(self._tid(args), str(args.get("role") or ""))
+            return {"ok": r.get("ok", False), "role": self._role_of(self._tid(args))}
         if name == "send":
             text = str(args.get("text") or "").strip()[:8000]
-            if not text:
+            files = [{"name": str(f.get("name") or "file")[:120], "data": str(f.get("data") or "")}
+                     for f in (args.get("files") or [])[:MAX_SEND_FILES] if isinstance(f, dict) and f.get("data")]
+            again = bool(args.get("again"))
+            if not text and not files and not again:
                 return {"error": "empty"}
             tid = int(args.get("tid") or 0)
             if tid <= 0 or not api.store.thread(tid):
+                if again:
+                    return {"error": "chat"}
                 tid = api.new_thread()["id"]
-            self.api.phone.add_log("message", text[:80])
-            r = api.send(tid, text)
+            self.api.phone.add_log("message", (text or ", ".join(f["name"] for f in files) or "↻")[:80])
+            r = api.send(tid, text, files=files or None, again=again)
             if not r.get("ok"):
                 return {"error": r.get("message") or r.get("error") or "?", "tid": tid}
             return {"stream": r["stream"], "tid": tid}
@@ -576,6 +637,23 @@ class PhoneApp:
             self.api.phone.add_log("confirmed" if name == "confirm" else "cancelled", r.get("text") or aid)
             return {"state": r.get("state", ""), "text": r.get("text", "")}
         return {"error": "unknown"}
+
+    def _tid(self, args: dict) -> int:
+        """The chat a call is about: one of the saved chats (a private chat never reaches the phone)."""
+        tid = int(args.get("tid") or 0)
+        if tid <= 0 or not self.api.store.thread(tid):
+            raise _NoChat
+        return tid
+
+    def _roles(self) -> list[dict]:
+        from . import i18n
+        from .roles import ICONS, ROLES
+        lang = self.s.lang
+        return ([{"id": rid, "name": i18n.t(name, lang), "icon": icon} for rid, (name, icon, _) in ROLES.items()]
+                + [{"id": h["id"], "name": h["name"], "icon": ICONS.get(h["icon"], "👤")} for h in self.api.helpers()])
+
+    def _role_of(self, tid: int) -> str:
+        return self.api.chat_role(tid).get("role", "")
 
     def _card(self, c: dict) -> dict:
         from .app import action_title
@@ -632,7 +710,9 @@ class PhoneApp:
                 parts = self.path.split("?")[0].strip("/").split("/")
                 n = int(self.headers.get("Content-Length") or 0)
                 if n > MAX_BODY:
-                    return self._json(413, {})
+                    auth = self.headers.get("Authorization") or ""
+                    if n > MAX_FILES_BODY or not app.device_for(auth[7:].strip() if auth.startswith("Bearer ") else ""):
+                        return self._json(413, {})
                 try:
                     args = json.loads(self.rfile.read(n) or b"{}")
                 except ValueError:

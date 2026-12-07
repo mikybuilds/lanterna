@@ -1301,3 +1301,23 @@ body.panel .top #save-chat { display: none; }
 .cc-warn { display: flex; align-items: center; gap: 6px; color: var(--amber); }
 .cc-warn .i { width: 14px; height: 14px; flex: none; }
 .cl-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 2px; }
+
+/* the chat's memory (1.1.12b18): notes and files the model sees with every message */
+#memory-chat { position: relative; }
+.mem-count { position: absolute; top: 2px; right: 0; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+  background: var(--flame); color: var(--on-flame); font: 600 10px/15px var(--font); text-align: center; }
+.mem-count[hidden] { display: none; }
+.mem h3 { margin: 18px 0 4px; font: 600 15px/1.3 var(--font); }
+.mem h3:first-child { margin-top: 0; }
+.mem > p.muted { margin: 0 0 10px; font-size: 13px; line-height: 1.45; }
+.mem-notes, .mem-text { width: 100%; resize: vertical; font: 400 14px/1.5 var(--font); min-height: 140px; }
+.mem-text { font-family: var(--mono); font-size: 13px; margin-top: 10px; min-height: 280px; }
+.mem-state { margin-right: auto; align-self: center; color: var(--muted); }
+.mem-files { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.mem-files li.muted { padding: 10px 0; font-size: 13px; }
+.mem-file { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--line);
+  color: var(--text); text-align: left; border-radius: 0; }
+.mem-file:hover { background: var(--bg-2); }
+.mem-file svg { width: 18px; height: 18px; color: var(--amber); flex: none; }
+.mem-file span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-edit { margin-top: 12px; }

@@ -77,26 +77,26 @@ def about(lang: str = "en", window: bool = True, platform: str = sys.platform, v
         "Chats, settings and keys can go to the user's other computers through their Google Drive "
         f"({q('Settings')} → {q('Account and sync')}).",
         f"- Install on Windows: Lanterna-Setup-x.y.z.exe from the latest release ({HOMEPAGE}/releases/latest), no "
-        "admin rights needed. If Windows warns (no code signing): More info → Run anyway. A portable zip is in the same release.",
+        "admin rights needed. If Windows warns: More info → Run anyway. A portable zip is there too.",
         f"- Install on Linux: Python 3.10 or newer, pipx and git, then `pipx install git+{HOMEPAGE}`. `lanterna` "
         "starts it in a terminal; `lanterna desktop` adds it to the app menu.",
-        f"- Updates: Lanterna says when a new version is out ({q('Settings')} → {q('General')} → {q('Updates')}: "
-        f"{q('Check for a new version when Lanterna starts')}); "
+        f"- Updates: Lanterna says when a new version is out ({q('Settings')} → {q('General')} → {q('Updates')}); "
         f"{q('Update now')} in that notice updates it (on Windows only the changed "
         "files); the chats, settings and keys stay. On Linux it runs `pipx upgrade lanterna`.",
         f"- Local models: {q('Settings')} → {q('General')} → {q('Local models')} (when the mode isn't Cloud) "
-        f"suggests the ones that fit this computer, and {q('More models from Hugging Face')} lists any GGUF model "
-        "people use now, with each file's size and whether it runs here. In the terminal: `lanterna local search <words>`.",
-        f"- Folders for chats: {q('Move to folder')} in a chat's ⋯ menu (or drag it onto a folder); {q('New folder')} "
+        f"suggests ones that fit this computer; {q('More models from Hugging Face')} lists GGUF models with "
+        "their size and whether they run here. In the terminal: `lanterna local search <words>`.",
+        f"- Folders for chats: {q('Move to folder')} in a chat's ⋯ menu; {q('New folder')} "
         f"is the + next to {q('Folders')}. Deleting a folder keeps its chats. Terminal: the menu (Ctrl+P).",
         f"- How long it thinks: the {q('Thinking')} button under the message box, for one chat: {q('Quick')} "
-        f"answers at once and briefly, {q('Medium')} is as usual, {q('Long thinking')} thinks longer, for hard "
-        "tasks. In the terminal: F5.",
+        f"is fast and brief, {q('Medium')} as usual, {q('Long thinking')} for hard tasks. In the terminal: F5.",
         f"- Roles and the user's own helpers: the {q('Role')} button under the message box gives one chat a role: "
         f"{q('Tutor')}, {q('Translator')}, {q('Proofreader')} or a helper of the user's. {q('New helper')} at the "
         "end of that list makes one (name, icon, instructions, 3 example questions); change "
         f"them there or in {q('Settings')} → {q('Chats')} → {q('My helpers')}. Terminal: F6, `lanterna ask --role "
         "<name>`. A role described in a chat becomes a helper by itself.",
+        f"- {q('Chat memory')}: notes and pinned files of one chat, sent with each message (the pin above "
+        "the chat, the phone's chat menu); the model keeps them up to date.",
         f"- This computer: {here}.",
         f"- {q('Settings')}, tab by tab: {settings_map(lang)}.",
     ])

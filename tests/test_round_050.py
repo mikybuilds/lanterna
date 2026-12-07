@@ -238,7 +238,8 @@ def test_a_long_chat_is_summarized_and_the_summary_goes_to_the_model(tmp_path, m
     wait(a.send(tid, "питання 15")["stream"])
     body = bodies[-1]
     assert "Міша вчить Flowgorithm." in body["messages"][0]["content"]
-    texts = [m["content"] for m in body["messages"][1:]]
+    from lanterna.chat import strip_time_tag                # earlier user messages come with their time in front
+    texts = [strip_time_tag(m["content"]) for m in body["messages"][1:]]
     assert "питання 4" not in texts and "питання 5" in texts   # messages 0-9 are in the summary, not sent again
     shown = a.messages(tid)
     assert shown[10].get("after_summary") and not any(m.get("after_summary") for m in shown[:10] + shown[11:])
