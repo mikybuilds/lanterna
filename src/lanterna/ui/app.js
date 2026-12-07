@@ -56,6 +56,8 @@ const STR = {
   "The key works!": { uk: "Ключ працює!", it: "La chiave funziona!" },
   "This key doesn't work. Check that you copied all of it.": { uk: "Цей ключ не працює. Перевір, чи скопіював його повністю.", it: "Questa chiave non funziona. Controlla di averla copiata tutta." },
   "No internet connection to {p}.": { uk: "Немає з'єднання з {p}.", it: "Nessuna connessione a {p}." },
+  "Your Google Drive is full, so Lanterna can't save its copy there. Free some space in Drive: Lanterna tries again by itself.": { uk: "Твій Google Drive заповнений, тож Lanterna не може зберегти там свою копію. Звільни трохи місця на Drive: Lanterna спробує знову сама.", it: "Il tuo Google Drive è pieno, quindi Lanterna non può salvarci la sua copia. Libera un po' di spazio su Drive: Lanterna riprova da sola." },
+  "Google Drive asked to wait a little. Lanterna tries again by itself in a few minutes.": { uk: "Google Drive попросив трохи зачекати. Lanterna спробує знову сама за кілька хвилин.", it: "Google Drive ha chiesto di aspettare un po'. Lanterna riprova da sola tra qualche minuto." },
   "Something went wrong: {e}": { uk: "Щось пішло не так: {e}", it: "Qualcosa è andato storto: {e}" },
   "The model stopped answering. Retry uses another one.": { uk: "Модель перестала відповідати. «Ще раз» спробує іншу.", it: "Il modello ha smesso di rispondere. «Riprova» ne usa un altro." },
   "The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.": { uk: "Сервіс не прийняв цей запит (можливо, чат задовгий). Натисни «Ще раз» або почни новий чат.", it: "Il servizio non ha accettato questa richiesta (forse la chat è troppo lunga). Premi «Riprova» o inizia una nuova chat." },
@@ -1600,6 +1602,7 @@ function renderQuick() {
 
 // ---------------------------------------------------------------- Chrome's side panel (Lanterna's extension)
 const MODES = [["ask", "Ask first"], ["semi", "Semi-automatic"], ["full", "Automatic"]];
+const SYNC_ERR = { drive_full: "Your Google Drive is full, so Lanterna can't save its copy there. Free some space in Drive: Lanterna tries again by itself.", drive_busy: "Google Drive asked to wait a little. Lanterna tries again by itself in a few minutes." };   // sync stays signed in
 let panelState = {};
 let recDialog = false;                                 // the "name this shortcut" dialog is open
 function renderPanel() {
@@ -5505,7 +5508,7 @@ async function drivePanel(box) {
   if (!box || !box.isConnected) return;
   const st = await api.drive_status();
   const again = ms => setTimeout(() => drivePanel(box), ms);
-  const err = st.error ? `<p class="sync-err">${esc(st.error === "signed_out" ? t("Google Drive was disconnected. Connect it again.") : st.error)}</p>` : "";
+  const err = st.error ? `<p class="sync-err">${esc(st.error === "signed_out" ? t("Google Drive was disconnected. Connect it again.") : SYNC_ERR[st.error] ? t(SYNC_ERR[st.error]) : st.error)}</p>` : "";
   const head = `<div class="row"><div class="grow"><b>${icon("cloud")} Google Drive</b><small class="plain">${st.phase === "ready" ? esc(st.account ? t("Connected as {account}", { account: st.account }) : t("Connected"))
     : t("Lets the assistant create folders and save files in your Google Drive, after you confirm each one. It sees only what it created itself.")}</small></div>
     ${st.phase === "ready" ? `<button class="btn ghost small" id="gd-off">${t("Disconnect")}</button>`
@@ -5575,6 +5578,7 @@ async function syncPanel(box, onReady) {
     gone: t("The copy in Google Drive was deleted on another device. Enter the new password from that device, or set sync up again here."),
     has_password: t("The copy in Google Drive has a password. Enter it, or start over if you forgot it."),
     signed_out: t("You were signed out. Sign in again to keep syncing."),
+    drive_full: t(SYNC_ERR.drive_full), drive_busy: t(SYNC_ERR.drive_busy),
     scope: t("Google didn't give Lanterna the permission it needs. Sign in again and leave the box for Lanterna's own folder ticked.") };
   const err = st.error ? `<p class="sync-err">${esc(errText[st.error] || t("Couldn't sync: {error}", { error: st.error }))}</p>` : "";
   const again = ms => setTimeout(() => syncPanel(box, onReady), ms);

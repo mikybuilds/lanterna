@@ -460,12 +460,18 @@ class RemoteZip:
         return out
 
 
+JOURNAL = "swap.json"           # <app>/_update/swap.json: how far the last swap got
+
+
 def swap(app: Path, take: list[str], gone: list[str], files_list: bytes) -> None:
     """Puts the new files (waiting in <app>/_update/new) in place. Each old file is first moved into
     <app>/_update/old (Windows lets a running program's own files be moved, not overwritten), so nothing is lost:
     if one step fails, every file goes back where it was and the old version keeps working."""
     new, old = app / STAGE / "new", app / STAGE / "old"
     done: list[tuple[Path, Path | None, Path | None]] = []      # (place, where the old file went, where the new came from)
+    journal = app / STAGE / JOURNAL                 # a power cut in the middle: the old files are not cleaned away
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text(json.dumps({"state": "swapping", "take": take, "gone": gone}), encoding="utf-8")
     try:
         for rel in [*take, *gone, FILES_LIST]:
             dest = app / rel
@@ -484,6 +490,7 @@ def swap(app: Path, take: list[str], gone: list[str], files_list: bytes) -> None
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(src, dest)
                 done[-1] = (dest, bak, src)
+        journal.write_text(json.dumps({"state": "done"}), encoding="utf-8")
     except OSError as e:
         for dest, bak, src in reversed(done):
             try:
@@ -493,6 +500,10 @@ def swap(app: Path, take: list[str], gone: list[str], files_list: bytes) -> None
                     os.replace(bak, dest)
             except OSError:
                 pass
+        try:
+            journal.unlink()                        # everything went back: nothing half-done to keep
+        except OSError:
+            pass
         raise RuntimeError(f"a file of Lanterna couldn't be replaced ({e.__class__.__name__}): nothing was changed") from e
 
 
@@ -522,8 +533,20 @@ def cleanup_app(app: Path | None = None) -> None:
     """At start: removes <app>/_update, what an earlier update left there (the old files, unfinished downloads).
     Only that folder of Lanterna's own."""
     app = app or app_dir()
-    if app and (app / STAGE).is_dir():
-        shutil.rmtree(app / STAGE, ignore_errors=True)
+    if not app or not (app / STAGE).is_dir():
+        return
+    try:
+        state = json.loads((app / STAGE / JOURNAL).read_text(encoding="utf-8")).get("state")
+    except (OSError, ValueError, AttributeError):
+        state = None                                # no journal: an older update, or only downloads
+    if state == "swapping":                         # it stopped half-way (a power cut): the old files are the only copy
+        try:
+            from . import errlog
+            errlog.warn("update", "an update stopped while replacing files: _update/old is kept; install again")
+        except Exception:                           # noqa: BLE001
+            pass
+        return
+    shutil.rmtree(app / STAGE, ignore_errors=True)
 
 
 def wait_for(pid: int, timeout: float = 30) -> None:

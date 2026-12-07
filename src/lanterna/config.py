@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -188,7 +189,14 @@ class Settings:
                 out.write(text)
                 out.flush()
                 os.fsync(out.fileno())                      # on the disk before it takes the old file's place
-            tmp.replace(f)
+            for wait in (0.05, 0.2, 0.5, 1.0, 0):           # Windows: an antivirus or a backup program may hold it a moment
+                try:
+                    tmp.replace(f)
+                    break
+                except PermissionError:
+                    if not wait:
+                        raise
+                    time.sleep(wait)
             try:                                            # the same text as settings.bak: what load falls back to
                 f.with_suffix(".bak").write_text(text, encoding="utf-8")
             except OSError:

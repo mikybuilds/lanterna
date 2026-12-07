@@ -2686,3 +2686,11 @@ _T.update({
     "The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.": {"uk": "Сервіс не прийняв цей запит (можливо, чат задовгий). Натисни «Ще раз» або почни новий чат.", "it": "Il servizio non ha accettato questa richiesta (forse la chat è troppo lunga). Premi «Riprova» o inizia una nuova chat."},
     "Something went wrong. Press Retry; if it happens again, send a bug report.": {"uk": "Щось пішло не так. Натисни «Ще раз»; якщо повториться, надішли звіт про помилку.", "it": "Qualcosa è andato storto. Premi «Riprova»; se succede ancora, invia una segnalazione."},
 })
+
+
+# Round 185 (1.1.12b21): data safety: a full or busy Google Drive keeps the account.
+_T.update({
+    "Your Google Drive is full, so Lanterna can't save its copy there. Free some space in Drive: Lanterna tries again by itself.": {"uk": "Твій Google Drive заповнений, тож Lanterna не може зберегти там свою копію. Звільни трохи місця на Drive: Lanterna спробує знову сама.", "it": "Il tuo Google Drive è pieno, quindi Lanterna non può salvarci la sua copia. Libera un po' di spazio su Drive: Lanterna riprova da sola."},
+    "Google Drive asked to wait a little. Lanterna tries again by itself in a few minutes.": {"uk": "Google Drive попросив трохи зачекати. Lanterna спробує знову сама за кілька хвилин.", "it": "Google Drive ha chiesto di aspettare un po'. Lanterna riprova da sola tra qualche minuto."},
+    "Lanterna's chats file was damaged, so it started a new one. The old file is kept as {name} in its data folder. To get your chats back, restore a backup (Settings → Chats → Backups).": {"uk": "Файл чатів Lanterna був пошкоджений, тому вона почала новий. Старий файл збережено як {name} у її папці даних. Щоб повернути чати, віднови резервну копію (Налаштування → Розмови → Резервні копії).", "it": "Il file delle chat di Lanterna era danneggiato, quindi ne ha iniziato uno nuovo. Il vecchio file è conservato come {name} nella sua cartella dati. Per riavere le chat, ripristina un backup (Impostazioni → Chat → Backup)."},
+})

@@ -2181,5 +2181,8 @@
  "The answer stopped here.": "La respuesta se cortó aquí.",
  "Lanterna is still answering in this chat (maybe from your phone). Wait a moment and send it again.": "Lanterna todavía está respondiendo en este chat (quizá desde tu teléfono). Espera un momento y envíalo de nuevo.",
  "The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.": "El servicio no aceptó esta solicitud (quizá el chat es demasiado largo). Pulsa Reintentar o empieza un chat nuevo.",
- "Something went wrong. Press Retry; if it happens again, send a bug report.": "Algo salió mal. Pulsa Reintentar; si vuelve a pasar, envía un informe de error."
+ "Something went wrong. Press Retry; if it happens again, send a bug report.": "Algo salió mal. Pulsa Reintentar; si vuelve a pasar, envía un informe de error.",
+ "Your Google Drive is full, so Lanterna can't save its copy there. Free some space in Drive: Lanterna tries again by itself.": "Tu Google Drive está lleno, así que Lanterna no puede guardar allí su copia. Libera algo de espacio en Drive: Lanterna lo intentará de nuevo sola.",
+ "Google Drive asked to wait a little. Lanterna tries again by itself in a few minutes.": "Google Drive pidió esperar un poco. Lanterna lo intentará de nuevo sola en unos minutos.",
+ "Lanterna's chats file was damaged, so it started a new one. The old file is kept as {name} in its data folder. To get your chats back, restore a backup (Settings → Chats → Backups).": "El archivo de chats de Lanterna estaba dañado, así que empezó uno nuevo. El archivo antiguo se guarda como {name} en su carpeta de datos. Para recuperar tus chats, restaura una copia de seguridad (Ajustes → Chats → Copias de seguridad)."
 }

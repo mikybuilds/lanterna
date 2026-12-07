@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS facts (id INTEGER PRIMARY KEY, text TEXT NOT NULL, at
 CREATE TABLE IF NOT EXISTS reminders (id INTEGER PRIMARY KEY, text TEXT NOT NULL, due REAL NOT NULL,
     done INTEGER NOT NULL DEFAULT 0, created REAL);
 CREATE TABLE IF NOT EXISTS deleted (uid TEXT PRIMARY KEY, at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value);
+CREATE TRIGGER IF NOT EXISTS threads_top AFTER DELETE ON threads BEGIN
+  INSERT OR REPLACE INTO meta(key, value)
+  VALUES ('threads_top', max(OLD.id, coalesce((SELECT value FROM meta WHERE key = 'threads_top'), 0)));
+END;
 CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, text TEXT NOT NULL, every TEXT NOT NULL DEFAULT 'day',
     at TEXT NOT NULL DEFAULT '08:00', day INTEGER NOT NULL DEFAULT 0, only_if TEXT NOT NULL DEFAULT '',
     next REAL NOT NULL, last REAL NOT NULL DEFAULT 0, last_result TEXT NOT NULL DEFAULT '',
@@ -120,14 +125,73 @@ def new_uid() -> str:
     return uuid.uuid4().hex
 
 
+# A new chat's number is above every number a chat ever had: a deleted chat's settings (folder, code mode, morning
+# card, Telegram chat) never pass to a new one. meta.threads_top is kept by the threads_top trigger.
+_NEXT_THREAD = "(SELECT max(coalesce((SELECT max(id) FROM threads), 0), coalesce((SELECT value FROM meta WHERE key = 'threads_top'), 0)) + 1)"
+
+
 class Store:
     def __init__(self, path: Path | None = None):
         self.path = path or data_dir() / "lanterna.db"
-        self._db = sqlite3.connect(self.path, check_same_thread=False)
+        self._lock = threading.Lock()
+        self.recovered = ""                  # the damaged file's new name when Lanterna had to start a new one
+        try:
+            self._open()
+        except sqlite3.DatabaseError as e:
+            if not self._damaged():
+                raise                        # locked by another program, or a bug: not a reason to set the chats aside
+            self._set_aside(e)
+            self._open()
+        self.changes = 0                     # bumped on every write; sync uses it to know when to upload
+        self.on_reminders = None             # called after a reminder is added, cancelled or snoozed
+        # private chats: only in memory (negative ids), never in the database, the sync or a backup
+        self._private: dict[int, dict] = {}
+        self._next_private = -1
+
+    def _damaged(self) -> bool:
+        """SQLite's own check says the file is broken (not a database, a damaged page)."""
+        if str(self.path) == ":memory:":
+            return False
+        try:
+            db = sqlite3.connect(self.path)
+            try:
+                return str(db.execute("PRAGMA quick_check").fetchone()[0]).lower() != "ok"
+            finally:
+                db.close()
+        except sqlite3.OperationalError as e:
+            return not re.search(r"locked|busy|unable to open|readonly|disk i/o", str(e), re.I)
+        except sqlite3.DatabaseError:
+            return True
+
+    def _set_aside(self, e: Exception) -> None:
+        """A damaged chats file is renamed, never deleted (it can still be sent to someone who saves what is left),
+        and an empty one takes its place: Lanterna starts instead of closing at once. The window says so."""
+        try:
+            self._db.close()
+        except Exception:                     # noqa: BLE001  never opened
+            pass
+        path = Path(self.path)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        for tail in ("", "-wal", "-shm", "-journal"):
+            f = path.with_name(path.name + tail)
+            if f.exists():
+                f.replace(path.with_name(f"{path.name}.broken-{stamp}{tail}"))
+        self.recovered = f"{path.name}.broken-{stamp}"
+        try:                                  # the window says so at its next start, even when the reminder helper found it
+            path.with_name(path.name + ".broken-note").write_text(self.recovered, encoding="utf-8")
+        except OSError:
+            pass
+        try:
+            from . import errlog
+            errlog.error("store: the chats file was damaged and set aside", e)
+        except Exception:                     # noqa: BLE001
+            pass
+
+    def _open(self) -> None:
+        self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
         self._db.row_factory = sqlite3.Row
         # SQLite's own lower() changes only Latin letters: lc() lowers any language ("Алергія" = "алергія")
         self._db.create_function("lc", 1, lambda s: (s or "").lower(), deterministic=True)
-        self._lock = threading.Lock()
         with self._lock:
             self._db.execute("PRAGMA foreign_keys = ON")
             self._db.executescript(_SCHEMA)
@@ -141,11 +205,6 @@ class Store:
                     self._db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_uid ON {table}(uid)")
                 if "name" not in {r[1] for r in self._db.execute("PRAGMA table_info(tasks)")}:   # tasks have no uid
                     self._db.execute("ALTER TABLE tasks ADD COLUMN name TEXT NOT NULL DEFAULT ''")
-        self.changes = 0                     # bumped on every write; sync uses it to know when to upload
-        self.on_reminders = None             # called after a reminder is added, cancelled or snoozed
-        # private chats: only in memory (negative ids), never in the database, the sync or a backup
-        self._private: dict[int, dict] = {}
-        self._next_private = -1
 
     def _q(self, sql: str, args: tuple = ()) -> list[dict]:
         with self._lock, self._db:
@@ -180,7 +239,7 @@ class Store:
         now = time.time()
         with self._lock, self._db:
             self.changes += 1
-            return self._db.execute("INSERT INTO threads(uid, title, title_at, created, updated) VALUES (?,?,?,?,?)",
+            return self._db.execute("INSERT INTO threads(id, uid, title, title_at, created, updated) VALUES (" + _NEXT_THREAD + ", ?,?,?,?,?)",
                                     (new_uid(), title, now if title else 0, now, now)).lastrowid
 
     def threads(self) -> list[dict]:
@@ -632,8 +691,8 @@ class Store:
                         n += db.execute("UPDATE threads SET pins=?, pins_at=? WHERE uid=? AND pins_at<?",
                                         (pins, pins_at, uid, pins_at)).rowcount
                 elif uid not in gone:
-                    ids[uid] = db.execute("INSERT INTO threads(uid, title, title_at, created, updated, pinned, pinned_at,"
-                                          " folder, folder_at, role, role_at, pins, pins_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    ids[uid] = db.execute("INSERT INTO threads(id, uid, title, title_at, created, updated, pinned, pinned_at,"
+                                          " folder, folder_at, role, role_at, pins, pins_at) VALUES (" + _NEXT_THREAD + ", ?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                           (uid, t["title"], t["title_at"], t["created"], t["created"], pin, pin_at,
                                            folder, folder_at, role, role_at, pins, pins_at)).lastrowid
                     n += 1
@@ -725,8 +784,8 @@ class Store:
                 role = role if role in ROLES else hmap.get(role, "")
                 pins = clean_pins(t.get("pins"))
                 pins = "" if not pins["notes"] and not pins["files"] else json.dumps(pins, ensure_ascii=False)
-                back[uid] = db.execute("INSERT INTO threads(uid, title, title_at, created, updated, pinned, pinned_at,"
-                                       " folder, folder_at, role, role_at, pins, pins_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                back[uid] = db.execute("INSERT INTO threads(id, uid, title, title_at, created, updated, pinned, pinned_at,"
+                                       " folder, folder_at, role, role_at, pins, pins_at) VALUES (" + _NEXT_THREAD + ", ?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                        (alias(uid), str(t.get("title") or ""), t.get("title_at") or 0, created,
                                         created, 1 if t.get("pinned") else 0, t.get("pinned_at") or 0,
                                         str(t.get("folder") or "")[:40], t.get("folder_at") or 0,

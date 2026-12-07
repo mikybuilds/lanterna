@@ -13,6 +13,7 @@ import shutil
 import time
 import uuid
 from dataclasses import asdict
+from pathlib import Path
 
 from . import AUTHOR, HOMEPAGE, __version__, bugreport, errlog, hardware, keys, local, quiet
 from .chat import (MAX_HISTORY, KEEP_RECENT, Conversation, Questions, Redo, ToolUse, about_me, chat_title, follow_ups,
@@ -58,6 +59,8 @@ THEMES = ("dark", "light", "system")             # Settings → General → Them
 
 STREAM_KEEP = 120.0         # seconds a finished answer can still be polled again
 STREAM_MAX = 1800.0         # an answer still "running" after this is taken as stuck
+BACKUP_DAYS = 30            # Lanterna's copies of files from before a change are kept this long
+RUNNING = 2                 # tasks.paused: a "write me later" task taken for its run (1 = paused by the user)
 STOP_GRACE = 1.5            # Stop: the answer ends at once if the model (or a wait, a tool) doesn't let go by then
 
 
@@ -265,6 +268,10 @@ class Api:
         self._learned: dict[int, tuple[threading.Event, list[dict]]] = {}  # facts the side model added after an answer
         self._lock = threading.Lock()
         self._alerts: list[dict] = []       # reminders that fired, waiting for the UI
+        broken = self._broken_note()
+        if broken:                                          # the chats file was damaged and set aside (Store)
+            self._alerts.append({"kind": "broken", "tid": 0, "text": t(
+                "Lanterna's chats file was damaged, so it started a new one. The old file is kept as {name} in its data folder. To get your chats back, restore a backup (Settings → Chats → Backups).", self.settings.lang, name=broken)})
         self._retry: dict[int, dict] = {}   # chats whose answer ran out of limits: {tid: {at, tries}} (finish_due)
         self._hw: hardware.Hardware | None = None
         self._downloads = local.Downloads()
@@ -292,8 +299,7 @@ class Api:
             threading.Thread(target=self.syncer.loop, daemon=True).start()
             threading.Thread(target=lambda: (updates.cleanup(), updates.cleanup_app()), daemon=True).start()
             threading.Thread(target=self._health_loop, daemon=True).start()
-            self.phone.start()
-            self.phone_app.start()
+            # the phone channels start in _reminder_loop, in the one Lanterna that runs the background jobs (leader.py)
 
     def _health_loop(self, first_wait: float = 90, every: float = 3600) -> None:
         """Once a day, quietly: one tiny request to the first untested online models and to those that hung before."""
@@ -3543,6 +3549,19 @@ class Api:
         """"Snooze 10 min" on a reminder that just came: it comes back in `minutes` (a repeating one keeps its own time)."""
         return self.store.snooze_reminder(int(rid), minutes) > 0
 
+    def _broken_note(self) -> str:
+        """The name of a damaged chats file Store set aside (here or in the reminder helper), told once."""
+        path = getattr(self.store, "path", None)
+        if not path or str(path) == ":memory:":
+            return ""
+        note = Path(path).with_name(Path(path).name + ".broken-note")
+        try:
+            name = note.read_text(encoding="utf-8").strip()
+            note.unlink()
+            return name
+        except OSError:
+            return ""
+
     def alerts(self) -> list[dict]:
         """Reminders that fired since the last call (the UI shows them inside the app too)."""
         with self._lock:
@@ -3776,7 +3795,7 @@ class Api:
         started = 0
         for task in self.store.due_tasks(now):
             if task["every"] == tk.ONCE:                   # "write me later": once, also late (the PC was off)
-                self.store.update_task(task["id"], paused=1)
+                self.store.update_task(task["id"], paused=RUNNING)    # not started twice; see _resume_once
                 if now - task["next"] > tk.ONCE_LATE:
                     self.store.delete_task(task["id"])
                     continue
@@ -3790,6 +3809,16 @@ class Api:
             threading.Thread(target=self._run_task, args=(task,), daemon=True).start()
             started += 1
         return started
+
+    def _resume_once(self) -> int:
+        """A "write me later" task taken for its run when Lanterna closed or crashed is due again (else it stayed
+        paused for ever). Runs once, in the Lanterna that runs the background jobs, before the first check."""
+        n = 0
+        for x in self.store.tasks():
+            if int(x.get("paused") or 0) == RUNNING:
+                self.store.update_task(x["id"], paused=0)
+                n += 1
+        return n
 
     def _run_task(self, task: dict) -> str:
         """One run: the model does the task with safe tools only; the result goes to the task's chat,
@@ -3893,6 +3922,31 @@ class Api:
         return {"ok": not failed, "text": text or x.get("last_result", ""), "tid": x.get("thread"), "tasks": self.task_list()}
 
     # ---------------------------------------------------------------- weekly tidy-up and a full disk (both opt-in)
+    def prune_own(self, now: float | None = None) -> int:
+        """Lanterna's own spare copies don't grow for ever: copies of files from before a change (file-backups, one
+        folder a day) go after BACKUP_DAYS, and the code Undo copies of chats that were deleted go at once. Your files
+        and chats are never touched. Returns how many folders went."""
+        from .config import data_dir
+        now = time.time() if now is None else now
+        cutoff, n = dt.date.fromtimestamp(now) - dt.timedelta(days=BACKUP_DAYS), 0
+        base = data_dir() / "file-backups"
+        for d in (base.iterdir() if base.is_dir() else []):
+            try:
+                old = d.is_dir() and dt.date.fromisoformat(d.name) < cutoff
+            except ValueError:
+                continue                                    # not one of its own day folders
+            if old:
+                shutil.rmtree(d, ignore_errors=True)
+                n += 1
+        undo = data_dir() / "code-undo"
+        if undo.is_dir():
+            live = {str(x["id"]) for x in self.store.threads()}
+            for d in undo.iterdir():
+                if d.is_dir() and d.name.isdigit() and d.name not in live:
+                    shutil.rmtree(d, ignore_errors=True)
+                    n += 1
+        return n
+
     def maintenance(self, now: float | None = None) -> list[dict]:
         """Settings → Computer: once a week a sort card for Downloads; a note when the disk is almost full."""
         now = time.time() if now is None else now
@@ -3965,13 +4019,27 @@ class Api:
 
     def _reminder_loop(self) -> None:
         from . import wake
-        last_check = 0.0
+        from .leader import Leader
+        last_check, lead, phones, resumed = 0.0, Leader(), False, False
         while True:
+            # the window and the terminal app open at once: only one of them runs the jobs (no task or card twice)
+            mine = lead.held()
+            if mine and not phones:
+                phones = True
+                for start in (self.phone.start, self.phone_app.start):
+                    try:
+                        start()
+                    except Exception as e:                  # noqa: BLE001
+                        errlog.error("phone start", e)
             # each job on its own: one that fails (a bad row, a full disk) must not stop the others
             hourly = time.time() - last_check > 3600
-            jobs = [wake.still_here,                        # a run at a reminder's time leaves them to this one
-                    self.check_reminders, self._arm_for_closed, self.check_tasks, self.check_morning,
-                    self.check_agent, self.finish_due] + ([self.check_backup, self.maintenance] if hourly else [])
+            jobs = [wake.still_here]                        # a run at a reminder's time leaves them to this one
+            if mine and not resumed:
+                resumed = True
+                jobs.append(self._resume_once)
+            if mine:
+                jobs += [self.check_reminders, self._arm_for_closed, self.check_tasks, self.check_morning,
+                         self.check_agent, self.finish_due] + ([self.check_backup, self.maintenance, self.prune_own] if hourly else [])
             for job in jobs:
                 try:
                     job()

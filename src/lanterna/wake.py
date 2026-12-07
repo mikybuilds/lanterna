@@ -101,9 +101,13 @@ def remind_now() -> int:
         for _ in range(10 if on else 0):    # also what comes due while these are shown
             now = time.time()
             due = store.take_due(now + SOON)                # the alarm may ring a moment early
+            missed = []
             for r in due:
-                notify("Lanterna ⏰", due_line(r, now))
-            if not due:
+                if not notify("Lanterna ⏰", due_line(r, now)):
+                    missed.append(r)                        # the system showed nothing: it must not be lost
+            for r in missed:
+                store.snooze_reminder(r["id"], 10, now)     # again in 10 minutes (or in the app when it opens)
+            if not due or missed:
                 break
         sync(store, on, now, closing=True)
     finally:

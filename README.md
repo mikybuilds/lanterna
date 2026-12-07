@@ -343,6 +343,8 @@ Questions and ideas go to [Discussions](../../discussions). A security problem g
 
 Free limits are set by each provider and may change. macOS is not tested yet.
 
+Lanterna is built to keep going when something goes wrong. A model that hangs, says nothing or breaks off is replaced by the next one; Stop always stops within two seconds. Settings are written safely with a spare copy, a damaged chats file is set aside (never deleted) instead of stopping the app, a full Google Drive doesn't sign you out, and when the window and the terminal app are open together the reminders and tasks still run only once.
+
 ## Development
 
 How the code is put together, with a diagram and the path of one message: [ARCHITECTURE.md](ARCHITECTURE.md). Every version is built only after its tests pass on Windows and Ubuntu; the numbers are at the end of each release's notes. What is tested and what isn't: [TESTS.md](TESTS.md). How to send a change: [CONTRIBUTING.md](CONTRIBUTING.md). Who could misuse Lanterna and what stops them: the threat model in [SECURITY.md](SECURITY.md#threat-model).

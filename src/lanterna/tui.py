@@ -2208,6 +2208,8 @@ class SyncBox(Vertical):
                 "gone": "The copy in Google Drive was deleted on another device. Enter the new password from that device, or set sync up again here.",
                 "has_password": "The copy in Google Drive has a password. Enter it, or start over if you forgot it.",
                 "signed_out": "You were signed out. Sign in again to keep syncing.",
+                "drive_full": "Your Google Drive is full, so Lanterna can't save its copy there. Free some space in Drive: Lanterna tries again by itself.",
+                "drive_busy": "Google Drive asked to wait a little. Lanterna tries again by itself in a few minutes.",
                 "scope": "Google didn't give Lanterna the permission it needs. Sign in again and leave the box for Lanterna's own folder ticked."}
         who = t("Signed in as {account}", lang, account=st["account"]) if st["account"] else t("Signed in with Google", lang)
         if ph == "off":

@@ -57,7 +57,8 @@ SIGN_IN_TIMEOUT = 300
 
 
 class SyncError(Exception):
-    """kind: auth | password | network | cancelled | gone (the file was deleted) | other"""
+    """kind: auth | password | network | cancelled | gone (the file was deleted) | full (Drive has no room) |
+    rate (Google asks to wait) | other"""
 
     def __init__(self, kind: str, message: str = ""):
         super().__init__(message or kind)
@@ -232,6 +233,19 @@ def _token(data: dict, client: httpx.Client | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- Drive (hidden app folder)
+RATE_REASONS = {"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded"}
+
+
+def _reason(r: httpx.Response) -> str:
+    """Google's reason for a refusal ("storageQuotaExceeded", "userRateLimitExceeded"…), or ""."""
+    try:
+        err = r.json().get("error", {})
+        errs = err.get("errors") or []
+        return str((errs[0] if errs else {}).get("reason") or "")
+    except (ValueError, AttributeError, TypeError):
+        return ""
+
+
 class Drive:
     def __init__(self, refresh_token: str, http: httpx.Client | None = None):
         self.refresh_token = refresh_token
@@ -244,13 +258,23 @@ class Drive:
             self._access, self._until = t["access_token"], time.time() + float(t.get("expires_in", 3600))
         return {"Authorization": f"Bearer {self._access}"}
 
-    def _call(self, method: str, url: str, **kw) -> httpx.Response:
+    def _call(self, method: str, url: str, _again: bool = False, **kw) -> httpx.Response:
+        extra = kw.pop("headers", {})
         try:
-            r = self.http.request(method, url, headers={**self._auth(), **kw.pop("headers", {})}, **kw)
+            r = self.http.request(method, url, headers={**self._auth(), **extra}, **kw)
         except httpx.HTTPError as e:
             raise SyncError("network", str(e)) from e
+        if r.status_code == 401 and not _again:            # the short access token ran out early: a new one, once
+            self._until = 0.0
+            return self._call(method, url, _again=True, headers=extra, **kw)
+        # only a refused sign-in signs out: a full Drive or "slow down" keeps the account (they pass by themselves)
+        why = _reason(r) if r.status_code in (403, 429) else ""
+        if r.status_code == 429 or why in RATE_REASONS:
+            raise SyncError("rate", f"Google Drive: {why or r.status_code}")
+        if why == "storageQuotaExceeded":
+            raise SyncError("full", "Google Drive is full")
         if r.status_code in (401, 403):
-            raise SyncError("auth", f"Google Drive: {r.status_code}")
+            raise SyncError("auth", f"Google Drive: {r.status_code} {why}".strip())
         if r.status_code == 404 and method == "GET":
             raise SyncError("gone", "Google Drive: the file is gone")
         if r.status_code >= 400 and not (method == "DELETE" and r.status_code == 404):
@@ -611,6 +635,7 @@ class Syncer:
                         self.phase, self.error = "password", "changed"
                         return self.status()
                 remote = decrypt(blob, key)
+            seen = self.store.changes                       # a change made while this sync runs is synced next time
             local = {**self.store.export_sync(), "profile": self._profile(), "prefs": self._prefs(), "keys": self._keys()}
             merged = merge(local, remote)
             if fingerprint(merged) != fingerprint(local):
@@ -625,8 +650,9 @@ class Syncer:
                 self._fid = d.upload(encrypt(merged, key, salt), self._fid)
             self._may_create = False
             self.cloud_exists = True
-            self._synced_changes = self.store.changes
+            self._synced_changes = seen
             self.last, self.phase, self.error = time.time(), "ready", ""
+            self._wait_until = 0.0
         except SyncError as e:
             if e.kind == "auth":
                 for name in (VAULT_TOKEN, VAULT_KEY, VAULT_MODE):
@@ -635,6 +661,9 @@ class Syncer:
             elif e.kind == "password":
                 _vault_del(VAULT_KEY)
                 self.phase, self.error = "password", "password"
+            elif e.kind in ("full", "rate"):                # the account stays; tried again later by itself
+                self.phase, self.error = "error", "drive_full" if e.kind == "full" else "drive_busy"
+                self._wait_until = time.monotonic() + (1800 if e.kind == "full" else 300)
             else:
                 self.phase, self.error = "error", str(e)[:200]
         except Exception as e:
@@ -651,6 +680,8 @@ class Syncer:
         stop = stop or threading.Event()
         next_full = 0.0
         while not stop.wait(15):
+            if time.monotonic() < getattr(self, "_wait_until", 0.0):
+                continue                                    # Drive full or busy: not every 15 s
             if self.phase in ("ready", "error") and (self.dirty() or time.monotonic() > next_full):
                 self.sync()
                 next_full = time.monotonic() + every
