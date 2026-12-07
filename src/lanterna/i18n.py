@@ -2679,3 +2679,10 @@ _T.update({
     "Something went wrong on the computer. Try again.": {"uk": "Щось пішло не так на компʼютері. Спробуй ще раз.", "it": "Qualcosa è andato storto sul computer. Riprova."},
     "The answer stopped here.": {"uk": "Відповідь обірвалась тут.", "it": "La risposta si è interrotta qui."},
 })
+
+
+# Round 184 (1.1.12b20): model calls: errors in plain words in the window, the terminal and the phone.
+_T.update({
+    "The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.": {"uk": "Сервіс не прийняв цей запит (можливо, чат задовгий). Натисни «Ще раз» або почни новий чат.", "it": "Il servizio non ha accettato questa richiesta (forse la chat è troppo lunga). Premi «Riprova» o inizia una nuova chat."},
+    "Something went wrong. Press Retry; if it happens again, send a bug report.": {"uk": "Щось пішло не так. Натисни «Ще раз»; якщо повториться, надішли звіт про помилку.", "it": "Qualcosa è andato storto. Premi «Riprova»; se succede ancora, invia una segnalazione."},
+})

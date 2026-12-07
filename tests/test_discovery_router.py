@@ -139,6 +139,10 @@ def test_router_all_failed():
     r = router_with({"a": 429, "b": 503})
     with pytest.raises(AllFailed) as e:
         list(r.stream([]))
+    assert e.value.kind == "rate"           # one was only out of limits: "try again later" (1.1.12b20), not "other"
+    r = router_with({"a": 500, "b": 503})
+    with pytest.raises(AllFailed) as e:
+        list(r.stream([]))
     assert e.value.kind == "other"
 
 

@@ -57,6 +57,9 @@ const STR = {
   "This key doesn't work. Check that you copied all of it.": { uk: "Цей ключ не працює. Перевір, чи скопіював його повністю.", it: "Questa chiave non funziona. Controlla di averla copiata tutta." },
   "No internet connection to {p}.": { uk: "Немає з'єднання з {p}.", it: "Nessuna connessione a {p}." },
   "Something went wrong: {e}": { uk: "Щось пішло не так: {e}", it: "Qualcosa è andato storto: {e}" },
+  "The model stopped answering. Retry uses another one.": { uk: "Модель перестала відповідати. «Ще раз» спробує іншу.", it: "Il modello ha smesso di rispondere. «Riprova» ne usa un altro." },
+  "The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.": { uk: "Сервіс не прийняв цей запит (можливо, чат задовгий). Натисни «Ще раз» або почни новий чат.", it: "Il servizio non ha accettato questa richiesta (forse la chat è troppo lunga). Premi «Riprova» o inizia una nuova chat." },
+  "Something went wrong. Press Retry; if it happens again, send a bug report.": { uk: "Щось пішло не так. Натисни «Ще раз»; якщо повториться, надішли звіт про помилку.", it: "Qualcosa è andato storto. Premi «Riprova»; se succede ancora, invia una segnalazione." },
   "Your key is kept in your system's secure vault and is only ever sent to {p}.": { uk: "Ключ зберігається в захищеному сховищі системи й надсилається лише до {p}.", it: "La chiave resta nel portachiavi sicuro del sistema e viene inviata solo a {p}." },
   "Start chatting": { uk: "Почати розмову", it: "Inizia a chattare" },
   "New chat": { uk: "Нова розмова", it: "Nuova chat" },
@@ -2911,9 +2914,12 @@ async function send(retryText) {
         : k === "local" ? (p.error.message === "no local models" ? t("No local model yet. Download one in Settings → Local models.") : t("Ollama isn't running. Start it, or switch to Cloud in Settings."))
         : k === "empty" ? t("The model sent no answer. Press Retry or ask in other words.")
         : k === "file" ? p.error.message
-        : t("Something went wrong: {e}", { e: p.error.message });
+        : k === "timeout" || k === "dropped" ? t("The model stopped answering. Retry uses another one.")
+        : k === "bad_request" ? t("The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.")
+        : t("Something went wrong. Press Retry; if it happens again, send a bug report.");
       const later = p.error.retry_at ? " " + t("I'll try again by myself at {time} and write here.", { time: p.error.retry_at }) : "";
-      box.innerHTML = `<div class="err-box">${esc(msg + later)}</div><button class="btn ghost small" style="margin-top:10px">${icon("refresh")} ${t("Retry")}</button>`;
+      const kept = p.error.partial && text_.trim() ? md(text_) : "";      // the words that came before it broke off
+      box.innerHTML = `${kept}<div class="err-box" title="${esc(p.error.message || "")}">${esc(msg + later)}</div><button class="btn ghost small" style="margin-top:10px">${icon("refresh")} ${t("Retry")}</button>`;
       if (thread === sentTo) announce(msg);
       box.querySelector("button").onclick = () => { bot.remove(); send(second ? { retry: true, text: "", files: [], second: true } : { retry: true, text, files, again: true }); };
     }

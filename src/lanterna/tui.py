@@ -4171,7 +4171,11 @@ class _ChatScreen(Screen):
             return t("To understand photos, download a photo model in Settings → Local models.", lang)
         if kind == "vision":
             return t("To understand photos, add a free Gemini key in Settings.", lang)
-        return t("Error: {err}", lang, err=err.get("message", ""))
+        if kind in ("timeout", "dropped"):
+            return t("The model stopped answering. Retry uses another one.", lang)
+        if kind == "bad_request":
+            return t("The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.", lang)
+        return t("Something went wrong. Press Retry; if it happens again, send a bug report.", lang)
 
     # attachments ---------------------------------------------------------------
     def action_attach(self) -> None:

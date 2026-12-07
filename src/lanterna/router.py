@@ -1,6 +1,7 @@
 """Answers with the best available free model and moves to the next one when a limit is hit."""
 from __future__ import annotations
 
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -8,13 +9,16 @@ from typing import Callable, Iterator
 
 from . import keys
 from .discovery import Candidate
-from .providers import PROVIDERS, Client, ProviderError, ToolCalls
+from .providers import PROVIDERS, Client, ProviderError, Thought, ToolCalls
 
 # How long to skip a model (or a whole provider) after each kind of failure, in seconds.
 QUICK_SCORE = 70         # side jobs: a model near this score (good enough, fast), not the best one
 MAX_WAIT = 12            # seconds worth waiting for a rate limit instead of failing
 COOLDOWN = {"rate": 60, "network": 30, "timeout": 60 * 60, "dropped": 30, "other": 60, "bad_request": 24 * 3600,
-            "auth": 3600}
+            "auth": 3600, "empty": 30}
+# A request the model refused because it was too long (a long chat, a big file) or about tools: not the model's fault
+TOO_LONG = re.compile(r"context|too long|too large|maximum.{0,30}tokens|token limit|reduce the length|exceeds", re.I)
+_ABOUT_TOOLS = re.compile(r"tool|function", re.I)
 # Changes on the computer (careful=True): a model this many points under the best one that uses tools, and under
 # WEAK_SCORE, makes more mistakes there (two cards for one program, a claim without a tool call). Before such a model
 # takes over, a strong model's short limit (up to CAREFUL_WAIT seconds) is waited out once.
@@ -91,6 +95,8 @@ class Router:
 
     def _cool(self, c: Candidate, e: ProviderError) -> None:
         secs = e.retry_after if e.kind == "rate" and e.retry_after else COOLDOWN.get(e.kind, 60)
+        if e.kind == "bad_request" and TOO_LONG.search(str(e)):
+            secs = 120                                   # this request was too big for it; a shorter one may fit
         whole_provider = e.kind in ("auth", "network") or getattr(e, "whole", False)   # (Cloudflare's day is used)
         if not PROVIDERS[c.provider].local and (e.kind == "timeout" or e.status == 404):
             from .health import HEALTH                   # hung or gone: remembered across restarts, longer each time
@@ -129,20 +135,20 @@ class Router:
         careful: changes on the computer: a strong model's short limit is waited out before a weak model takes
         over (Waiting), and a weak model that answers is announced (Weak).
         depth: how long the model thinks ("quick" | "deep"; "" = as usual), in each service's own words."""
-        self._short_wait = None
-        self._prefer_cloud = prefer_cloud
+        self._here.short_wait = None                     # per answer: answers run side by side on one router
+        self._here.prefer_cloud = prefer_cloud
         try:
             yield from self._stream_once(messages, need_vision, tools, tool_choice, careful, depth)
             return
         except AllFailed as e:
-            wait = self._short_wait
+            wait = self._here.short_wait
             if e.kind != "rate" or wait is None or wait > MAX_WAIT:
                 raise
         self._sleep(wait + 0.5)
         now = self._clock()
         for k, until in list(self._until.items()):
             if until - now <= COOLDOWN["rate"] + 1:          # forget the short rate cooldowns, keep the rest
-                del self._until[k]
+                self._until.pop(k, None)
         yield from self._stream_once(messages, need_vision, tools, tool_choice, careful, depth)
 
     def _worth_waiting(self, c: Candidate, e: ProviderError, rest: list[Candidate], need_vision: bool,
@@ -159,7 +165,7 @@ class Router:
             raise ProviderError("vision", "No model that understands photos")
         last: ProviderError | None = None
         order = self.available()
-        if getattr(self, "_prefer_cloud", False):
+        if getattr(self._here, "prefer_cloud", False):
             order.sort(key=lambda c: PROVIDERS[c.provider].local)      # stable: cloud models keep their ranking
         if need_vision:
             order.sort(key=lambda c: not c.photo)                       # the local photo model first
@@ -173,6 +179,7 @@ class Router:
         first = self.current if self.current in order and not (able and lacks(self.current)) \
             else next((c for c in order if c.vision or not need_vision), None)
         waited = False
+        seen: list[ProviderError] = []
         for n, c in enumerate(order):
             if need_vision and not c.vision:
                 continue
@@ -180,7 +187,7 @@ class Router:
                 yield Switched(c, last.kind if last else "")
             while True:                                     # twice only after waiting out a strong model's limit
                 self.current = self._here.c = c
-                started = False
+                started = maybe_no_tools = False
                 use_tools = tools if tools and (c.provider, c.model) not in self.no_tools else None
                 try:
                     client = self.client(c.provider)
@@ -193,15 +200,22 @@ class Router:
                         try:
                             kw = {"depth": depth} if depth else {}
                             for piece in client.stream_chat(c.model, messages, tools=tl, tool_choice=choice, **kw):
-                                if not started and careful and self.weak(c):
-                                    yield Weak(c)                     # it really answers: say so once, before it
-                                started = True
+                                # a thought summary isn't the answer yet: if the model stops here, the next one answers
+                                if not started and not isinstance(piece, Thought):
+                                    if careful and self.weak(c):
+                                        yield Weak(c)                 # it really answers: say so once, before it
+                                    started = True
                                 yield piece
+                            if tl is None and maybe_no_tools:         # it answered once the tools were left out
+                                self.no_tools.add((c.provider, c.model))
                             break
                         except ProviderError as e:
                             if started or e.kind != "bad_request" or i == len(attempts) - 1:
                                 raise
                             if attempts[i + 1][0] is None:
+                                if not _ABOUT_TOOLS.search(str(e)):   # maybe something else (too long): see first
+                                    maybe_no_tools = True
+                                    continue
                                 self.no_tools.add((c.provider, c.model))
                                 if any(not lacks(o) and (o.vision or not need_vision) for o in order[n + 1:]):
                                     raise ProviderError("tools", "this model can't use tools") from e   # try one that can
@@ -211,6 +225,8 @@ class Router:
                     return
                 except ProviderError as e:
                     if started:                                 # the answer was half-way: don't mix two models
+                        if e.kind in ("timeout", "dropped"):    # but the next answer starts with another one
+                            self._cool(c, e)
                         raise
                     if careful and not waited and self._worth_waiting(c, e, order[n + 1:], need_vision, able):
                         waited = True                           # once per answer; then the next model, as usual
@@ -225,10 +241,15 @@ class Router:
                     else:
                         self._cool(c, e)
                     if e.kind == "rate" and e.retry_after is not None:
-                        self._short_wait = e.retry_after if self._short_wait is None else min(self._short_wait, e.retry_after)
+                        w = getattr(self._here, "short_wait", None)
+                        self._here.short_wait = e.retry_after if w is None else min(w, e.retry_after)
                     last, first = e, None
+                    seen.append(e)
                     break
-        raise AllFailed(last.kind if last else "rate", str(last) if last else "No free model is available right now")
+        # what the user is told: a limit if any model was only out of limits (it comes back), else the last failure
+        why = next((x for x in seen if x.kind == "rate"), last)
+        raise AllFailed(why.kind if why else "rate", str(why) if why else "No free model is available right now",
+                        retry_after=why.retry_after if why else None)
 
     def used(self) -> Candidate | None:
         """The model that answered in this thread; other answers running at the same time don't change it."""

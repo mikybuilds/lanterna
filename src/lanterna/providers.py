@@ -241,6 +241,26 @@ def _usage(r: httpx.Response) -> dict | None:
 # the router moves on to the next one. Once the answer flows, the usual timeout applies between pieces.
 FIRST_WAIT = 30.0
 PING_WAIT = 25.0          # a tiny test request (model checks)
+# Some services send the headers at once and then only "still working" lines (OpenRouter's queue), which reset the
+# read timeout: without a clock of its own such an answer could wait for ever. A model that has sent no word, thought
+# or tool call by FIRST_WORD is stuck (twice as long when it thinks deeply); no answer may take longer than LONGEST.
+FIRST_WORD = 60.0
+LONGEST = 600.0
+# How an answer ended (finish_reason) when the service refused it: with nothing written it counts as no answer, so
+# the next model is asked
+_REFUSED_END = {"content_filter", "safety", "recitation", "malformed_function_call", "prohibited_content", "blocklist",
+                "spii", "other"}
+
+
+def _chunk_error(err) -> ProviderError:
+    """An error sent inside the stream ({"error": {...}} after a 200): a limit, or an answer that broke off."""
+    msg = err.get("message", "") if isinstance(err, dict) else str(err)
+    code = err.get("code", 0) if isinstance(err, dict) else 0
+    code = int(code) if str(code).isdigit() else 0
+    low = str(msg).lower()
+    if code == 429 or "rate limit" in low or "quota" in low or "resource_exhausted" in low:
+        return ProviderError("rate", msg or "rate limit", 429)
+    return ProviderError("dropped", msg or "the service sent an error in the middle of the answer", code)
 
 
 # The «Thinking» button (1.1.11b11): what each service is told about how long to think, for "quick" and "deep".
@@ -407,12 +427,13 @@ class Client:
         depth: "quick" or "deep" (the chat's «Thinking»); "" = as the service usually does.
         """
         extra, gem = ({}, {}) if model in self._no_depth else depth_params(self.provider.id, model, depth)
+        slow = 2.0 if depth == "deep" else 1.0              # deep thinking may take a while before the first word
         if not extra and not gem:
-            yield from self._stream(model, messages, temperature, tools, tool_choice)
+            yield from self._stream(model, messages, temperature, tools, tool_choice, slow=slow)
             return
         try:
             started = False
-            for piece in self._stream(model, messages, temperature, tools, tool_choice, extra, gem):
+            for piece in self._stream(model, messages, temperature, tools, tool_choice, extra, gem, slow=slow):
                 started = True
                 yield piece
             return
@@ -421,7 +442,7 @@ class Client:
                 raise
         # it doesn't take this level (a model that doesn't think, another version): as usual, and not again
         told = False
-        for piece in self._stream(model, messages, temperature, tools, tool_choice):
+        for piece in self._stream(model, messages, temperature, tools, tool_choice, slow=slow):
             if not told:
                 told = True
                 self._no_depth.add(model)
@@ -429,7 +450,8 @@ class Client:
         self._no_depth.add(model)
 
     def _stream(self, model: str, messages: list[dict], temperature: float, tools: list[dict] | None,
-                tool_choice: str, extra: dict | None = None, gem: dict | None = None) -> Iterator["str | ToolCalls"]:
+                tool_choice: str, extra: dict | None = None, gem: dict | None = None,
+                slow: float = 1.0) -> Iterator["str | ToolCalls"]:
         body = {"model": model, "messages": messages, "temperature": temperature, "stream": True}
         # "none" = answer now. Gemini needs the tool list kept for that (without it, after tool calls, it sends
         # nothing); other services simply get no tools, as some (Ollama) ignore tool_choice
@@ -445,7 +467,8 @@ class Client:
         think = _ThinkFilter()
         calls: dict[int, dict] = {}
         # online services send the headers together with the first piece: a short wait for them, then the usual one
-        first = {} if self.provider.local else {"timeout": httpx.Timeout(self._timeout, read=min(FIRST_WAIT, self._timeout))}
+        first = {} if self.provider.local else {"timeout": httpx.Timeout(self._timeout, read=min(FIRST_WAIT * slow, self._timeout))}
+        t0, heard, wrote, ended = time.monotonic(), False, False, ""   # heard: any word, thought or tool call
         try:
             with self._http.stream("POST", "chat/completions", json=body, **first) as r:
                 limits = r.request.extensions.get("timeout")
@@ -459,6 +482,12 @@ class Client:
                     raise err
                 self._note(model, r)
                 for line in r.iter_lines():
+                    if not self.provider.local:              # its own clock: "still working" lines don't count
+                        took = time.monotonic() - t0
+                        if not heard and took > FIRST_WORD * slow:
+                            raise ProviderError("timeout", "The model did not start answering in time")
+                        if took > LONGEST:
+                            raise ProviderError("timeout", "The answer took too long")
                     if not line.startswith("data:"):
                         continue
                     payload = line[5:].strip()
@@ -466,10 +495,17 @@ class Client:
                         break
                     try:
                         chunk = json.loads(payload)
+                    except ValueError:
+                        continue
+                    if isinstance(chunk, dict) and chunk.get("error"):   # a limit or a failure after the 200
+                        raise _chunk_error(chunk["error"])
+                    try:
                         if isinstance(chunk, dict) and isinstance(chunk.get("usage"), dict):
                             usage = chunk["usage"]               # (the last piece, on services that send it)
-                        d = chunk["choices"][0].get("delta") or {}
-                    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                        choice = chunk["choices"][0]
+                        d = choice.get("delta") or {}
+                        ended = str(choice.get("finish_reason") or "") or ended
+                    except (KeyError, IndexError, TypeError, AttributeError):
                         continue
                     for tc in d.get("tool_calls") or []:
                         slot = calls.setdefault(tc.get("index", len(calls)), {"id": "", "name": "", "arguments": "", "extra": None})
@@ -480,14 +516,17 @@ class Client:
                         slot["name"] += fn.get("name") or ""
                         slot["arguments"] += fn.get("arguments") or ""
                         chars += len(fn.get("name") or "") + len(fn.get("arguments") or "")
+                        heard = True
                     text = d.get("content") or ""
                     reasoning = str(d.get("reasoning") or d.get("reasoning_content") or "")
                     chars += len(text) + len(reasoning)
+                    heard = heard or bool(text or reasoning)
                     out = think.feed(text)
                     inner = think.thought() + reasoning
                     if inner:
                         yield Thought(inner)
                     if out:
+                        wrote = wrote or bool(out.strip())
                         yield out
             outcome = "ok"
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:   # no way to reach the service at all
@@ -501,11 +540,17 @@ class Client:
             if meter:
                 meter.done(usage, chars, outcome)
         tail = think.flush()
+        named = [ToolCall(c["id"] or f"call_{i}", c["name"], c["arguments"] or "{}", c["extra"])
+                 for i, c in sorted(calls.items()) if c["name"]]
+        if ended.lower() == "error" and not (wrote or tail.strip() or named):
+            raise ProviderError("dropped", "The service ended the answer with an error")
+        if not (wrote or tail.strip() or named):            # nothing came: the next model is asked, not the user
+            why = f" ({ended})" if ended.lower() in _REFUSED_END else ""
+            raise ProviderError("empty", f"The model sent no answer{why}")
         if tail:
             yield tail
-        if calls:
-            yield ToolCalls([ToolCall(c["id"] or f"call_{i}", c["name"], c["arguments"] or "{}", c["extra"])
-                             for i, c in sorted(calls.items()) if c["name"]])
+        if named:
+            yield ToolCalls(named)
 
     def _note(self, model: str, r: httpx.Response, message: str = "", retry_after: float | None = None) -> None:
         """Remembers what the service said about its limits (Settings → Limits). Local models have none."""

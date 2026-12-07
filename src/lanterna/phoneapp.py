@@ -144,8 +144,10 @@ def error_text(err: dict, lang: str) -> str:
         msg = str(err.get("message") or "")
     elif k == "gone":
         msg = ""
+    elif k == "bad_request":
+        msg = i18n.t("The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.", lang)
     else:
-        msg = i18n.t("Something went wrong: {e}", lang, e=str(err.get("message") or "?")[:200])
+        msg = i18n.t("Something went wrong. Press Retry; if it happens again, send a bug report.", lang)
     if err.get("retry_at"):
         msg += " " + i18n.t("I'll try again by myself at {time} and write here.", lang, time=err["retry_at"])
     return msg

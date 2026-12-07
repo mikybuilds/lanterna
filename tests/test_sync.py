@@ -333,10 +333,11 @@ def test_terminal_app_asks_for_google_first(tmp_path, vault, monkeypatch):
     a = Api(store=Store(tmp_path / "t.db"), scheduler=False)
     a.settings.update_check = False
 
-    async def wait_for(app, pilot, kind):
-        for _ in range(100):
+    async def wait_for(app, pilot, kind, needs=("Button",)):
+        """The screen, once its buttons are there too (a slow machine shows a screen before its children)."""
+        for _ in range(200):
             await pilot.pause(0.05)
-            if isinstance(app.screen, kind):
+            if isinstance(app.screen, kind) and all(app.screen.query(n) for n in needs):
                 return app.screen
         raise AssertionError(f"no {kind.__name__}, got {type(app.screen).__name__}")
 
@@ -345,7 +346,7 @@ def test_terminal_app_asks_for_google_first(tmp_path, vault, monkeypatch):
         async with app.run_test(size=(110, 50)) as pilot:
             scr = await wait_for(app, pilot, OnboardScreen)
             scr.query_one("#lang-uk", Button).press()
-            g = await wait_for(app, pilot, GoogleScreen)
+            g = await wait_for(app, pilot, GoogleScreen, ("#syncin", "#noacct"))
             assert g.query_one("#syncin", Button).display
             g.query_one("#noacct", Button).press()
             scr = await wait_for(app, pilot, OnboardScreen)
@@ -354,9 +355,9 @@ def test_terminal_app_asks_for_google_first(tmp_path, vault, monkeypatch):
     async def existing_install():
         app = LanternaApp(api=a)
         async with app.run_test(size=(110, 50)) as pilot:
-            g = await wait_for(app, pilot, GoogleScreen)
+            g = await wait_for(app, pilot, GoogleScreen, ("#noacct",))
             g.query_one("#noacct", Button).press()
-            await wait_for(app, pilot, _ChatScreen)
+            await wait_for(app, pilot, _ChatScreen, ())
 
     asyncio.run(new_install())
     a.settings.onboarded, a.settings.mode, a.settings.sync_asked = True, "local", False

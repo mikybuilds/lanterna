@@ -2239,5 +2239,7 @@
  "The chat changed on the computer. Here it is as it is now.": "Czat zmienił się na komputerze. Tak wygląda teraz.",
  "Something went wrong on the computer. Try again.": "Coś poszło nie tak na komputerze. Spróbuj ponownie.",
  "The answer stopped here.": "Odpowiedź urwała się tutaj.",
- "Lanterna is still answering in this chat (maybe from your phone). Wait a moment and send it again.": "Lanterna wciąż odpowiada w tym czacie (może z telefonu). Poczekaj chwilę i wyślij ponownie."
+ "Lanterna is still answering in this chat (maybe from your phone). Wait a moment and send it again.": "Lanterna wciąż odpowiada w tym czacie (może z telefonu). Poczekaj chwilę i wyślij ponownie.",
+ "The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.": "Usługa nie przyjęła tej prośby (może czat jest za długi). Naciśnij „Spróbuj ponownie” albo zacznij nowy czat.",
+ "Something went wrong. Press Retry; if it happens again, send a bug report.": "Coś poszło nie tak. Naciśnij „Spróbuj ponownie”; jeśli to się powtórzy, wyślij zgłoszenie błędu."
 }

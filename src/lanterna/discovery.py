@@ -140,7 +140,9 @@ def _check(c: Candidate, client: Client) -> Candidate:
         c.latency = round(client.ping(c.model), 2)
         c.status = "ok"
     except ProviderError as e:
-        c.status = "limited" if e.kind == "rate" else "unavailable"
+        # only "it isn't there" (404, refused, bad key) rules a model out; a slow or broken moment leaves it untested
+        c.status = "limited" if e.kind == "rate" else "unavailable" \
+            if e.kind in ("auth", "bad_request") or e.status in (404, 410) else "untested"
     return c
 
 
@@ -185,13 +187,16 @@ def load_cache(providers: list[str]) -> list[Candidate] | None:
         return None
     if datetime.datetime.now() - at > datetime.timedelta(hours=CACHE_HOURS) or sorted(d.get("providers", [])) != sorted(providers):
         return None
+    if d.get("missing") and datetime.datetime.now() - at > datetime.timedelta(hours=1):
+        return None                                      # a service didn't answer then: asked again within the hour
     return [Candidate(**c) for c in d["candidates"]                      # lists saved by older versions
             if not _SKIP.search(c.get("model", "")) and c.get("provider") in PROVIDERS]
 
 
 def save_cache(cands: list[Candidate], providers: list[str]) -> None:
     d = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "providers": sorted(providers),
-         "candidates": [asdict(c) for c in cands]}
+         "candidates": [asdict(c) for c in cands],
+         "missing": sorted(set(providers) - {c.provider for c in cands})}
     _cache_file().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
@@ -206,7 +211,8 @@ def cloud_models(preferred: str = "", refresh: bool = False) -> list[Candidate]:
     if not refresh and (cached := load_cache(provs)) is not None:
         return rank(cached, preferred)
     cands = discover(preferred, providers=provs)
-    save_cache(cands, provs)
+    if cands:                                            # offline or every service down: nothing is kept for a day
+        save_cache(cands, provs)
     return cands
 
 

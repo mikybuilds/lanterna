@@ -15,6 +15,7 @@ from typing import Callable
 from .config import data_dir
 
 RESTS = (3600, 6 * 3600, 24 * 3600, 72 * 3600)   # the rest after the 1st, 2nd, 3rd, 4th+ time in a row
+CALM = 7 * 24 * 3600                               # a week without trouble after its rest: it starts again from 1 hour
 CHECK_EVERY = 24 * 3600                            # the quiet check, at most once a day
 CHECK_MAX = 6                                      # tiny requests per check (each uses one of that model's free requests)
 GAP = {"gemini": 13.0}                             # seconds between two requests (Gemini allows 5 a minute)
@@ -58,6 +59,8 @@ class Health:
             m = d["models"].get(f"{provider}/{model}") or {"strikes": 0}
             if m.get("until", 0) > now:                       # already resting: one failure, not a new strike
                 return m["until"] - now
+            if now - float(m.get("until", 0)) > CALM:         # an old story: not "in a row" any more
+                m["strikes"] = 0
             m["strikes"] = min(int(m.get("strikes", 0)) + 1, len(RESTS))
             rest = RESTS[m["strikes"] - 1]
             m.update(until=now + rest, reason=reason, at=now)

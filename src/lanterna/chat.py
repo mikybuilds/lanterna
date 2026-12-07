@@ -704,10 +704,13 @@ def summary_due(total: int, upto: int) -> bool:
 
 def summarize(quick, old: str, msgs: list[dict]) -> str:
     """The new summary: the old one plus these messages, written by a fast side model; "" if none answered."""
-    lines = [f"{time_tag(m.get('at'))}{m.get('role')}: {' '.join(str(m.get('content') or '').split())[:2000]}"
+    head = (f"Summary so far:\n{old[:8000]}\n\n" if old else "") + "Messages to add:\n"
+    room = max(4000, 24000 - len(head))                 # the old summary is never cut: the messages are shortened
+    each = max(300, min(2000, room // max(1, len(msgs)) - 40))
+    lines = [f"{time_tag(m.get('at'))}{m.get('role')}: {' '.join(str(m.get('content') or '').split())[:each]}"
              for m in msgs]
-    body = (f"Summary so far:\n{old}\n\n" if old else "") + "Messages to add:\n" + "\n\n".join(lines)
-    out = quick([{"role": "system", "content": SUMMARY_PROMPT}, {"role": "user", "content": body[-24000:]}])
+    body = head + "\n\n".join(lines)[-room:]
+    out = quick([{"role": "system", "content": SUMMARY_PROMPT}, {"role": "user", "content": body}])
     return (out or "").strip()[:6000]
 
 

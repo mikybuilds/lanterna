@@ -23,7 +23,7 @@ from .updates import beta as updates_beta
 from .discovery import get_models
 from .i18n import LANGS, catalog, t
 from .providers import PROVIDERS, Client, ProviderError, Thought, cloudflare_key
-from .router import Router, Switched, Waiting, Weak, used_model
+from .router import TOO_LONG, Router, Switched, Waiting, Weak, used_model
 from .notify import notify
 from .store import Store
 from .sync import PREFS as SYNC_PREFS
@@ -58,6 +58,7 @@ THEMES = ("dark", "light", "system")             # Settings → General → Them
 
 STREAM_KEEP = 120.0         # seconds a finished answer can still be polled again
 STREAM_MAX = 1800.0         # an answer still "running" after this is taken as stuck
+STOP_GRACE = 1.5            # Stop: the answer ends at once if the model (or a wait, a tool) doesn't let go by then
 
 
 class _Stream:
@@ -94,7 +95,9 @@ class _Stream:
         self.tid = 0                       # the chat it answers in
         self.started = time.time()
         self.ended = 0.0                   # when a poll first saw it done: it is kept a little for a poll that got lost
-        self.tid = 0                       # the chat it answers in
+        self.claimed = False               # the worker is finishing it (saving the reply): Stop leaves it to it
+        self.abandoned = False             # Stop ended it while the worker waited: what the worker brings later is dropped
+        self.router = None                 # the router answering (the model's name for an answer ended by Stop)
         self.auto = False                  # Lanterna asked again by itself after the limits ran out (finish_due)
         self.panel = False                 # asked from Chrome's side panel: the browser tools are on offer
         self.browser = False               # its tools worked in Chrome (Stop on the page stops it)
@@ -2752,6 +2755,7 @@ class Api:
                 with st.lock:
                     st.plan = {}
             router = router or self._get_router()
+            st.router = router
             from .tools import LookupOnly, PrivateBox
             private = tid < 0
             box = LookupOnly(self.toolbox) if st.second else PrivateBox(self.toolbox) if private else self.toolbox
@@ -2809,6 +2813,10 @@ class Api:
                     else:
                         st.pieces.append(p)
             gen.close()                                     # Stop: the model's stream is closed too
+            with st.lock:
+                if st.abandoned:                            # Stop already ended it (_abandon): nothing more to do
+                    return
+                st.claimed = True
             stopped = st.stop.is_set()
             with st.lock:
                 reply = cut_reply("".join(st.pieces)) if stopped else conv.last_reply
@@ -2856,9 +2864,17 @@ class Api:
                 st.stopped = stopped
                 st.final = True
         except ProviderError as e:
+            with st.lock:
+                if st.abandoned:
+                    return
+                st.claimed = True
             bugreport.remember_error(e.kind, str(e))
             with st.lock:
-                st.error = {"kind": e.kind, "message": str(e)[:300]}
+                # the words that came before it broke off stay on screen, with the error and Retry under them
+                st.error = {"kind": e.kind, "message": str(e)[:300],
+                            "partial": bool(not st.redo and "".join(st.pieces).strip())}
+                if e.kind == "bad_request" and not TOO_LONG.search(str(e)):
+                    st.error["kind"] = "other"             # "the chat may be too long" only when that is why
                 if e.kind == "rate" and self._router:          # out of limits: say when the first model is back
                     st.error.update(back_in=self._back_in(self._router),
                                     more_keys=any(not p.local and not keys.get_key(p.id) for p in PROVIDERS.values()))
@@ -2867,7 +2883,10 @@ class Api:
                     if at:
                         st.error["retry_at"] = time.strftime("%H:%M", time.localtime(at))
         except Exception as e:                              # never leave the UI waiting
+            if st.abandoned:
+                return
             bugreport.remember_error(type(e).__name__, str(e))
+            errlog.error("answer", e)
             with st.lock:
                 st.error = {"kind": "other", "message": str(e)[:300]}
         finally:
@@ -3230,7 +3249,31 @@ class Api:
         if not st or st.done:                              # an answer that already ended is kept a while for the phone
             return False
         st.stop.set()
+        later = threading.Timer(STOP_GRACE, self._abandon, args=(str(sid),))
+        later.daemon = True
+        later.start()
         return True
+
+    def _abandon(self, sid: str) -> None:
+        """Stop was pressed and the worker is still waiting (a silent model, a limit's wait, a tool): the answer ends
+        now with the words so far, kept in the chat; whatever the worker brings later is thrown away."""
+        st = self._streams.get(sid)
+        if not st:
+            return
+        with st.lock:
+            if st.done or st.claimed:
+                return
+            st.abandoned = True
+            reply = cut_reply("".join(st.pieces))
+            st.pieces, st.stopped, st.final = [reply], True, True
+        try:
+            if reply.strip():
+                cur = used_model(st.router) if st.router else None
+                self.store.add(st.tid, "assistant", reply, cur.label if cur else "")
+        except Exception as e:                              # noqa: BLE001  the answer ends anyway
+            errlog.error("stop", e)
+        with st.lock:
+            st.done = True
 
     def running(self, tid: int) -> str:
         """The answer being written in this chat now (its stream id), or "". A second opinion runs beside it and
