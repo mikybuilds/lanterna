@@ -119,15 +119,43 @@ async function findComputer() {
   return false;
 }
 
-async function call(name, args = {}) {
-  const r = await fetch(S.base + "/api/" + name, {
-    method: "POST", cache: "no-store", body: JSON.stringify(args),
-    headers: { "Authorization": "Bearer " + S.token, "Content-Type": "application/json" }
-  });
-  if (r.status === 401) { forgotten(); throw new Error("token"); }
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  return r.json();
+// One way to talk to the computer: every call has a time limit; when the computer doesn't answer (Lanterna started
+// again and has a new address, the phone slept), the address is looked up again and the call is tried once more.
+// A send carries its own id, so trying it again never sends it twice.
+let refinding = null;
+async function refind() {
+  if (!refinding) refinding = (async () => {
+    const note = $("#net");
+    if (note) note.hidden = false;
+    try { return await findComputer(); } finally { refinding = null; if ($("#net")) $("#net").hidden = true; }
+  })();
+  return refinding;
 }
+
+async function call(name, args = {}, wait = 20000) {
+  for (let i = 0; ; i++) {
+    let r;
+    try {
+      r = await fetch(S.base + "/api/" + name, {
+        method: "POST", cache: "no-store", body: JSON.stringify(args), signal: timeout(wait),
+        headers: { "Authorization": "Bearer " + S.token, "Content-Type": "application/json" }
+      });
+    } catch (e) {
+      if (i === 0 && await refind()) continue;
+      throw new Error("net");
+    }
+    if (r.status === 401) { forgotten(); throw new Error("token"); }
+    if ([502, 503, 504, 520, 521, 522, 523, 524, 530].includes(r.status)) {
+      if (i === 0 && (r.status === 503 ? (await sleep(1500), true) : await refind())) continue;
+      throw new Error("net");
+    }
+    if (r.status === 500) throw new Error("server");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }
+}
+
+const rid = () => (crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join(""));
 
 // ---------------------------------------------------------------- the frame: header, the part that scrolls, the bottom
 // The app is as tall as what is visible (the keyboard takes the rest), so the header with Back never scrolls away
@@ -146,6 +174,7 @@ if (window.visualViewport) {
 addEventListener("resize", fit);
 
 function screen(top, body, bottom = "") {
+  queueMicrotask(() => { if (!$("#net")) app.insertAdjacentHTML("afterbegin", `<div class="net" id="net" hidden role="status">${esc(t("Reconnecting…"))}</div>`); });
   app.innerHTML = `${top}<div class="scroll" id="scroll">${body}</div>${bottom}`;
   fit();
 }
@@ -328,6 +357,7 @@ async function pair(typed) {
 }
 
 function forgotten() {
+  current.sid = "";
   const keepLang = S.lang;
   for (const k of Object.keys(S)) delete S[k];
   S.lang = keepLang; save();
@@ -343,6 +373,20 @@ function paintLost() {
   $("#unpair").onclick = unpair;
 }
 
+function keepPlace() {
+  S.open = current.tid ? { tid: current.tid, title: current.title || "" } : null;
+  save();
+}
+
+function keepDraft() {
+  const box = $("#box");
+  if (!box) return;
+  S.drafts = S.drafts || {};
+  const k = String(current.tid || 0);
+  if (box.value.trim()) S.drafts[k] = box.value; else delete S.drafts[k];
+  save();
+}
+
 function unpair() {
   for (const k of Object.keys(S)) if (k !== "lang") delete S[k];
   save(); paintPair();
@@ -353,6 +397,7 @@ let searchFor = "";
 
 async function paintChats() {
   current = { tid: 0, sid: "", title: "", text: "", role: "" };
+  keepPlace();
   screen(bar(t("Chats"), { right: `<button class="btn primary small with-icon" id="new">${icon("plus", 18)}<span>${esc(t("New chat"))}</span></button>` }),
     `<div class="search"><span class="lead">${icon("search", 18)}</span>
        <input id="find" class="field" type="search" enterkeyhint="search" autocomplete="off" placeholder="${esc(t("Search chats"))}" value="${esc(searchFor)}"></div>
@@ -430,7 +475,11 @@ async function paintChat(tid, title) {
   $("#memory").onclick = () => current.tid ? go(paintMemory) : toast(t("Write the first message first."));
   $("#more").onclick = chatMenu;
   const box = $("#box");
+  const draft = (S.drafts || {})[String(tid || 0)];
+  if (draft && !box.value) { box.value = draft; setTimeout(grow, 0); }
+  keepPlace();
   box.addEventListener("input", grow);
+  box.addEventListener("input", keepDraft);
   box.addEventListener("focus", () => setTimeout(bottom, 300));
   $("#compose").onsubmit = e => { e.preventDefault(); current.sid ? stop() : send(box.value); };
   $("#attach").onclick = () => $("#pick").click();
@@ -450,11 +499,14 @@ async function paintChat(tid, title) {
     setBadge(r.pins || 0);
     paintMessages(r.messages || []);
     for (const c of r.cards || []) addCard(c);
+    const resume = r.running && !current.sid;
+    if (resume) { current.sid = r.running; current.text = ""; busy(true); }
     if (current.sid) {
       $("#msgs").insertAdjacentHTML("beforeend", `<div class="msg it live">${current.text ? md(current.text) : `<p class="faint">${esc(t("Lanterna is thinking…"))}</p>`}</div>`);
     }
     bottom();
-  } catch { paintLost(); }
+    if (resume) stream(r.running);
+  } catch (e) { if (String(e.message) === "server") toast(t("Something went wrong on the computer. Try again.")); else paintLost(); }
 }
 
 function grow() {
@@ -480,6 +532,7 @@ function setBadge(n) {
 }
 
 function paintMessages(msgs) {
+  current.lastAt = msgs.length ? msgs[msgs.length - 1].at || 0 : 0;
   let day = "", html = "";
   msgs.forEach((m, i) => {
     const d = m.at ? new Date(m.at * 1000).toDateString() : day;
@@ -500,6 +553,15 @@ function bubble(role, text, last = false) {
 function wireActs() {
   for (const b of app.querySelectorAll("[data-copy]")) b.onclick = () => copy(b.closest(".msg").dataset.text || "");
   for (const b of app.querySelectorAll("[data-again]")) b.onclick = again;
+}
+
+// an answer that broke off ends mid-word: a half-written "**" or a lone list mark on its last line goes
+function cutTail(s) {
+  const lines = String(s || "").trimEnd().split("\n");
+  let last = lines.pop() || "";
+  if ((last.match(/\*\*/g) || []).length % 2) last = last.replace(/\*\*(?!.*\*\*)/, "");
+  if (/^\s*([-*#>]|\d+\.)?\s*$/.test(last)) last = "";
+  return [...lines, last].join("\n").trimEnd();
 }
 
 function md(s) {
@@ -615,30 +677,57 @@ async function send(text) {
   for (const b of app.querySelectorAll("[data-again]")) b.remove();
   const shown = [text, ...files.map(f => "📎 " + f.name)].filter(Boolean).join("\n");
   msgs.insertAdjacentHTML("beforeend", bubble("user", shown));
-  await answer({ tid: current.tid, text, files: files.map(f => ({ name: f.name, data: f.data })) });
+  if (S.drafts) { delete S.drafts[String(current.tid || 0)]; save(); }
+  const ok = await answer({ tid: current.tid, text, files: files.map(f => ({ name: f.name, data: f.data })), rid: rid() },
+    files.length ? 120000 : 30000);
+  if (!ok && $("#box") && !$("#box").value) { $("#box").value = text; grow(); attached = files; paintChips(); }
 }
+
+let sending = false;                       // a tap on Send or Answer again is on its way: a second one waits
 
 async function again() {
-  if (current.sid || !current.tid) return;
+  if (current.sid || sending || !current.tid) return;
   const last = [...app.querySelectorAll(".msg.it")].pop();
   if (last) last.remove();
-  await answer({ tid: current.tid, again: true });
+  await answer({ tid: current.tid, again: true, last: current.lastAt || 0, rid: rid() });
 }
 
-async function answer(args) {
+// true when the answer started (or one already running in that chat is shown instead)
+async function answer(args, wait = 30000) {
+  if (sending) return false;
+  sending = true;
   $("#msgs").insertAdjacentHTML("beforeend", `<div class="msg it live"><p class="faint">${esc(t("Lanterna is thinking…"))}</p></div>`);
   bottom();
   let r;
-  try { r = await call("send", args); } catch { return answerFailed("?"); }
-  if (r.error) return answerFailed(r.error);
+  try { r = await call("send", args, wait); }
+  catch (e) { sending = false; answerFailed(e.message === "server" ? t("Something went wrong on the computer. Try again.") : t("Connection lost. The answer goes on on the computer: open the chat again in a moment."), args); return false; }
+  sending = false;
+  if (r.error === "busy" || r.error === "stale") {
+    // another answer is being written in this chat, or the chat changed on the computer: show it as it is now
+    toast(t(r.error === "busy" ? "Lanterna is still answering in this chat." : "The chat changed on the computer. Here it is as it is now."));
+    if (r.tid) { current.tid = r.tid; await paintChat(r.tid, current.title); }
+    return false;
+  }
+  if (r.error) { answerFailed(r.message || r.error, args); return false; }
   current.tid = r.tid; current.sid = r.stream; current.text = "";
+  keepPlace();
   busy(true);
-  await stream(r.stream);
+  stream(r.stream);
+  return true;
 }
 
-function answerFailed(error) {
+// the answer couldn't be written: what was written stays, the reason under it, and Retry
+function answerFailed(why, args) {
   const live = $(".live");
-  if (live) { live.classList.remove("live"); live.innerHTML = `<p class="err">${esc(t("Lanterna couldn't answer: {error}", { error }))}</p>`; }
+  if (live) {
+    live.classList.remove("live");
+    const text = current.text;
+    live.dataset.text = text || "";
+    live.innerHTML = `${text ? md(cutTail(text)) : ""}<p class="err">${esc(why || t("The answer stopped here."))}</p>
+      <div class="acts"><button class="act" data-retry>${icon("again", 18)}<span>${esc(t("Retry"))}</span></button></div>`;
+    const b = $("[data-retry]", live);
+    if (b) b.onclick = () => { live.remove(); current.tid ? answer({ tid: current.tid, again: true, last: 0, rid: rid() }) : null; };
+  }
   current.sid = "";
   busy(false);
 }
@@ -648,8 +737,19 @@ async function stream(sid) {
   const seen = new Set();
   while (current.sid === sid) {
     let p;
-    try { p = await call("poll", { sid, offset }); misses = 0; } catch { if (++misses > 10) return answerFailed("?"); await sleep(1500); continue; }
+    try { p = await call("poll", { sid, offset }); misses = 0; }
+    catch {
+      // the computer away a moment: keep asking a while (the answer goes on there), then say so
+      if (++misses > 12) return answerFailed(t("Connection lost. The answer goes on on the computer: open the chat again in a moment."));
+      await sleep(Math.min(1000 * misses, 5000)); continue;
+    }
     if (current.sid !== sid) break;
+    if (p.kind === "gone") {
+      // the answer finished while this phone wasn't listening (it slept): the chat as it is now has it
+      current.sid = ""; busy(false);
+      if (current.tid) await paintChat(current.tid, current.title);
+      return;
+    }
     if (p.replace) current.text = p.text || "";
     else if (p.text) current.text += p.text;
     if (typeof p.offset === "number") offset = p.offset;
@@ -658,9 +758,13 @@ async function stream(sid) {
     if (live && current.text) live.innerHTML = md(current.text);
     for (const c of p.cards || []) if (!seen.has(c.id) && c.state === "pending") { seen.add(c.id); addCard(c); }
     if (p.done) {
-      if (p.error && !current.text) return answerFailed(p.error);
+      if (p.error) return answerFailed(p.error);
+      for (const b of app.querySelectorAll("[data-again]")) b.remove();
       if (live) live.outerHTML = bubble("assistant", current.text, true);
       wireActs();
+      call("messages", { tid: current.tid }).then(m => {      // the time of the newest message, for Answer again
+        const ms = (m.messages || []); if (ms.length && current.tid) current.lastAt = ms[ms.length - 1].at || 0;
+      }).catch(() => {});
       break;
     }
     if (follow) bottom();
@@ -687,7 +791,7 @@ function addCard(c) {
     for (const b of el.querySelectorAll("button")) b.disabled = true;
     try {
       const r = await call(yes ? "confirm" : "cancel", { id: c.id });
-      const word = r.state === "done" ? t("Done") : r.state === "cancelled" ? t("Cancelled") : r.state;
+      const word = r.state === "done" ? t("Done") : r.state === "cancelled" ? t("Cancelled") : t("Something went wrong on the computer. Try again.");
       $(".row", el).outerHTML = `<p class="state ${r.state === "done" ? "ok" : ""}">${esc(word)}${r.text ? " · " + esc(r.text) : ""}</p>`;
     } catch { for (const b of el.querySelectorAll("button")) b.disabled = false; }
   };
@@ -862,13 +966,27 @@ async function start() {
   try {
     const h = await call("hello");
     if (h.lang && h.lang !== lang) { lang = S.lang = h.lang; save(); document.documentElement.lang = lang; }
-  } catch { return; }
+  } catch (e) { if (S.token) paintLost(); return; }
+  const open = S.open;
   home(paintChats);
+  if (open && open.tid) go(() => paintChat(open.tid, open.title));    // where it was before a reload
 }
 
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+// back on the screen: the phone may have slept, the computer may have a new address; catch up quietly
+let lastHidden = 0;
+async function catchUp() {
+  if (!S.token || sending || Date.now() - lastHidden < 3000) return;
+  if (!await ping(S.base) && !await refind()) return;
+  if (current.sid) return;                             // the answer's own loop asks again
+  if (current.tid && $("#msgs") && !$(".sheet")) paintChat(current.tid, current.title);
+  else if (!current.tid && $(".chats")) fillChats();
+}
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && S.token && !current.sid && !current.tid && $(".chats")) fillChats();
+  if (document.visibilityState === "hidden") { lastHidden = Date.now(); keepDraft(); }
+  else catchUp();
 });
+window.addEventListener("pageshow", e => { if (e.persisted) catchUp(); });
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 fit();
 loadStrings().then(start);
