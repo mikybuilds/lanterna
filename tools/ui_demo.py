@@ -750,6 +750,7 @@ class PhoneSide:
 def demo_phone_app(api: Api, demo: "Demo") -> None:
     pa = api.phone_app
     pa.popen, pa.which = FakeCloudflared(), (lambda name: "cloudflared.exe")
+    pa.reach = lambda url: True                       # the made-up tunnel is never asked
     pa.ntfy_transport = api.phone.ntfy_transport
     pa.api = PhoneSide(api, demo)
     real_on = pa.turn_on

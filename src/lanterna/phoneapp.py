@@ -24,6 +24,8 @@ import mimetypes
 import os
 import re
 import secrets
+import socket
+import ssl
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -49,6 +52,12 @@ DOWNLOAD_PAGE = "https://github.com/cloudflare/cloudflared/releases/latest"   # 
 # the app's own files on a fixed page (tools/phone_app_site.py puts them there), so the address to open on the
 # phone stays the same; only the app's files are there: it finds this computer by the code, through ntfy
 SITE = "https://mikybuilds.github.io/lanterna/app-test/"
+# A new tunnel's name takes a few seconds to be known everywhere, and a resolver asked too early remembers "no such
+# name" for a minute (the home router too, for every device on it). So Lanterna asks Cloudflare's own DNS directly,
+# reaches the tunnel by that address, and shows the QR code a few seconds later: a phone never asks too early.
+REACH_S = (8, 90)
+DOH = "https://cloudflare-dns.com/dns-query"   # Cloudflare's DNS: the tunnel is Cloudflare's anyway
+PID_FILE = "phone-tunnel.pid"              # the cloudflared Lanterna started, so one left behind (an update) is stopped
 RETRY_S = (5, 15, 30, 60, 120, 300)        # ntfy.sh is sometimes slow or away a moment: the address is said again
 REPOST_S = 6 * 3600                        # ntfy.sh keeps a message 12 hours: the address is said again before that
 MAX_BODY = 64_000
@@ -112,17 +121,43 @@ def find_cloudflared(which: Callable[..., str | None] = shutil.which, env: dict 
     return ""
 
 
-class Tunnel:
-    """One `cloudflared tunnel --url http://127.0.0.1:<port>`: its https address, or why it stopped."""
+def _is_cloudflared(pid: int) -> bool:
+    """Whether process `pid` runs now and is a cloudflared."""
+    try:
+        if sys.platform == "win32":
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
+                                 text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            return out.lower().startswith('"cloudflared')
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=10).stdout
+        return Path(out.strip()).name.startswith("cloudflared")
+    except (OSError, subprocess.SubprocessError):
+        return False
 
-    def __init__(self, exe: str, port: int, on_url: Callable[[str], None] | None = None, popen=subprocess.Popen):
-        self.exe, self.port, self.on_url, self.popen = exe, port, on_url, popen
+
+def _end(pid: int) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=10,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            os.kill(pid, 15)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+class Tunnel:
+    """One `cloudflared tunnel --url http://127.0.0.1:<port>`: its https address, or why it stopped. The address
+    counts only once it answers from the internet (`reach`), so a phone never gets a name it can't find yet."""
+
+    def __init__(self, exe: str, port: int, on_url: Callable[[str], None] | None = None, popen=subprocess.Popen,
+                 reach: Callable[[str], bool] | None = None):
+        self.exe, self.port, self.on_url, self.popen, self.reach = exe, port, on_url, popen, reach
         self.proc = None
-        self.url, self.state, self.tail = "", "off", []
+        self.url, self.state, self.tail, self.found = "", "off", [], ""
 
     def start(self) -> None:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.state, self.url, self.tail = "starting", "", []
+        self.state, self.url, self.tail, self.found = "starting", "", [], ""
         self.proc = self.popen([self.exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}"],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                text=True, encoding="utf-8", errors="replace", creationflags=flags)
@@ -133,16 +168,26 @@ class Tunnel:
         for line in proc.stdout:
             self.tail = (self.tail + [line.rstrip()[:300]])[-15:]
             m = TUNNEL_RE.search(line)
-            if m and not self.url and "api.trycloudflare.com" not in m.group(0):
-                self.url, self.state = m.group(0), "on"
-                if self.on_url:
-                    self.on_url(self.url)
+            if m and not self.found and "api.trycloudflare.com" not in m.group(0):
+                self.found = m.group(0)
+                threading.Thread(target=self._ready, args=(proc, self.found), daemon=True, name="cloudflared-ready").start()
         proc.wait()
         if self.proc is proc and self.state != "off":
             self.state = "error"
 
+    def _ready(self, proc, url: str) -> None:
+        first, most = REACH_S
+        end = time.time() + most
+        time.sleep(first)
+        while self.reach and time.time() < end and self.proc is proc and not self.reach(url):
+            time.sleep(3)
+        if self.proc is proc and proc.poll() is None:      # after the longest wait it is shown anyway
+            self.url, self.state = url, "on"
+            if self.on_url:
+                self.on_url(url)
+
     def stop(self) -> None:
-        proc, self.proc, self.state, self.url = self.proc, None, "off", ""
+        proc, self.proc, self.state, self.url, self.found = self.proc, None, "off", "", ""
         if proc and proc.poll() is None:
             proc.terminate()
             try:
@@ -160,6 +205,7 @@ class PhoneApp:
     """Connectors → Lanterna app on the phone: the server, the tunnel, pairing and the paired phones."""
 
     def __init__(self, api):
+        self.reach_transport: httpx.BaseTransport | None = None
         self._qr_for: tuple[str, list[str]] = ("", [])
         self.api = api
         self.srv: ThreadingHTTPServer | None = None
@@ -284,9 +330,11 @@ class PhoneApp:
                 self.srv.daemon_threads = True
                 threading.Thread(target=self.srv.serve_forever, daemon=True, name="phone-app").start()
             if not self.tunnel or self.tunnel.state in ("off", "error"):
-                self.tunnel = Tunnel(exe, self.srv.server_address[1], self._on_url, self.popen)
+                self._end_left_behind()
+                self.tunnel = Tunnel(exe, self.srv.server_address[1], self._on_url, self.popen, self.reach)
                 try:
                     self.tunnel.start()
+                    self._keep_pid(getattr(self.tunnel.proc, "pid", None))
                 except OSError as e:
                     self.tunnel.state, self.error = "error", str(e)[:200]
             if not self.s.phone_app:
@@ -301,11 +349,71 @@ class PhoneApp:
                 atexit.register(self._at_exit)      # cloudflared never outlives Lanterna
         return {"ok": True, **self.status()}
 
+    def reach(self, url: str) -> bool:
+        """Whether the tunnel's name is known on the internet and leads here, without asking this computer's own DNS
+        (or the router's) about it: they would remember a "no" for a minute, for the phone too."""
+        host = urlsplit(url).hostname or ""
+        ip = self._public_address(host)
+        return bool(ip) and self._ping_at(ip, host)
+
+    def _public_address(self, host: str) -> str:
+        try:
+            with httpx.Client(timeout=6, transport=self.reach_transport, headers={"User-Agent": "Lanterna"}) as c:
+                r = c.get(DOH, params={"name": host, "type": "A"}, headers={"accept": "application/dns-json"}).json()
+            return next((a["data"] for a in r.get("Answer") or [] if a.get("type") == 1), "") if r.get("Status") == 0 else ""
+        except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
+            return ""
+
+    @staticmethod
+    def _ping_at(ip: str, host: str) -> bool:
+        """GET /api/ping from the tunnel at that address (TLS for that name), as the phone will."""
+        try:
+            with socket.create_connection((ip, 443), timeout=8) as raw:
+                with ssl.create_default_context().wrap_socket(raw, server_hostname=host) as s:
+                    s.sendall(f"GET /api/ping HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Lanterna\r\n"
+                              "Connection: close\r\n\r\n".encode())
+                    got = b""
+                    while len(got) < 8192:
+                        part = s.recv(4096)
+                        if not part:
+                            break
+                        got += part
+            head, _, body = got.partition(b"\r\n\r\n")
+            return head.startswith(b"HTTP/1.1 200") and b'"lanterna": 1' in body
+        except (OSError, ssl.SSLError):
+            return False
+
+    def _keep_pid(self, pid) -> None:
+        try:
+            if isinstance(pid, int):
+                (data_dir() / PID_FILE).write_text(str(pid), "utf-8")
+        except OSError:
+            pass
+
+    def _end_left_behind(self) -> None:
+        """A cloudflared this Lanterna started before (an update or a crash closed Lanterna without stopping it)."""
+        f = data_dir() / PID_FILE
+        try:
+            pid = int(f.read_text("utf-8").strip())
+        except (OSError, ValueError):
+            return
+        mine = self.tunnel.proc.pid if self.tunnel and self.tunnel.proc and hasattr(self.tunnel.proc, "pid") else None
+        if pid != mine and pid != os.getpid() and _is_cloudflared(pid):
+            _end(pid)
+        try:
+            f.unlink()
+        except OSError:
+            pass
+
     def turn_off(self) -> dict:
         with self.lock:
             if self.tunnel:
                 self.tunnel.stop()
             self.tunnel = None
+            try:
+                (data_dir() / PID_FILE).unlink()
+            except OSError:
+                pass
             if self.srv:
                 self.srv.shutdown()
                 self.srv.server_close()

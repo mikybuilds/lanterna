@@ -111,7 +111,7 @@ def test_no_unexpected_domains_in_sources():
                # ready-made MCP servers: where to get Node.js or uv (links the user opens, never fetched)
                "nodejs.org", "docs.astral.sh",
                # the project's own pages (privacy policy)
-               "mikybuilds.github.io", "api." "git" "hub.com",
+               "mikybuilds.github.io", "cloudflare-dns.com", "api." "git" "hub.com",
                # the public MCP Registry (Connectors → Browse → search)
                "registry.modelcontextprotocol.io",
                # mail connector: where each mail service makes app passwords (links the user opens)

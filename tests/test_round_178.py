@@ -27,10 +27,12 @@ class FakeCloudflared:
 
     def __call__(self, args, **kw):
         self.args = args
+        self.stopped = threading.Event()            # each start is a new process
         fake = self
 
         class Proc:
             def __init__(self):
+                self.ev = fake.stopped
                 lines = ["2026-12-07T00:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...\n"]
                 if fake.fail:
                     lines.append("2026-12-07T00:00:01Z ERR failed to request quick Tunnel: Post \"https://api.trycloudflare.com/tunnel\": dial tcp: no such host\n")
@@ -40,15 +42,15 @@ class FakeCloudflared:
                 self.stdout = iter(lines)
 
             def poll(self):
-                return 0 if fake.stopped.is_set() or fake.fail else None
+                return 0 if self.ev.is_set() or fake.fail else None
 
             def wait(self, timeout=None):
                 if not fake.fail:
-                    fake.stopped.wait(timeout or 10)
+                    self.ev.wait(timeout or 10)
                 return 0
 
             def terminate(self):
-                fake.stopped.set()
+                self.ev.set()
 
             kill = terminate
         return Proc()
@@ -74,6 +76,8 @@ def pa(tmp_path, monkeypatch):
     cf, nt = FakeCloudflared(), FakeNtfy()
     app.popen, app.which, app.env = cf, (lambda name: "C:/Program Files (x86)/cloudflared/cloudflared.exe"), {}
     app.ntfy_transport = httpx.MockTransport(nt.handle)
+    app.reach = lambda url: True                      # the made-up tunnel "answers from the internet" at once
+    monkeypatch.setattr(phoneapp, "REACH_S", (0, 5))
     yield api, cf, nt
     app.turn_off()
 
