@@ -2585,10 +2585,12 @@ class PhoneAppScreen(ModalScreen[bool]):
             text = intro + ("" if st.get("cloudflared") else "\n\n" + t("First install cloudflared.", lang)
                             + ("" if st.get("can_install") else " " + st.get("page", "")))
         elif st.get("tunnel") == "on":
-            text = (t("On the phone, open this address in Safari or Chrome:", lang) + f"\n    {st['url']}\n\n"
+            text = (t("On the phone, open this address in Safari or Chrome:", lang) + f"\n    {st.get('site') or st['url']}\n\n"
                     + (t("Type this code there. It works for 15 minutes.", lang) + f"\n    {st['code']}" if st.get("code")
                        else t("To pair another phone, make a new code.", lang))
-                    + "\n\n" + t("Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen.", lang))
+                    + "\n\n" + t("Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen.", lang)
+                    + ("\n\n" + t("If that page doesn't open, use this computer's own address (it changes each time Lanterna starts):", lang)
+                       + f"\n    {st['url']}" if st.get("site") else ""))
         elif st.get("tunnel") == "error":
             text = t("The tunnel didn't start: {error}", lang, error=st.get("error") or "?")
         else:

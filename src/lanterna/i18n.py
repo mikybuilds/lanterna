@@ -2626,3 +2626,8 @@ _T.update({
     "The phone app works while the computer is on and Lanterna is running.": {"uk": "Застосунок працює, поки комп'ютер увімкнений і Lanterna запущена.", "it": "L'app funziona finché il computer è acceso e Lanterna è in esecuzione."},
     "Too many wrong codes. Make a new one on the computer.": {"uk": "Забагато неправильних кодів. Створи новий на комп'ютері.", "it": "Troppi codici sbagliati. Creane uno nuovo sul computer."},
 })
+
+# Round 179 (1.1.12b14): the phone app's files on a fixed page.
+_T.update({
+    "If that page doesn't open, use this computer's own address (it changes each time Lanterna starts):": {"uk": "Якщо ця сторінка не відкривається, відкрий власну адресу цього комп'ютера (вона змінюється з кожним запуском Lanterna):", "it": "Se quella pagina non si apre, usa l'indirizzo di questo computer (cambia a ogni avvio di Lanterna):"},
+})

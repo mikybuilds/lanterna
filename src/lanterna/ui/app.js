@@ -4144,12 +4144,13 @@ function openPhoneApp(after) {
     let tunnel;
     if (st.tunnel === "on") {
       tunnel = `<ol class="ph-steps"><li>${esc(t("On the phone, open this address in Safari or Chrome:"))}
-          <span class="nt-topic"><code>${esc(st.url)}</code><button class="btn ghost small" id="pa-copy">${t("Copy")}</button>
+          <span class="nt-topic"><code>${esc(st.site || st.url)}</code><button class="btn ghost small" id="pa-copy">${t("Copy")}</button>
           ${st.can_send ? `<button class="btn ghost small" id="pa-send">${t("Send it to my phone")}</button>` : ""}</span></li>
         <li>${st.code ? `${esc(t("Type this code there. It works for 15 minutes."))}<span class="ph-code">${esc(st.code)}</span>`
           : esc(t("To pair another phone, make a new code."))}</li>
         <li>${esc(t("Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen."))}</li></ol>
-        <p class="faint">${esc(t("The address changes each time Lanterna starts; a paired phone finds the new one by itself."))}</p>`;
+        ${st.site ? `<p class="faint">${esc(t("If that page doesn't open, use this computer's own address (it changes each time Lanterna starts):"))} <code>${esc(st.url)}</code></p>`
+          : `<p class="faint">${esc(t("The address changes each time Lanterna starts; a paired phone finds the new one by itself."))}</p>`}`;
     } else if (st.tunnel === "error") {
       tunnel = `<p class="sync-err">${esc(t("The tunnel didn't start: {error}", { error: st.error || "?" }))}</p>
         <div class="dlg-btns"><button class="btn ghost small" id="pa-again">${t("Try again")}</button></div>`;
@@ -4164,7 +4165,7 @@ function openPhoneApp(after) {
       <div class="dlg-btns"><button class="btn ghost small danger" id="pa-off">${t("Turn off the app")}</button>
         ${st.tunnel === "on" && !st.code ? `<button class="btn primary small" id="pa-code">${t("New code")}</button>` : ""}</div>`;
     const el = id => $(id, body);
-    if (el("#pa-copy")) el("#pa-copy").onclick = async e => { if (await copyText(st.url)) e.target.textContent = t("Copied"); };
+    if (el("#pa-copy")) el("#pa-copy").onclick = async e => { if (await copyText(st.site || st.url)) e.target.textContent = t("Copied"); };
     if (el("#pa-send")) el("#pa-send").onclick = async e => {
       e.target.disabled = true;
       const r = await api.phone_app_send_link();

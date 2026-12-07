@@ -46,6 +46,9 @@ CODE_LEN = 10
 TUNNEL_RE = re.compile(r"https:" r"//[a-z0-9-]+\.trycloudflare\.com")   # (split in two: not an address Lanterna opens)
 WINGET_ID = "Cloudflare.cloudflared"
 DOWNLOAD_PAGE = "https://github.com/cloudflare/cloudflared/releases/latest"   # Cloudflare's own downloads
+# the app's own files on a fixed page (tools/phone_app_site.py puts them there), so the address to open on the
+# phone stays the same; only the app's files are there: it finds this computer by the code, through ntfy
+SITE = "https://mikybuilds.github.io/lanterna/app-test/"
 REPOST_S = 6 * 3600                        # ntfy.sh keeps a message 12 hours: the address is said again before that
 MAX_BODY = 64_000
 MAX_DEVICES = 10
@@ -77,6 +80,12 @@ def clean_code(code: str) -> str:
 def pair_topic(code: str) -> str:
     """The ntfy topic where the app finds this computer while pairing: only who has the code can name it."""
     return "lanterna-pair-" + hashlib.sha256(("lanterna-pair:" + code).encode()).hexdigest()[:40]
+
+
+def words() -> dict:
+    """The app's words in every language of Lanterna (strings.json, here and on the fixed page)."""
+    from . import i18n
+    return {lang: {s: i18n.t(s, lang) for s in STRINGS} for lang in i18n.LANGS}
 
 
 def _hash(token: str) -> str:
@@ -221,7 +230,7 @@ class PhoneApp:
                 "error": self.error or (t.why() if t and t.state == "error" else ""),
                 "full_mode": self.s.pc_mode == "full" or self.s.code_mode == "full",
                 "can_send": bool((self.s.phone == "telegram" and self.s.tg_chat) or self.api.phone.topic()),
-                "page": DOWNLOAD_PAGE}
+                "page": DOWNLOAD_PAGE, "site": SITE}
 
     # ---------------------------------------------------------------- on and off
     def install(self) -> dict:
@@ -301,10 +310,10 @@ class PhoneApp:
 
     def send_link(self) -> dict:
         """The address to open on the phone, through Telegram or ntfy when one of them is on (the code isn't sent:
-        it is typed from this screen)."""
-        url = self.tunnel.url if self.tunnel else ""
-        if not url:
+        it is typed from this screen). The fixed page when there is one, else the tunnel's own address."""
+        if not (self.tunnel and self.tunnel.url):
             return {"ok": False, "error": "tunnel", **self.status()}
+        url = SITE or self.tunnel.url
         ph, sent = self.api.phone, False
         if self.s.phone == "telegram" and self.s.tg_chat:
             try:
@@ -422,8 +431,7 @@ class PhoneApp:
                 "title": action_title(c["kind"], c.get("details") or {}, "", self.s.lang)}
 
     def strings(self) -> dict:
-        from . import i18n
-        return {lang: {s: i18n.t(s, lang) for s in STRINGS} for lang in i18n.LANGS}
+        return words()
 
     # ---------------------------------------------------------------- the server cloudflared leads to
     def _handler(self):

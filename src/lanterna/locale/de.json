@@ -2131,5 +2131,6 @@
  "Unpair this phone": "Dieses Telefon trennen",
  "Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen.": "Leg sie auf den Startbildschirm: in Safari Teilen → Zum Home-Bildschirm; in Chrome ⋮ → Zum Startbildschirm hinzufügen.",
  "The phone app works while the computer is on and Lanterna is running.": "Die App funktioniert, solange der Computer an ist und Lanterna läuft.",
- "Too many wrong codes. Make a new one on the computer.": "Zu viele falsche Codes. Erstelle am Computer einen neuen."
+ "Too many wrong codes. Make a new one on the computer.": "Zu viele falsche Codes. Erstelle am Computer einen neuen.",
+ "If that page doesn't open, use this computer's own address (it changes each time Lanterna starts):": "Wenn die Seite nicht aufgeht, nimm die eigene Adresse dieses Computers (sie ändert sich bei jedem Start von Lanterna):"
 }
