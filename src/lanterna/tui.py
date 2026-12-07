@@ -27,7 +27,7 @@ from textual.widgets.option_list import Option
 
 from pathlib import Path
 
-from . import AUTHOR, __version__, mathtext
+from . import AUTHOR, __version__, mathtext, qr
 from .app import Api, action_title, card_text
 from .updates import beta as updates_beta
 from .cli import FIRST_CHOICES
@@ -2558,6 +2558,8 @@ class PhoneAppScreen(ModalScreen[bool]):
         lang = L(self.app)
         with VerticalScroll(classes="dialog"):
             yield Label(t("Lanterna app on the phone", lang), classes="h")
+            yield Static("", id="pascan", markup=False)
+            yield Static("", id="paqr", markup=False)
             yield Static("", id="patext", markup=False)
             yield Static("", id="paerr", classes="bad", markup=False)
             yield OptionList(id="padevs")
@@ -2569,6 +2571,8 @@ class PhoneAppScreen(ModalScreen[bool]):
                 yield Button(t("Close", lang), id="no")
 
     def on_mount(self) -> None:
+        box = self.query_one("#paqr", Static)       # dark on light, as phone cameras read QR codes best
+        box.styles.color, box.styles.background, box.styles.width = "black", "white", "auto"
         self._paint(self.app.api.phone_app_status())
         self.set_interval(2.5, self._again)
 
@@ -2598,6 +2602,11 @@ class PhoneAppScreen(ModalScreen[bool]):
         if on and st.get("full_mode"):
             text = t("The Automatic mode is on (Settings → Computer or Code): it shows no cards, so whoever has a paired phone can do anything Lanterna can on this computer.", lang) + "\n\n" + text
         self.query_one("#patext", Static).update(text)
+        link = on and st.get("tunnel") == "on" and st.get("qr") and self.app.api.phone_app.link(st.get("code", "").replace("-", ""))
+        self.query_one("#pascan", Static).update(t("Scan this code with the phone's camera: the phone pairs by itself. Or do it by hand:", lang) if link else "")
+        self.query_one("#pascan").display = self.query_one("#paqr").display = bool(link)
+        if link:
+            self.query_one("#paqr", Static).update(qr.blocks(link))
         err = st.get("text") or ("" if st.get("error") == "cloudflared" or st.get("tunnel") == "error" else st.get("error") or "")
         self.query_one("#paerr", Static).update(err)
         self.query_one("#paon").display = (not on and bool(st.get("cloudflared"))) or st.get("tunnel") == "error"

@@ -11,6 +11,14 @@ const S = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); }
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 let STR = {}, lang = S.lang || (navigator.language || "en").slice(0, 2).toLowerCase();
 let current = { tid: 0, sid: "", title: "" };
+// the QR code on the computer opens the app with the code after # (that part never reaches the page's server);
+// it is taken off the address at once, so it isn't kept in the history or on the home screen
+let linkCode = "";
+if (location.hash) {
+  try { linkCode = decodeURIComponent(location.hash.slice(1)); } catch { /* not a code */ }
+  history.replaceState(null, "", location.pathname + location.search);
+}
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const app = $("#app");
@@ -174,7 +182,8 @@ function unpair() {
 async function paintChats() {
   current = { tid: 0, sid: "", title: "" };
   screen(head(t("Chats")) + `<ul class="chats" id="list"><li class="faint">${esc(t("Lanterna is thinking…"))}</li></ul>
-    <footer class="foot"><button class="btn ghost small" id="unpair">${esc(t("Unpair this phone"))}</button></footer>`);
+    <footer class="foot">${standalone() ? "" : `<p class="faint small">${esc(t("Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen."))}</p>`}
+      <button class="btn ghost small" id="unpair">${esc(t("Unpair this phone"))}</button></footer>`);
   $("#new").onclick = () => openChat(0, t("New chat"));
   $("#unpair").onclick = unpair;
   let list = [];
@@ -339,7 +348,13 @@ function addCard(c) {
 
 // ---------------------------------------------------------------- start
 async function start() {
-  if (!S.token) return paintPair();
+  if (!S.token) {
+    paintPair();
+    const code = cleanCode(linkCode);
+    linkCode = "";
+    if (code) { $("#code").value = code; pair(code); }
+    return;
+  }
   screen(`<section class="pair"><img src="icon.svg" alt="" width="56" height="56"><p class="muted">${esc(t("Looking for your computer…"))}</p></section>`);
   if (!await findComputer()) return paintLost();
   try {

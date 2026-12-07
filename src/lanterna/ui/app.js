@@ -4113,6 +4113,15 @@ function openPhone(after) {
 }
 
 // The Lanterna app on the phone (phoneapp.py): a small server here, a Cloudflare quick tunnel, a code to pair.
+// a QR code from its rows of 1 (dark) and 0 (light): qr.py makes them on the computer
+function qrSvg(rows) {
+  const n = rows.length, b = 4;
+  let d = "";
+  rows.forEach((r, y) => { for (let x = 0; x < n; x++) if (r[x] === "1") d += `M${x + b} ${y + b}h1v1h-1z`; });
+  return `<svg class="pa-qr" viewBox="0 0 ${n + 2 * b} ${n + 2 * b}" aria-hidden="true" shape-rendering="crispEdges">
+    <rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+
 function openPhoneApp(after) {
   let alive = true, timer = 0;
   const v = dialog(t("Lanterna app on the phone"), `<section class="mcp-risk mail-set" id="pa-body"><p class="faint"><span class="spinner"></span></p></section>`,
@@ -4143,7 +4152,8 @@ function openPhoneApp(after) {
     const warn = st.full_mode ? `<p class="sync-err">${esc(t("The Automatic mode is on (Settings → Computer or Code): it shows no cards, so whoever has a paired phone can do anything Lanterna can on this computer."))}</p>` : "";
     let tunnel;
     if (st.tunnel === "on") {
-      tunnel = `<ol class="ph-steps"><li>${esc(t("On the phone, open this address in Safari or Chrome:"))}
+      tunnel = `${st.qr && st.qr.length ? `<div class="pa-scan">${qrSvg(st.qr)}<p>${esc(t("Scan this code with the phone's camera: the phone pairs by itself. Or do it by hand:"))}</p></div>` : ""}
+        <ol class="ph-steps"><li>${esc(t("On the phone, open this address in Safari or Chrome:"))}
           <span class="nt-topic"><code>${esc(st.site || st.url)}</code><button class="btn ghost small" id="pa-copy">${t("Copy")}</button>
           ${st.can_send ? `<button class="btn ghost small" id="pa-send">${t("Send it to my phone")}</button>` : ""}</span></li>
         <li>${st.code ? `${esc(t("Type this code there. It works for 15 minutes."))}<span class="ph-code">${esc(st.code)}</span>`

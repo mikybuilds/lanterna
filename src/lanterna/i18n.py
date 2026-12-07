@@ -2631,3 +2631,8 @@ _T.update({
 _T.update({
     "If that page doesn't open, use this computer's own address (it changes each time Lanterna starts):": {"uk": "Якщо ця сторінка не відкривається, відкрий власну адресу цього комп'ютера (вона змінюється з кожним запуском Lanterna):", "it": "Se quella pagina non si apre, usa l'indirizzo di questo computer (cambia a ogni avvio di Lanterna):"},
 })
+
+# Round 180 (1.1.12b15): a QR code to pair the phone.
+_T.update({
+    "Scan this code with the phone's camera: the phone pairs by itself. Or do it by hand:": {"uk": "Відскануй цей код камерою телефона: телефон під'єднається сам. Або вручну:", "it": "Inquadra questo codice con la fotocamera del telefono: il telefono si abbina da solo. Oppure a mano:"},
+})

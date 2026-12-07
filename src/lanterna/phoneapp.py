@@ -35,7 +35,7 @@ from typing import Callable
 
 import httpx
 
-from . import phone
+from . import phone, qr
 from .config import data_dir
 
 APP_DIR = Path(__file__).parent / "phone_app"
@@ -159,6 +159,7 @@ class PhoneApp:
     """Connectors → Lanterna app on the phone: the server, the tunnel, pairing and the paired phones."""
 
     def __init__(self, api):
+        self._qr_for: tuple[str, list[str]] = ("", [])
         self.api = api
         self.srv: ThreadingHTTPServer | None = None
         self.tunnel: Tunnel | None = None
@@ -222,6 +223,7 @@ class PhoneApp:
         t = self.tunnel
         exe = find_cloudflared(self.which, self.env)
         code = self.code if self.code and time.time() < self.until else ""
+        link = self.link(code)
         return {"on": bool(self.srv), "tunnel": t.state if t else "off", "url": t.url if t else "",
                 "code": code and f"{code[:5]}-{code[5:]}", "until": self.until if code else 0,
                 "devices": [{k: d.get(k) for k in ("id", "name", "added", "seen")} for d in self.devices()],
@@ -230,7 +232,20 @@ class PhoneApp:
                 "error": self.error or (t.why() if t and t.state == "error" else ""),
                 "full_mode": self.s.pc_mode == "full" or self.s.code_mode == "full",
                 "can_send": bool((self.s.phone == "telegram" and self.s.tg_chat) or self.api.phone.topic()),
-                "page": DOWNLOAD_PAGE, "site": SITE}
+                "page": DOWNLOAD_PAGE, "site": SITE, "qr": self._qr(link)}
+
+    def link(self, code: str) -> str:
+        """What the QR code on the screen opens: the app with the code after #, so the phone pairs by itself (the
+        part after # never goes to the page's server). Only while a code waits and the tunnel is up."""
+        url = SITE or (self.tunnel.url if self.tunnel else "")
+        return f"{url}#{code[:5]}-{code[5:]}" if code and url and self.tunnel and self.tunnel.url else ""
+
+    def _qr(self, link: str) -> list[str]:
+        if not link:
+            return []
+        if self._qr_for[0] != link:
+            self._qr_for = (link, qr.rows(link))
+        return self._qr_for[1]
 
     # ---------------------------------------------------------------- on and off
     def install(self) -> dict:

@@ -1197,6 +1197,9 @@ body.private .newpriv { border-color: var(--text); color: var(--text); backgroun
 .ph-steps .nt-topic { flex-wrap: wrap; margin: 6px 0 2px; }
 .ph-steps .ph-code { display: block; }
 .pa-devs { list-style: none; margin: 0 0 8px; padding: 0; }
+.pa-scan { display: flex; align-items: center; gap: 16px; margin: 4px 0 12px; }
+.pa-scan p { margin: 0; }
+.pa-qr { width: 176px; height: 176px; flex: none; border-radius: 6px; }
 .pa-devs li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
 .ml-srv { display: grid; grid-template-columns: 1fr 90px; gap: 8px; margin-top: 8px; }
 @media (max-width: 640px) {

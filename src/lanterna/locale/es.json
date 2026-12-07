@@ -2141,5 +2141,6 @@
  "Add it to the home screen: in Safari, Share → Add to Home Screen; in Chrome, ⋮ → Add to Home screen.": "Añádela a la pantalla de inicio: en Safari, Compartir → Añadir a pantalla de inicio; en Chrome, ⋮ → Añadir a pantalla de inicio.",
  "The phone app works while the computer is on and Lanterna is running.": "La app funciona mientras el ordenador esté encendido y Lanterna en marcha.",
  "Too many wrong codes. Make a new one on the computer.": "Demasiados códigos incorrectos. Crea uno nuevo en el ordenador.",
- "If that page doesn't open, use this computer's own address (it changes each time Lanterna starts):": "Si esa página no se abre, usa la dirección propia de este ordenador (cambia cada vez que Lanterna se inicia):"
+ "If that page doesn't open, use this computer's own address (it changes each time Lanterna starts):": "Si esa página no se abre, usa la dirección propia de este ordenador (cambia cada vez que Lanterna se inicia):",
+ "Scan this code with the phone's camera: the phone pairs by itself. Or do it by hand:": "Escanea este código con la cámara del teléfono: el teléfono se empareja solo. O a mano:"
 }
