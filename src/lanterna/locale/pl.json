@@ -2244,5 +2244,8 @@
  "Something went wrong. Press Retry; if it happens again, send a bug report.": "Coś poszło nie tak. Naciśnij „Spróbuj ponownie”; jeśli to się powtórzy, wyślij zgłoszenie błędu.",
  "Your Google Drive is full, so Lanterna can't save its copy there. Free some space in Drive: Lanterna tries again by itself.": "Twój Dysk Google jest pełny, więc Lanterna nie może zapisać tam swojej kopii. Zwolnij trochę miejsca na Dysku: Lanterna spróbuje ponownie sama.",
  "Google Drive asked to wait a little. Lanterna tries again by itself in a few minutes.": "Dysk Google poprosił, by chwilę poczekać. Lanterna spróbuje ponownie sama za kilka minut.",
- "Lanterna's chats file was damaged, so it started a new one. The old file is kept as {name} in its data folder. To get your chats back, restore a backup (Settings → Chats → Backups).": "Plik czatów Lanterny był uszkodzony, więc zaczęła nowy. Stary plik zostaje jako {name} w jej folderze danych. Aby odzyskać czaty, przywróć kopię zapasową (Ustawienia → Czaty → Kopie zapasowe)."
+ "Lanterna's chats file was damaged, so it started a new one. The old file is kept as {name} in its data folder. To get your chats back, restore a backup (Settings → Chats → Backups).": "Plik czatów Lanterny był uszkodzony, więc zaczęła nowy. Stary plik zostaje jako {name} w jej folderze danych. Aby odzyskać czaty, przywróć kopię zapasową (Ustawienia → Czaty → Kopie zapasowe).",
+ "Sending files… {p}%": "Wysyłanie plików… {p}%",
+ "Not sent.": "Nie wysłano.",
+ "Also kept: one backup a month for the last {m} months.": "Zostaje też jedna kopia na miesiąc z ostatnich {m} miesięcy."
 }

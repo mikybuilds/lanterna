@@ -193,7 +193,9 @@ class Store:
         # SQLite's own lower() changes only Latin letters: lc() lowers any language ("Алергія" = "алергія")
         self._db.create_function("lc", 1, lambda s: (s or "").lower(), deterministic=True)
         with self._lock:
+            self._wal()
             self._db.execute("PRAGMA foreign_keys = ON")
+            self._before_change()
             self._db.executescript(_SCHEMA)
             with self._db:
                 for table, cols in _ADDED.items():
@@ -205,6 +207,45 @@ class Store:
                     self._db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_uid ON {table}(uid)")
                 if "name" not in {r[1] for r in self._db.execute("PRAGMA table_info(tasks)")}:   # tasks have no uid
                     self._db.execute("ALTER TABLE tasks ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+
+    def _wal(self) -> None:
+        """Write-ahead log: a write never blocks a read (the window, the terminal and the reminder helper open the same
+        file), and a crash or power cut mid-write leaves the last good state. Not on a network folder (\\\\server\\...),
+        where SQLite can't share it safely; there the usual journal stays."""
+        if str(self.path) == ":memory:" or str(self.path).startswith(("\\\\", "//")):
+            return
+        try:
+            self._db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:      # another program holds it right now: next start
+            pass
+
+    def _before_change(self) -> None:
+        """A new Lanterna that adds columns or tables copies the chats file first (lanterna.db.before-update), so an
+        update that goes wrong can't take the chats with it. Only when there is something to change."""
+        if str(self.path) == ":memory:":
+            return
+        try:
+            tables = {r[0] for r in self._db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "threads" not in tables:                       # a new, empty file: nothing to keep
+                return
+            names = {m.group(1) for m in re.finditer(r"CREATE TABLE IF NOT EXISTS (\w+)", _SCHEMA)}
+            missing = bool(names - tables) or any(
+                col.split()[0] not in {r[1] for r in self._db.execute(f"PRAGMA table_info({table})")}
+                for table, cols in _ADDED.items() for col in cols)
+            if not missing:
+                return
+            path = Path(self.path)
+            copy = sqlite3.connect(path.with_name(path.name + ".before-update"))
+            try:
+                self._db.backup(copy)
+            finally:
+                copy.close()
+        except (sqlite3.Error, OSError) as e:
+            try:
+                from . import errlog
+                errlog.warn("store", f"no copy before the update: {e}")
+            except Exception:                 # noqa: BLE001
+                pass
 
     def _q(self, sql: str, args: tuple = ()) -> list[dict]:
         with self._lock, self._db:

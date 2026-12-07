@@ -2694,3 +2694,10 @@ _T.update({
     "Google Drive asked to wait a little. Lanterna tries again by itself in a few minutes.": {"uk": "Google Drive попросив трохи зачекати. Lanterna спробує знову сама за кілька хвилин.", "it": "Google Drive ha chiesto di aspettare un po'. Lanterna riprova da sola tra qualche minuto."},
     "Lanterna's chats file was damaged, so it started a new one. The old file is kept as {name} in its data folder. To get your chats back, restore a backup (Settings → Chats → Backups).": {"uk": "Файл чатів Lanterna був пошкоджений, тому вона почала новий. Старий файл збережено як {name} у її папці даних. Щоб повернути чати, віднови резервну копію (Налаштування → Розмови → Резервні копії).", "it": "Il file delle chat di Lanterna era danneggiato, quindi ne ha iniziato uno nuovo. Il vecchio file è conservato come {name} nella sua cartella dati. Per riavere le chat, ripristina un backup (Impostazioni → Chat → Backup)."},
 })
+
+# 1.1.12b23 (round 187): monthly backups, files going out from the phone
+_T.update({
+    "Also kept: one backup a month for the last {m} months.": {"uk": "Також зберігається по одній копії за кожен з останніх {m} місяців.", "it": "Si tiene anche un backup al mese per gli ultimi {m} mesi."},
+    "Sending files… {p}%": {"uk": "Надсилаю файли… {p}%", "it": "Invio dei file… {p}%"},
+    "Not sent.": {"uk": "Не надіслано.", "it": "Non inviato."},
+})

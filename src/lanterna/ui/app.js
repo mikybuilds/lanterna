@@ -4627,7 +4627,7 @@ async function paintBackup(box) {
   if (!box) return;
   const s = await api.backup_status();
   const when = s.last ? new Date(s.last * 1000).toLocaleString() : "";
-  box.innerHTML = `<p class="muted" style="margin:0 0 8px;font-size:13px">${esc(t("Once a week Lanterna saves all chats, memory, reminders and regular tasks in one encrypted file. The last {n} are kept. With the password you can open a backup on any computer; without it nobody can, not even Lanterna.", { n: s.keep }))}</p>
+  box.innerHTML = `<p class="muted" style="margin:0 0 8px;font-size:13px">${esc(t("Once a week Lanterna saves all chats, memory, reminders and regular tasks in one encrypted file. The last {n} are kept. With the password you can open a backup on any computer; without it nobody can, not even Lanterna.", { n: s.keep }))} ${esc(t("Also kept: one backup a month for the last {m} months.", { m: s.months || 6 }))}</p>
     ${s.on ? `<div class="note ok">${icon("check")}<span>${esc(t("Weekly backups are on."))}${when ? " " + esc(t("Last one: {when}", { when })) : ""}</span></div>`
       : `<div class="note">${icon("lock")}<span>${esc(t("Set a password to turn on weekly backups. Lanterna keeps only a key made from it, in the Windows secure store, like your API keys. If you forget the password, the backups can't be opened."))}</span></div>`}
     <div class="row-field bk-pw"><input class="field" type="password" id="bk-pw" autocomplete="new-password" placeholder="${esc(s.on ? t("New password") : t("Password (at least {n} characters)", { n: s.min }))}">

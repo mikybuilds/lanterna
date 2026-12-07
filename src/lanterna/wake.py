@@ -109,7 +109,7 @@ def remind_now() -> int:
                 store.snooze_reminder(r["id"], 10, now)     # again in 10 minutes (or in the app when it opens)
             if not due or missed:
                 break
-        sync(store, on, now, closing=True)
+        sync(store, on, now, closing=True, force=True)     # a task deleted by hand, a moved clock: set it again
     finally:
         store.close()
     return 0
@@ -134,9 +134,10 @@ def _run(args: list[str], timeout: float = 30) -> int:
 
 
 def task_xml(when: float, cmd: list[str]) -> str:
-    """The Task Scheduler task: once at `when` (local time), as soon as possible after it if it was missed, only
-    while the user is signed in (a notification needs them), on battery too."""
-    start = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when))
+    """The Task Scheduler task: once at `when`, as soon as possible after it if it was missed, only while the user
+    is signed in (a notification needs them), on battery too. The time is in UTC ("Z"): a trip to another time zone
+    or summer time keeps the reminder at its moment, not at the same clock reading."""
+    start = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when))
     exe = cmd[0] if " " not in cmd[0] else f'"{cmd[0]}"'
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -190,9 +191,10 @@ def service_text(cmd: list[str]) -> str:
 
 
 def timer_text(when: float) -> str:
-    """Once at `when` (local time); Persistent: missed while the computer was off, it comes when it starts."""
+    """Once at `when` (in UTC, so another time zone doesn't move it); Persistent: missed while the computer was off,
+    it comes when it starts."""
     return ("[Unit]\nDescription=Lanterna's next reminder (Lanterna removes it when no reminders are left)\n\n"
-            f"[Timer]\nOnCalendar={time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(when))}\nPersistent=true\n"
+            f"[Timer]\nOnCalendar={time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(when))} UTC\nPersistent=true\n"
             "AccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n")
 
 
@@ -241,10 +243,12 @@ def _load() -> dict:
     return _state
 
 
-def sync(store, on: bool = True, now: float | None = None, closing: bool = False) -> bool:
+def sync(store, on: bool = True, now: float | None = None, closing: bool = False, force: bool = False) -> bool:
     """Sets the alarm to the next reminder (on), or takes it away (off, or no reminders). Cheap when nothing
     changed: the system is asked only when the time does, and a failure waits an hour before the next try.
-    `closing`: no Lanterna is left to show one that is due now, so the system shows it in a moment."""
+    `closing`: no Lanterna is left to show one that is due now, so the system shows it in a moment.
+    `force`: ask the system even when nothing changed here (the run at a reminder's time: the one-off task is used up,
+    or it was deleted by hand)."""
     global _state
     if not allowed():
         return False
@@ -257,13 +261,16 @@ def sync(store, on: bool = True, now: float | None = None, closing: bool = False
         nxt = now + SOON
     when = None if nxt is None else math.ceil(nxt)          # never before the reminder's time
     cmd = command()                 # (a moved or newly installed Lanterna gets the alarm too)
-    if ("armed" in st and st["armed"] == when and st.get("cmd") == cmd
+    if (not force and "armed" in st and st["armed"] == when and st.get("cmd") == cmd
             and (st.get("ok") or now - st.get("tried", 0) < RETRY)):
         return bool(st.get("ok"))
     ok = arm(when)
     _state = {"armed": when, "cmd": cmd, "ok": ok, "tried": now}
-    try:
-        _state_file().write_text(json.dumps(_state), encoding="utf-8")
+    try:                            # whole or not at all: a half-written file would mean "never set"
+        f = _state_file()
+        tmp = f.with_name(f.name + ".tmp")
+        tmp.write_text(json.dumps(_state), encoding="utf-8")
+        tmp.replace(f)
     except OSError:
         pass
     return ok

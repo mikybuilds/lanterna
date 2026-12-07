@@ -73,7 +73,7 @@ def test_the_windows_task_runs_once_at_the_time_or_as_soon_as_it_can_after_it():
     assert xml.startswith('<?xml version="1.0" encoding="UTF-16"?>')
     root = ET.fromstring(xml.encode("utf-16"))
     get = lambda path: root.findtext(path, namespaces=NS)               # noqa: E731
-    assert get("t:Triggers/t:TimeTrigger/t:StartBoundary") == "2026-12-24T18:30:00"     # local time, once
+    assert get("t:Triggers/t:TimeTrigger/t:StartBoundary") == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when))   # UTC, once
     assert get("t:Settings/t:StartWhenAvailable") == "true"            # missed (computer off): right after sign-in
     assert get("t:Settings/t:DisallowStartIfOnBatteries") == "false"
     assert get("t:Settings/t:MultipleInstancesPolicy") == "IgnoreNew"
@@ -100,7 +100,7 @@ def test_windows_alarm_is_set_with_schtasks_and_taken_away(monkeypatch):
     when = time.time() + 3600
     assert wake.arm(when)
     assert seen[0][:5] == ["schtasks", "/Create", "/TN", r"Lanterna\Reminders", "/XML"] and seen[0][-1] == "/F"
-    assert time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when)) in seen[1]
+    assert time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when)) in seen[1]
     assert r"<Command>C:\L\Lanterna.exe</Command><Arguments>--remind</Arguments>" in seen[1]
     assert not Path(seen[0][5]).exists()                               # the file was only for schtasks
     seen.clear()
@@ -129,7 +129,7 @@ def test_linux_alarm_is_a_persistent_user_timer(monkeypatch, tmp_path):
     units = tmp_path / "cfg" / "systemd" / "user"
     timer = (units / "lanterna-reminders.timer").read_text(encoding="utf-8")
     service = (units / "lanterna-reminders.service").read_text(encoding="utf-8")
-    assert "OnCalendar=2026-12-24 18:30:00\n" in timer and "Persistent=true\n" in timer   # missed: when it starts
+    assert f"OnCalendar={time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(when))} UTC\n" in timer and "Persistent=true\n" in timer   # missed: when it starts
     assert "WantedBy=timers.target" in timer
     assert 'ExecStart="/usr/local/bin/lanterna" "remind"\n' in service and "Type=oneshot" in service
     user = ["systemctl", "--user"]

@@ -2498,7 +2498,7 @@ class Api:
         files = backup.ours(folder)
         return {"on": backup.stored() is not None, "folder": str(folder), "custom": bool(self.settings.backup_dir),
                 "last": self.settings.backup_last, "files": [{"name": p.name, "at": p.stat().st_mtime} for p in files],
-                "keep": backup.KEEP, "min": backup.MIN_PASSWORD}
+                "keep": backup.KEEP, "months": backup.MONTHS, "min": backup.MIN_PASSWORD}
 
     def backup_set_password(self, password: str) -> dict:
         """Turns weekly backups on (or changes the password). Only a key made from it is kept, in the secure store;

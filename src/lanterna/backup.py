@@ -1,5 +1,6 @@
 """Encrypted backups: once a week all chats, memory, reminders and regular tasks go to one file in a folder
-(Documents\\Lanterna backups by default); the last 4 are kept. A backup opens on any computer with its password.
+(Documents\\Lanterna backups by default); the last 4 are kept, and one a month for half a year.
+A backup opens on any computer with its password.
 
 The password itself is never stored: only a key made from it (scrypt) sits in the system's secure store, like the
 API keys. No API keys or sign-in tokens are put in a backup. Restoring never removes or changes anything here: it
@@ -22,6 +23,8 @@ MAGIC = b"LNB1"
 VAULT = "backup-key"                       # salt + key, base64, in the secure store (never the password)
 EXT = ".lanterna-backup"
 KEEP = 4
+MONTHS = 6                                 # and the newest backup of each of the last 6 months
+SHRANK = 0.5                               # a backup under half the size of the one before doesn't push older ones out
 EVERY = 7 * 24 * 3600
 MIN_PASSWORD = 8
 _OURS = re.compile(r"^Lanterna backup \d{4}-\d{2}-\d{2}(?: \(\d+\))?" + re.escape(EXT) + "$")
@@ -167,12 +170,45 @@ def write(store, folder: Path, now: dt.datetime | None = None) -> Path:
     tmp = p.with_name(p.name + ".part")
     tmp.write_bytes(seal(snapshot(store), *key))
     tmp.replace(p)
-    for old in ours(folder)[KEEP:]:                      # keep the last 4
+    files = ours(folder)
+    if _shrank(files):
+        from . import errlog
+        errlog.warn("backup", f"{p.name} is much smaller than the one before: the older backups are all kept")
+        return p
+    for old in to_remove(files):
         try:
             old.unlink()
         except OSError:
             pass
     return p
+
+
+def _month(p: Path) -> str:
+    return p.name[len("Lanterna backup "):][:7]          # "2026-12"
+
+
+def to_remove(files: list[Path]) -> list[Path]:
+    """Of Lanterna's backups (newest first) the ones to delete: all but the last KEEP and the newest of each of the
+    last MONTHS months, so a chat deleted by mistake can still be found weeks later."""
+    keep, months = set(files[:KEEP]), []
+    for p in files:
+        if _month(p) not in months:
+            months.append(_month(p))
+            if len(months) <= MONTHS:
+                keep.add(p)
+    return [p for p in files if p not in keep]
+
+
+def _shrank(files: list[Path]) -> bool:
+    """The newest backup is much smaller than the one before (chats lost or deleted by mistake?): then nothing old
+    is deleted, up to a limit, so what was there can still be brought back."""
+    if len(files) < 2 or len(files) >= 3 * KEEP + MONTHS:
+        return False
+    try:
+        new, old = files[0].stat().st_size, files[1].stat().st_size
+    except OSError:
+        return False
+    return old >= 16 * 1024 and new < old * SHRANK
 
 
 def due(last: float, now: float) -> bool:

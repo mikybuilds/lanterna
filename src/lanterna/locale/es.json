@@ -2184,5 +2184,8 @@
  "Something went wrong. Press Retry; if it happens again, send a bug report.": "Algo salió mal. Pulsa Reintentar; si vuelve a pasar, envía un informe de error.",
  "Your Google Drive is full, so Lanterna can't save its copy there. Free some space in Drive: Lanterna tries again by itself.": "Tu Google Drive está lleno, así que Lanterna no puede guardar allí su copia. Libera algo de espacio en Drive: Lanterna lo intentará de nuevo sola.",
  "Google Drive asked to wait a little. Lanterna tries again by itself in a few minutes.": "Google Drive pidió esperar un poco. Lanterna lo intentará de nuevo sola en unos minutos.",
- "Lanterna's chats file was damaged, so it started a new one. The old file is kept as {name} in its data folder. To get your chats back, restore a backup (Settings → Chats → Backups).": "El archivo de chats de Lanterna estaba dañado, así que empezó uno nuevo. El archivo antiguo se guarda como {name} en su carpeta de datos. Para recuperar tus chats, restaura una copia de seguridad (Ajustes → Chats → Copias de seguridad)."
+ "Lanterna's chats file was damaged, so it started a new one. The old file is kept as {name} in its data folder. To get your chats back, restore a backup (Settings → Chats → Backups).": "El archivo de chats de Lanterna estaba dañado, así que empezó uno nuevo. El archivo antiguo se guarda como {name} en su carpeta de datos. Para recuperar tus chats, restaura una copia de seguridad (Ajustes → Chats → Copias de seguridad).",
+ "Sending files… {p}%": "Enviando archivos… {p}%",
+ "Not sent.": "No enviado.",
+ "Also kept: one backup a month for the last {m} months.": "También se guarda una copia al mes de los últimos {m} meses."
 }

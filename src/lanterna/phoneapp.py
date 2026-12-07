@@ -103,7 +103,9 @@ STRINGS = ["Reconnecting…", "Connection lost. The answer goes on on the comput
            "Lanterna keeps here what this chat must not forget: where you are, goals, decisions. It sees this with every message, and you can change it.",
            "Records Lanterna sees with every message, like a training diary or a plan.",
            "It's too long: up to {n} characters.", "A file with this name is already here.",
-           "Only text files, documents and PDFs can be kept here.", "There can be up to {n} files here."]
+           "Only text files, documents and PDFs can be kept here.", "There can be up to {n} files here.",
+           # 1.1.12b23: files going out from the phone
+           "Sending files… {p}%", "Not sent."]
 
 
 def _alphabet_code(n: int = CODE_LEN) -> str:
@@ -161,6 +163,29 @@ def words() -> dict:
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+_NONCE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+
+
+def ping_proof(token_hash: str, nonce: str) -> str:
+    """What only this computer and the phone can work out: the phone keeps the token, Lanterna its hash. The phone
+    checks it before it sends its token anywhere, so a stranger's tunnel address (posted to the ntfy topic, say)
+    that answers like Lanterna never gets it."""
+    return hmac.new(token_hash.encode(), ("lanterna-ping:" + nonce).encode(), hashlib.sha256).hexdigest()
+
+
+def ping_answer(app, query: str) -> dict:
+    """/api/ping. With ?n=<nonce>: one proof per paired phone (each phone finds its own)."""
+    from urllib.parse import parse_qs
+    nonce = (parse_qs(query).get("n") or [""])[0]
+    out: dict = {"lanterna": 1}
+    if _NONCE.match(nonce):
+        try:
+            out["proofs"] = [ping_proof(d["hash"], nonce) for d in app.devices()]
+        except _Unavailable:
+            out["proofs"] = []
+    return out
 
 
 def find_cloudflared(which: Callable[..., str | None] = shutil.which, env: dict | None = None) -> str:
@@ -825,7 +850,7 @@ class PhoneApp:
             def do_GET(self):
                 path = self.path.split("?")[0]
                 if path == "/api/ping":
-                    return self._json(200, {"lanterna": 1})
+                    return self._json(200, ping_answer(app, self.path.partition("?")[2]))
                 if path == "/strings.json":
                     return self._json(200, app.strings())
                 name = path.lstrip("/") or "index.html"

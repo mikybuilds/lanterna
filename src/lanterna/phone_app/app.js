@@ -75,18 +75,35 @@ const ICON = {
 const icon = (id, size = 22) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[id]}</svg>`;
 
 // ---------------------------------------------------------------- finding the computer
-async function ping(base) {
+// A paired phone sends its token only to its own computer. A new address (from the ntfy topic, where anyone who
+// knows the topic can post) must first prove it knows the token: Lanterna keeps only its hash and answers a random
+// question with an HMAC made from that hash. The address the phone already uses, and the page's own, need no proof.
+async function ping(base, pairing = false) {
   if (!base) return false;
+  const check = !pairing && !!S.token && base !== S.base && base !== location.origin && !!(window.crypto && crypto.subtle);
+  const nonce = check ? rid().replace(/-/g, "") : "";
   try {
-    const r = await fetch(base + "/api/ping", { cache: "no-store", signal: timeout(6000) });
-    return r.ok && (await r.json()).lanterna === 1;
+    const r = await fetch(base + "/api/ping" + (nonce ? "?n=" + nonce : ""), { cache: "no-store", signal: timeout(6000) });
+    if (!r.ok) return false;
+    const j = await r.json();
+    if (j.lanterna !== 1) return false;
+    return !check || (Array.isArray(j.proofs) && j.proofs.includes(await proof(nonce)));
   } catch { return false; }
 }
 
+const hex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, "0")).join("");
+
+async function proof(nonce) {
+  const enc = new TextEncoder();
+  const hash = hex(await crypto.subtle.digest("SHA-256", enc.encode(S.token)));
+  const key = await crypto.subtle.importKey("raw", enc.encode(hash), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, enc.encode("lanterna-ping:" + nonce)));
+}
+
 // a tunnel just made can take a few seconds before its name is known everywhere
-async function pingSoon(base) {
+async function pingSoon(base, pairing = false) {
   for (let i = 0; i < 3; i++) {
-    if (await ping(base)) return true;
+    if (await ping(base, pairing)) return true;
     if (i < 2) await sleep(2500);
   }
   return false;
@@ -132,15 +149,34 @@ async function refind() {
   return refinding;
 }
 
-async function call(name, args = {}, wait = 20000) {
+// Like fetch, but it says how much of a big body (attached files) has gone out, and it can be cancelled.
+function upload(url, body, headers, wait, up) {
+  return new Promise((ok, no) => {
+    if (up.cancelled) return no(new Error("cancel"));
+    const x = new XMLHttpRequest();
+    x.open("POST", url);
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+    x.timeout = wait;
+    x.upload.onprogress = e => { if (e.lengthComputable && up.progress) up.progress(e.loaded / e.total); };
+    x.onload = () => ok({ status: x.status, ok: x.status >= 200 && x.status < 300, json: async () => JSON.parse(x.responseText || "{}") });
+    x.onerror = x.ontimeout = () => no(new Error("net"));
+    x.onabort = () => no(new Error("cancel"));
+    up.cancel = () => { up.cancelled = true; x.abort(); };
+    x.send(body);
+  });
+}
+
+async function call(name, args = {}, wait = 20000, up = null) {
   for (let i = 0; ; i++) {
     let r;
+    const headers = { "Authorization": "Bearer " + S.token, "Content-Type": "application/json" };
     try {
-      r = await fetch(S.base + "/api/" + name, {
-        method: "POST", cache: "no-store", body: JSON.stringify(args), signal: timeout(wait),
-        headers: { "Authorization": "Bearer " + S.token, "Content-Type": "application/json" }
-      });
+      r = up ? await upload(S.base + "/api/" + name, JSON.stringify(args), headers, wait, up)
+        : await fetch(S.base + "/api/" + name, {
+          method: "POST", cache: "no-store", body: JSON.stringify(args), signal: timeout(wait), headers
+        });
     } catch (e) {
+      if (e.message === "cancel" || (up && up.cancelled)) throw new Error("cancel");
       if (i === 0 && await refind()) continue;
       throw new Error("net");
     }
@@ -331,11 +367,11 @@ async function pair(typed) {
   if (!code) { err.textContent = t("Wrong code. Check it on the computer and try again."); return; }
   btn.disabled = true; err.textContent = ""; btn.textContent = t("Looking for your computer…");
   try {
-    let base = location.protocol !== "file:" && await ping(location.origin) ? location.origin : "";
-    if (!base && linkTunnel && await pingSoon(linkTunnel)) base = linkTunnel;
+    let base = location.protocol !== "file:" && await ping(location.origin, true) ? location.origin : "";
+    if (!base && linkTunnel && await pingSoon(linkTunnel, true)) base = linkTunnel;
     if (!base) {
       const url = await fromNtfy(NTFY, await pairTopic(code));
-      base = url && await pingSoon(url) ? url : "";
+      base = url && await pingSoon(url, true) ? url : "";
     }
     if (!base) { err.textContent = t("Can't find your computer. Is it on, with Lanterna running and the phone app turned on?"); return; }
     const r = await fetch(base + "/api/pair", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
@@ -677,9 +713,12 @@ async function send(text) {
   for (const b of app.querySelectorAll("[data-again]")) b.remove();
   const shown = [text, ...files.map(f => "📎 " + f.name)].filter(Boolean).join("\n");
   msgs.insertAdjacentHTML("beforeend", bubble("user", shown));
+  const mine = msgs.lastElementChild;
   if (S.drafts) { delete S.drafts[String(current.tid || 0)]; save(); }
+  const up = files.length ? {} : null;           // files: how much went out, and Cancel while they go
   const ok = await answer({ tid: current.tid, text, files: files.map(f => ({ name: f.name, data: f.data })), rid: rid() },
-    files.length ? 120000 : 30000);
+    files.length ? 120000 : 30000, up);
+  if (up && up.cancelled && mine) mine.remove();
   if (!ok && $("#box") && !$("#box").value) { $("#box").value = text; grow(); attached = files; paintChips(); }
 }
 
@@ -693,14 +732,18 @@ async function again() {
 }
 
 // true when the answer started (or one already running in that chat is shown instead)
-async function answer(args, wait = 30000) {
+async function answer(args, wait = 30000, up = null) {
   if (sending) return false;
   sending = true;
   $("#msgs").insertAdjacentHTML("beforeend", `<div class="msg it live"><p class="faint">${esc(t("Lanterna is thinking…"))}</p></div>`);
+  if (up) sendingFiles($(".live"), up);
   bottom();
   let r;
-  try { r = await call("send", args, wait); }
-  catch (e) { sending = false; answerFailed(e.message === "server" ? t("Something went wrong on the computer. Try again.") : t("Connection lost. The answer goes on on the computer: open the chat again in a moment."), args); return false; }
+  try { r = await call("send", args, wait, up); }
+  catch (e) {
+    sending = false;
+    if (e.message === "cancel") { const l = $(".live"); if (l) l.remove(); toast(t("Not sent.")); return false; }
+    answerFailed(e.message === "server" ? t("Something went wrong on the computer. Try again.") : t("Connection lost. The answer goes on on the computer: open the chat again in a moment."), args); return false; }
   sending = false;
   if (r.error === "busy" || r.error === "stale") {
     // another answer is being written in this chat, or the chat changed on the computer: show it as it is now
@@ -714,6 +757,20 @@ async function answer(args, wait = 30000) {
   busy(true);
   stream(r.stream);
   return true;
+}
+
+// while attached files go out: how much of them, and Cancel; once all of it is there, the answer is on its way
+function sendingFiles(live, up) {
+  if (!live) return;
+  live.innerHTML = `<p class="faint" data-up>${esc(t("Sending files… {p}%", { p: 0 }))}</p>
+    <div class="acts"><button class="act" data-cancel>${icon("x", 18)}<span>${esc(t("Cancel"))}</span></button></div>`;
+  $("[data-cancel]", live).onclick = () => (up.cancel ? up.cancel() : (up.cancelled = true));
+  up.progress = f => {
+    if (!live.isConnected) return;
+    if (f >= 1) { live.innerHTML = `<p class="faint">${esc(t("Lanterna is thinking…"))}</p>`; up.progress = null; return; }
+    const p = $("[data-up]", live);
+    if (p) p.textContent = t("Sending files… {p}%", { p: Math.floor(f * 100) });
+  };
 }
 
 // the answer couldn't be written: what was written stays, the reason under it, and Retry
