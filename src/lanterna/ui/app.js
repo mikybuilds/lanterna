@@ -2921,7 +2921,7 @@ async function send(retryText) {
         : k === "bad_request" ? t("The service didn't take this request (the chat may be too long). Press Retry, or start a new chat.")
         : t("Something went wrong. Press Retry; if it happens again, send a bug report.");
       const later = p.error.retry_at ? " " + t("I'll try again by myself at {time} and write here.", { time: p.error.retry_at }) : "";
-      const kept = p.error.partial && text_.trim() ? md(text_) : "";      // the words that came before it broke off
+      const kept = p.error.partial && text_.trim() ? md(streamTail(text_)) : "";   // the words before it broke off, no half-written mark
       box.innerHTML = `${kept}<div class="err-box" title="${esc(p.error.message || "")}">${esc(msg + later)}</div><button class="btn ghost small" style="margin-top:10px">${icon("refresh")} ${t("Retry")}</button>`;
       if (thread === sentTo) announce(msg);
       box.querySelector("button").onclick = () => { bot.remove(); send(second ? { retry: true, text: "", files: [], second: true } : { retry: true, text, files, again: true }); };

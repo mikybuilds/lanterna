@@ -555,6 +555,15 @@ function wireActs() {
   for (const b of app.querySelectorAll("[data-again]")) b.onclick = again;
 }
 
+// an answer that broke off ends mid-word: a half-written "**" or a lone list mark on its last line goes
+function cutTail(s) {
+  const lines = String(s || "").trimEnd().split("\n");
+  let last = lines.pop() || "";
+  if ((last.match(/\*\*/g) || []).length % 2) last = last.replace(/\*\*(?!.*\*\*)/, "");
+  if (/^\s*([-*#>]|\d+\.)?\s*$/.test(last)) last = "";
+  return [...lines, last].join("\n").trimEnd();
+}
+
 function md(s) {
   return String(s || "").split("```").map((p, i) => i % 2
     ? `<pre><code>${esc(p.replace(/^[^\n]*\n/, ""))}</code></pre>` : inline(p)).join("");
@@ -714,7 +723,7 @@ function answerFailed(why, args) {
     live.classList.remove("live");
     const text = current.text;
     live.dataset.text = text || "";
-    live.innerHTML = `${text ? md(text) : ""}<p class="err">${esc(why || t("The answer stopped here."))}</p>
+    live.innerHTML = `${text ? md(cutTail(text)) : ""}<p class="err">${esc(why || t("The answer stopped here."))}</p>
       <div class="acts"><button class="act" data-retry>${icon("again", 18)}<span>${esc(t("Retry"))}</span></button></div>`;
     const b = $("[data-retry]", live);
     if (b) b.onclick = () => { live.remove(); current.tid ? answer({ tid: current.tid, again: true, last: 0, rid: rid() }) : null; };

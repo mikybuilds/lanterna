@@ -210,6 +210,9 @@ svg { flex: none; }
 main.kb .compose { padding-bottom: 8px; }
 .compose .bar { display: flex; align-items: flex-end; gap: 6px; }
 .compose .field { resize: none; max-height: 168px; border-radius: 20px; padding: 9px 14px; border-color: var(--line-2); }
+/* no scroll bar at the rounded edge (it still scrolls with a finger past 168px) */
+.compose .field { scrollbar-width: none; }
+.compose .field::-webkit-scrollbar { display: none; }
 .send {
   flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
   background: var(--flame); color: var(--on-flame); border: 0;

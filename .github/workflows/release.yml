@@ -26,6 +26,7 @@ jobs:
           - { os: macos-latest, python: "3.12", label: "macOS · Python 3.12", info: true }
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.info == true }}
+    timeout-minutes: 30                 # a hanging test fails the run instead of holding it for hours
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -61,6 +62,9 @@ jobs:
 
   windows:
     needs: [tests, screens]
+    # macOS only informs: when its job is cancelled (a hang, a lost runner) the version is still built. The tests'
+    # numbers step below stops it if a required system (Ubuntu, Windows) failed or has no results.
+    if: ${{ !cancelled() && needs.screens.result == 'success' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

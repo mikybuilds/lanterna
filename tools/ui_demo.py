@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import threading
+import re
 import time
 import uuid
 from pathlib import Path
@@ -452,8 +453,9 @@ def card(api: Api, tid: int, kind: str, details: dict) -> Action:
 
 # ---------------------------------------------------------------- a made-up answer that comes in like a real one
 class Play:
-    def __init__(self, api: Api, tid: int, second: bool):
+    def __init__(self, api: Api, tid: int, second: bool, broken: bool = False):
         self.api, self.tid, self.second, self.t0 = api, tid, second, time.monotonic()
+        self.broken = broken                        # "обірви" / "break" in the message: the answer breaks off half-way
         self.text = (("Друга думка: згодна, найбільше місця звільнить гра й кеш відеодрайвера." if UK
                       else "A second opinion: agreed, the game and the graphics driver cache free the most space.")
                      if second else DISK_A)
@@ -472,6 +474,12 @@ class Play:
         tools = ["📊 " + COUNT.format(s="", n="").split(" — ")[0]] if el >= 1.2 else []   # as app.py sends it: label + step
         disk = {"disk": DISK_FIG} if el >= 3.4 and not self.second else {}     # counted: the window draws the disk
         writing = max(0.0, el - 3.6)
+        if self.broken and writing >= 1.6:          # as app.py sends it: the words so far stay, the error under them
+            text = self.text[:int(len(self.text) * 0.5)]
+            self.kept = True
+            return {"text": text[offset:], "offset": len(text), "notes": [], "weak": "", "tools": tools, "cards": [],
+                    "steps": steps, "live": "", "done": True, **disk,
+                    "error": {"kind": "dropped", "message": "Server disconnected without sending a response.", "partial": True}}
         if writing < 3.2:
             text = self.text[:int(len(self.text) * writing / 3.2)]
             return {"text": text[offset:], "offset": len(text), "notes": [], "weak": "", "tools": tools, "cards": [],
@@ -602,18 +610,18 @@ class Demo:
     def update_notice(self) -> dict:
         return {"newer": False, "latest": "", "off": True}
 
-    def send(self, tid: int, text: str, files=None, again: bool = False) -> dict:
+    def send(self, tid: int, text: str, files=None, again: bool = False, where: str = "", *rest) -> dict:
         if not again and str(text or "").strip():
             self.api.store.add(int(tid), "user", str(text))
-        return self._play(int(tid), False)
+        return self._play(int(tid), False, broken=bool(re.search(r"обірв|break", str(text or ""), re.I)))
 
     def second_opinion(self, tid: int) -> dict:
         return self._play(int(tid), True)
 
-    def _play(self, tid: int, second: bool) -> dict:
+    def _play(self, tid: int, second: bool, broken: bool = False) -> dict:
         sid = uuid.uuid4().hex[:10]
         with self.lock:
-            self.plays[sid] = Play(self.api, tid, second)
+            self.plays[sid] = Play(self.api, tid, second, broken)
         return {"ok": True, "stream": sid}
 
     def poll(self, sid: str, offset: int = 0) -> dict:
