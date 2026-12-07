@@ -2156,5 +2156,19 @@
  "Yesterday": "Gestern",
  "Lanterna keeps here what this chat must not forget: where you are, goals, decisions. It sees this with every message, and you can change it.": "Hier hält Lanterna fest, was dieser Chat nicht vergessen darf: wo du gerade stehst, Ziele, Entscheidungen. Es sieht das bei jeder Nachricht, und du kannst es ändern.",
  "Records Lanterna sees with every message, like a training diary or a plan.": "Aufzeichnungen, die Lanterna bei jeder Nachricht sieht, etwa ein Trainingstagebuch oder ein Plan.",
- "Lanterna writes here by itself as you talk; you can change it too.": "Lanterna schreibt hier selbst mit, während ihr redet; du kannst es auch ändern."
+ "Lanterna writes here by itself as you talk; you can change it too.": "Lanterna schreibt hier selbst mit, während ihr redet; du kannst es auch ändern.",
+ "Lanterna's log": "Lanternas Protokoll",
+ "What went wrong and where, kept only on this computer. No chats, keys or your name. Add it to a report when asked.": "Was wo schiefging, nur auf diesem Computer gespeichert. Keine Chats, Schlüssel oder dein Name. Füge es einer Meldung bei, wenn man dich darum bittet.",
+ "Copy the log": "Protokoll kopieren",
+ "Open its folder": "Ordner öffnen",
+ "No errors in the last day.": "Keine Fehler am letzten Tag.",
+ "Errors in the last day: {n}": "Fehler am letzten Tag: {n}",
+ "The model stopped answering. Retry uses another one.": "Das Modell antwortet nicht mehr. «Erneut versuchen» nimmt ein anderes.",
+ "Reconnecting…": "Verbinde neu…",
+ "Connection lost. The answer goes on on the computer: open the chat again in a moment.": "Verbindung verloren. Die Antwort geht auf dem Computer weiter: öffne den Chat gleich noch einmal.",
+ "Lanterna is still answering in this chat.": "Lanterna antwortet in diesem Chat noch.",
+ "The chat changed on the computer. Here it is as it is now.": "Der Chat hat sich auf dem Computer geändert. So sieht er jetzt aus.",
+ "Something went wrong on the computer. Try again.": "Auf dem Computer ist etwas schiefgelaufen. Versuch es noch einmal.",
+ "The answer stopped here.": "Die Antwort hat hier aufgehört.",
+ "Lanterna is still answering in this chat (maybe from your phone). Wait a moment and send it again.": "Lanterna antwortet in diesem Chat noch (vielleicht vom Handy aus). Warte kurz und schick es noch einmal."
 }

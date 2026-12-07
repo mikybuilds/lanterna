@@ -29,6 +29,25 @@ def data_dir() -> Path:
 # providers.RETIRED (kept here too: config can't import providers)
 RETIRED_IDS = ("github", "cerebras")
 
+def _fix_types(s) -> None:
+    """A value of the wrong kind (edited by hand, an old version, a damaged sync) goes back to its default, so one
+    bad field never breaks the app where it is used."""
+    for name, f in s.__dataclass_fields__.items():
+        default = f.default_factory() if callable(f.default_factory) else f.default   # type: ignore[misc]
+        value = getattr(s, name)
+        if default is None:
+            continue
+        kind = type(default)
+        if kind is bool:
+            ok = isinstance(value, bool)
+        elif kind in (int, float):
+            ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        else:
+            ok = isinstance(value, kind)
+        if not ok:
+            setattr(s, name, default)
+
+
 @dataclass
 class Settings:
     lang: str = "en"                       # interface language: en | uk | it
@@ -133,17 +152,44 @@ class Settings:
         f = config_dir() / "settings.json"
         try:
             raw = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return cls()
+            if not isinstance(raw, dict):
+                raise ValueError("not an object")
+        except (OSError, ValueError) as e:
+            if not f.with_suffix(".bak").exists():
+                if not isinstance(e, FileNotFoundError):
+                    from . import errlog
+                    errlog.warn("settings", f"settings.json couldn't be read ({e}) and there is no good copy")
+                return cls()
+            # a damaged file (a power cut while saving, a disk error): the copy of the last good save, not a fresh
+            # start that asks the language again and forgets every setting
+            from . import errlog
+            try:
+                raw = json.loads(f.with_suffix(".bak").read_text(encoding="utf-8"))
+                if not isinstance(raw, dict):
+                    raise ValueError("not an object")
+                errlog.warn("settings", f"settings.json couldn't be read ({e}): the last good copy is used")
+            except (OSError, ValueError):
+                errlog.warn("settings", f"neither settings.json ({e}) nor its copy could be read")
+                return cls()
         known = {k: v for k, v in raw.items() if k in cls.__dataclass_fields__}
         if known.get("provider") in RETIRED_IDS:                # a service that closed or stopped being free
             known["provider"] = ""
-        return cls(**known)
+        s = cls(**known)
+        _fix_types(s)
+        return s
 
     def save(self) -> None:
         # one save at a time: the phone's threads, the scheduler and the window can save at the same moment
         with _SAVING:
             f = config_dir() / "settings.json"
             tmp = f.with_suffix(".tmp")
-            tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+            text = json.dumps(asdict(self), ensure_ascii=False, indent=2)
+            with open(tmp, "w", encoding="utf-8") as out:
+                out.write(text)
+                out.flush()
+                os.fsync(out.fileno())                      # on the disk before it takes the old file's place
             tmp.replace(f)
+            try:                                            # the same text as settings.bak: what load falls back to
+                f.with_suffix(".bak").write_text(text, encoding="utf-8")
+            except OSError:
+                pass

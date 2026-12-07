@@ -187,6 +187,13 @@ const STR = {
   "To understand photos, download a photo model in Settings → Local models.": { uk: "Щоб розуміти фото, завантаж модель для фото в Налаштуваннях → Локальні моделі.", it: "Per capire le foto, scarica un modello per le foto in Impostazioni → Modelli locali." },
   "Report a bug": { uk: "Повідомити про помилку", it: "Segnala un bug" },
   "Found a bug?": { uk: "Є помилка?", it: "Hai trovato un bug?" },
+  "Lanterna is still answering in this chat (maybe from your phone). Wait a moment and send it again.": { uk: "Lanterna ще відповідає в цьому чаті (можливо, з телефона). Зачекай трохи й надішли ще раз.", it: "Lanterna sta ancora rispondendo in questa chat (forse dal telefono). Aspetta un momento e invialo di nuovo." },
+  "Lanterna's log": { uk: "Журнал Lanterna", it: "Registro di Lanterna" },
+  "What went wrong and where, kept only on this computer. No chats, keys or your name. Add it to a report when asked.": { uk: "Що і де пішло не так. Лежить лише на цьому компʼютері: без чатів, ключів і твого імені. Додай його до звіту, якщо попросять.", it: "Cosa è andato storto e dove, solo su questo computer. Niente chat, chiavi o il tuo nome. Aggiungilo a una segnalazione se te lo chiedono." },
+  "Copy the log": { uk: "Скопіювати журнал", it: "Copia il registro" },
+  "Open its folder": { uk: "Відкрити папку", it: "Apri la cartella" },
+  "No errors in the last day.": { uk: "За останню добу помилок не було.", it: "Nessun errore nell'ultimo giorno." },
+  "Errors in the last day: {n}": { uk: "Помилок за останню добу: {n}", it: "Errori nell'ultimo giorno: {n}" },
   "Tell what went wrong. You see the whole text first, and you send it yourself.": { uk: "Розкажи, що пішло не так. Спершу ти бачиш увесь текст і надсилаєш його сам.", it: "Racconta cosa non va. Prima vedi tutto il testo, e lo invii tu." },
   "What did you do, what happened, and what did you expect?": { uk: "Що ти робив, що сталося і чого ти очікував?", it: "Cosa hai fatto, cosa è successo e cosa ti aspettavi?" },
   "Add app and system info": { uk: "Додати дані про програму й систему", it: "Aggiungi info su app e sistema" },
@@ -2801,6 +2808,7 @@ async function send(retryText) {
   if (!r.ok) {
     setBusy(false); live = null; inp.oninput(); bot.classList.remove("live"); fold(bot.querySelector(".think"));
     if (r.error === "file") box.innerHTML = `<div class="err-box">${esc(r.message || "")}</div>`;
+    else if (r.error === "busy") box.innerHTML = `<div class="err-box">${esc(t("Lanterna is still answering in this chat (maybe from your phone). Wait a moment and send it again."))}</div>`;
     else if (second && r.error === "no_other") box.innerHTML = `<div class="err-box">${esc(t("No other model is free right now. Add a key for one more free service in Settings → Keys, or try later."))}</div>`;
     else { bot.remove(); if (second) paintLastActions(); }
     return;
@@ -5656,6 +5664,12 @@ function openBugReport() {
     <h4 style="margin-top:16px">${t("This is exactly what will be sent:")}</h4>
     <pre class="bug-preview" id="bug-preview"></pre>
     <p class="bug-note" id="bug-note"></p>
+    <h4 style="margin-top:16px">${t("Lanterna's log")}</h4>
+    <p class="muted" style="margin:0 0 8px;font-size:13px">${t("What went wrong and where, kept only on this computer. No chats, keys or your name. Add it to a report when asked.")} <span id="log-count"></span></p>
+    <div class="upd-actions" style="margin-bottom:14px">
+      <button class="btn ghost small" id="log-copy">${t("Copy the log")}</button>
+      <button class="btn ghost small" id="log-open">${t("Open its folder")}</button>
+    </div>
     <div class="upd-actions">
       <button class="btn ghost" id="bug-copy">${t("Copy text")}</button>
       <button class="btn ghost" id="bug-gh">${t("Open on GitHub")} ${icon("ext")}</button>
@@ -5687,6 +5701,9 @@ function openBugReport() {
     else say(t("Your mail app opens with the letter ready. Check it and press Send.") + " " + hint());
     api.open_mail(r.mailto);
   };
+  api.app_log().then(l => { if (l) $("#log-count", v).textContent = l.errors ? t("Errors in the last day: {n}", { n: l.errors }) : t("No errors in the last day."); });
+  $("#log-copy", v).onclick = async e => { const l = await api.app_log(); if (l && await copyText(l.text)) e.target.textContent = t("Copied"); };
+  $("#log-open", v).onclick = () => api.open_log_folder();
   refresh();
   setTimeout(() => text.focus(), 50);
   return v;

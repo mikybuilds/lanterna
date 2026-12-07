@@ -14,7 +14,7 @@ import time
 import uuid
 from dataclasses import asdict
 
-from . import AUTHOR, HOMEPAGE, __version__, bugreport, hardware, keys, local, quiet
+from . import AUTHOR, HOMEPAGE, __version__, bugreport, errlog, hardware, keys, local, quiet
 from .chat import (MAX_HISTORY, KEEP_RECENT, Conversation, Questions, Redo, ToolUse, about_me, chat_title, follow_ups,
                    is_card_note, learn_facts, summarize, summary_due)
 from .files import FileError, prepare
@@ -56,6 +56,10 @@ def _files_in(messages: list[dict]) -> list[str]:
 
 THEMES = ("dark", "light", "system")             # Settings → General → Theme
 
+STREAM_KEEP = 120.0         # seconds a finished answer can still be polled again
+STREAM_MAX = 1800.0         # an answer still "running" after this is taken as stuck
+
+
 class _Stream:
     def __init__(self, lang: str = "en"):
         self.pieces: list[str] = []
@@ -87,6 +91,9 @@ class _Stream:
         self.redo = False                  # the words so far were withdrawn: the next poll sends the whole text again
         self.weak = ""                     # a weaker model makes changes on the computer: its name, said once
         self.counted = ("", 0.0)           # pc_disk's count so far for the "what I'm doing" line, and when it was read
+        self.tid = 0                       # the chat it answers in
+        self.started = time.time()
+        self.ended = 0.0                   # when a poll first saw it done: it is kept a little for a poll that got lost
         self.tid = 0                       # the chat it answers in
         self.auto = False                  # Lanterna asked again by itself after the limits ran out (finish_due)
         self.panel = False                 # asked from Chrome's side panel: the browser tools are on offer
@@ -168,6 +175,9 @@ def _history(msgs: list[dict]) -> list[dict]:
 
 class Api:
     def __init__(self, store: Store | None = None, scheduler: bool = True):
+        if scheduler:                                       # the real app (not a one-off command or a test)
+            errlog.setup()
+            errlog.info("start", f"Lanterna {__version__} on {sys.platform}")
         self.settings = Settings.load()
         self.store = store or Store()
         self._roles_to_store()
@@ -290,8 +300,8 @@ class Api:
             try:
                 if self.settings.mode != "local" and HEALTH.due():
                     HEALTH.check(self._get_router())
-            except Exception:                               # noqa: BLE001  no keys, no internet: next time
-                pass
+            except Exception as e:                          # noqa: BLE001  no keys, no internet: next time
+                errlog.warn("health check", f"{type(e).__name__}: {e}")
             time.sleep(every)
 
     # ---------------------------------------------------------------- state & settings
@@ -1137,6 +1147,20 @@ class Api:
                 for c in checks]
         worst = "fail" if any(c.status == "fail" for c in checks) else "warn" if any(c.status == "warn" for c in checks) else "ok"
         return {"checks": rows, "worst": worst, "text": "\n".join(doctor.summary(checks))}
+
+    def app_log(self) -> dict:
+        """Lanterna's own log of what went wrong (on this computer only): a short report to copy, and how many errors
+        the last day had."""
+        return {"text": errlog.report(), "errors": len(errlog.errors_since(86400)), "folder": str(errlog.folder())}
+
+    def open_log_folder(self) -> bool:
+        from . import pcfiles
+        try:
+            pcfiles._open_in_file_manager(errlog.folder())
+            return True
+        except Exception as e:                              # noqa: BLE001  no file manager (a server)
+            errlog.warn("open log folder", str(e))
+            return False
 
     def open_mail(self, url: str) -> bool:
         """Opens the user's mail app with the ready letter; they press Send themselves."""
@@ -2573,6 +2597,11 @@ class Api:
         where="panel": asked in Chrome's side panel (the browser tools are on offer, about the tab in front)."""
         text = (text or "").strip()
         tid = int(tid)
+        self._prune_streams()
+        if not auto and self.running(tid):
+            # an answer is still being written in this chat (a second tap, the phone and the window at once): a
+            # second one would mix up the chat
+            return {"ok": False, "error": "busy", "stream": self.running(tid)}
         if again and self.store.thread(tid):
             old = self._undo_last(tid)
             if not text and not files:
@@ -2596,6 +2625,7 @@ class Api:
         st = _Stream(self.settings.lang)
         st.panel = where == "panel"
         st.auto = auto
+        st.tid = tid
         self._streams[sid] = st
         history = _history(self.store.messages(tid))
         full = "\n\n".join(x for x in (text, prep.text) if x)
@@ -2645,6 +2675,7 @@ class Api:
         sid = uuid.uuid4().hex
         st = _Stream(self.settings.lang)
         st.second = True
+        st.tid = int(tid)
         self._streams[sid] = st
         threading.Thread(target=self._run, args=(sid, tid, question, history), kwargs={"router": Router(others, client_for=router._client_for)},
                          daemon=True).start()
@@ -3196,15 +3227,32 @@ class Api:
     def stop_answer(self, sid: str) -> bool:
         """Stop (the button or Esc): the answer ends where it is; the words written so far stay in the chat."""
         st = self._streams.get(str(sid))
-        if not st:
+        if not st or st.done:                              # an answer that already ended is kept a while for the phone
             return False
         st.stop.set()
         return True
 
+    def running(self, tid: int) -> str:
+        """The answer being written in this chat now (its stream id), or "". A second opinion runs beside it and
+        doesn't count; one that started more than STREAM_MAX ago is taken as stuck."""
+        now = time.time()
+        for sid, st in list(self._streams.items()):
+            if st.tid == int(tid) and not st.done and not st.second and now - st.started < STREAM_MAX:
+                return sid
+        return ""
+
+    def _prune_streams(self) -> None:
+        """Finished answers go after STREAM_KEEP (a poll lost on the way, e.g. a phone that locked, asks again and
+        still gets the whole answer); one nobody polled goes once it is done and old."""
+        now = time.time()
+        for sid, st in list(self._streams.items()):
+            if st.done and (st.ended and now - st.ended > STREAM_KEEP or not st.ended and now - st.started > STREAM_MAX):
+                self._streams.pop(sid, None)
+
     def poll(self, sid: str, offset: int = 0) -> dict:
         st = self._streams.get(sid)
         if not st:
-            return {"done": True, "error": {"kind": "other", "message": "unknown stream"}}
+            return {"done": True, "error": {"kind": "gone", "message": "unknown stream"}}
         with st.lock:
             if st.final:
                 from . import sent, sources
@@ -3230,8 +3278,9 @@ class Api:
                     out["code"] = list(st.code)
             if st.plan is not None:                         # the task plan changed in this answer
                 out["plan"] = st.plan
-        if out["done"]:
-            self._streams.pop(sid, None)
+        if out["done"] and not st.ended:
+            st.ended = time.time()
+            self._prune_streams()
         return out
 
     # ---------------------------------------------------------------- confirmations (working folder, Drive)
@@ -3875,20 +3924,18 @@ class Api:
         from . import wake
         last_check = 0.0
         while True:
-            try:
-                wake.still_here()                           # a run at a reminder's time leaves them to this one
-                self.check_reminders()
-                self._arm_for_closed()
-                self.check_tasks()
-                self.check_morning()
-                self.check_agent()
-                self.finish_due()
-                if time.time() - last_check > 3600:
-                    self.check_backup()
-                    last_check = time.time()
-                    self.maintenance()
-            except Exception:                               # noqa: BLE001  keep the scheduler alive
-                pass
+            # each job on its own: one that fails (a bad row, a full disk) must not stop the others
+            hourly = time.time() - last_check > 3600
+            jobs = [wake.still_here,                        # a run at a reminder's time leaves them to this one
+                    self.check_reminders, self._arm_for_closed, self.check_tasks, self.check_morning,
+                    self.check_agent, self.finish_due] + ([self.check_backup, self.maintenance] if hourly else [])
+            for job in jobs:
+                try:
+                    job()
+                except Exception as e:                      # noqa: BLE001  keep the scheduler alive
+                    errlog.error(f"scheduler: {getattr(job, '__name__', job)}", e)
+            if hourly:
+                last_check = time.time()
             self._wake.wait(15)                             # or sooner, when a reminder was just added or changed
             self._wake.clear()
 

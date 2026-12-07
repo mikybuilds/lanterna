@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import phone, qr
+from . import errlog, i18n, phone, qr
 from .config import data_dir
 
 APP_DIR = Path(__file__).parent / "phone_app"
@@ -64,6 +64,12 @@ MAX_BODY = 64_000                # a paired phone may send more: photos and file
 MAX_FILES_BODY = 48_000_000           # four files of 8 MB, as base64
 MAX_SEND_FILES = 4
 MAX_DEVICES = 10
+LOOP_S = 60                                # how often the app looks at its tunnel and its address
+RESTART_S = (30, 60, 120, 300, 600)        # cloudflared stopped: started again after these waits (then every 10 min)
+
+
+class _Unavailable(Exception):
+    """The list of paired phones can't be read now: the phone hears 503 (try again), never 401 (unpaired)."""
 
 
 class _NoChat(Exception):
@@ -76,7 +82,10 @@ LOG = {"app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phon
        "app_removed": "Phone removed from the app"}
 
 # what the app on the phone says, translated on this computer (served as strings.json)
-STRINGS = ["Lanterna", "Type the code from your computer", "Lanterna on the computer: Connectors → Lanterna app on the phone → Turn on.",
+STRINGS = ["Reconnecting…", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
+           "Lanterna is still answering in this chat.", "The chat changed on the computer. Here it is as it is now.",
+           "Something went wrong on the computer. Try again.", "The answer stopped here.", "Retry",
+           "Lanterna", "Type the code from your computer", "Lanterna on the computer: Connectors → Lanterna app on the phone → Turn on.",
            "Pair", "Wrong code. Check it on the computer and try again.", "The code has expired. Make a new one on the computer.",
            "Looking for your computer…", "Can't find your computer. Is it on, with Lanterna running and the phone app turned on?",
            "Try again", "Chats", "New chat", "Message Lanterna", "Send", "Stop", "Confirm", "Cancel", "Done", "Cancelled",
@@ -110,6 +119,36 @@ def clean_code(code: str) -> str:
 def pair_topic(code: str) -> str:
     """The ntfy topic where the app finds this computer while pairing: only who has the code can name it."""
     return "lanterna-pair-" + hashlib.sha256(("lanterna-pair:" + code).encode()).hexdigest()[:40]
+
+
+def error_text(err: dict, lang: str) -> str:
+    """Why an answer failed, in the user's words (the window and the terminal app say the same)."""
+    k = err.get("kind")
+    if k == "rate":
+        back = int(err.get("back_in") or 0)
+        h, m = back // 3600, max(1, round(back % 3600 / 60))
+        when = i18n.t("{h} h {m} min", lang, h=h, m=m) if h else i18n.t("{m} min", lang, m=m)
+        msg = (i18n.t("All free models are out of limits for now. The first one is back in about {time}.", lang, time=when)
+               if back > 120 else i18n.t("All free models are busy or out of limits. Try again in a minute.", lang))
+    elif k == "network":
+        msg = i18n.t("No connection. Check your internet.", lang)
+    elif k == "auth":
+        msg = i18n.t("Add a key in Settings to start.", lang)
+    elif k == "empty":
+        msg = i18n.t("The model sent no answer. Press Retry or ask in other words.", lang)
+    elif k == "vision":
+        msg = i18n.t("To understand photos, add a free Gemini key in Settings.", lang)
+    elif k in ("timeout", "dropped"):
+        msg = i18n.t("The model stopped answering. Retry uses another one.", lang)
+    elif k == "file":
+        msg = str(err.get("message") or "")
+    elif k == "gone":
+        msg = ""
+    else:
+        msg = i18n.t("Something went wrong: {e}", lang, e=str(err.get("message") or "?")[:200])
+    if err.get("retry_at"):
+        msg += " " + i18n.t("I'll try again by myself at {time} and write here.", lang, time=err["retry_at"])
+    return msg
 
 
 def words() -> dict:
@@ -238,6 +277,12 @@ class PhoneApp:
         self.which = shutil.which
         self.env: dict | None = None               # tests: where Program Files is
         self._posted = 0.0
+        self._said = ""                             # the address ntfy last took for the paired phones
+        self._fails = 0                             # tunnel restarts in a row (cloudflared stopped)
+        self._next_try = 0.0
+        self._items: list[dict] | None = None       # the paired phones, as last read or saved
+        self._items_from: Path | None = None
+        self._rids: dict[str, tuple[float, dict]] = {}   # a send the phone may repeat: its answer, 10 minutes
         self._timer: threading.Thread | None = None
         self._exit_hook = False
 
@@ -254,18 +299,42 @@ class PhoneApp:
         return data_dir() / DEVICES
 
     def devices(self) -> list[dict]:
-        try:
-            d = json.loads(self._path().read_text(encoding="utf-8"))
-            return [x for x in d if isinstance(x, dict) and x.get("hash")] if isinstance(d, list) else []
-        except (OSError, ValueError):
-            return []
+        """The paired phones. Read once and then kept: a file that can't be read this moment (another program has it
+        open, a disk hiccup) must never look like "no phones", which would answer 401 and unpair them."""
+        with self.lock:
+            if self._items is not None and self._items_from == self._path():
+                return [dict(x) for x in self._items]
+            p = self._path()
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                items = [x for x in d if isinstance(x, dict) and x.get("hash")] if isinstance(d, list) else []
+            except FileNotFoundError:
+                items = []
+            except ValueError as e:                         # damaged for good: the phones pair again
+                errlog.warn("phone app", f"{DEVICES} is damaged ({e}): the phones need to pair again")
+                items = []
+            except OSError as e:                            # locked a moment (another program has it open)
+                errlog.warn("phone app", f"{DEVICES} couldn't be read: {e}")
+                raise _Unavailable from e
+            self._items, self._items_from = items, p
+            return [dict(x) for x in items]
 
     def _save_devices(self, items: list[dict]) -> None:
-        p = self._path()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, p)
+        with self.lock:
+            p = self._path()
+            self._items, self._items_from = [dict(x) for x in items], p
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+            for wait in (0.05, 0.2, 0.5, 1.0, 0):          # Windows: the file may be open in another program a moment
+                try:
+                    os.replace(tmp, p)
+                    return
+                except PermissionError as e:
+                    if not wait:
+                        errlog.warn("phone app", f"{DEVICES} couldn't be saved: {e}")
+                        return                              # kept in memory; saved with the next change
+                    time.sleep(wait)
 
     def device_for(self, token: str) -> dict | None:
         if not token or len(token) < 30:
@@ -510,13 +579,33 @@ class PhoneApp:
 
         def loop():
             while self.srv:
-                time.sleep(60)
-                t = self.tunnel
-                if t and t.url and time.time() - self._posted > REPOST_S:
-                    self._posted = time.time()
-                    self._tell("", t.url)
+                time.sleep(LOOP_S)
+                try:
+                    self._watch()
+                except Exception as e:                      # noqa: BLE001  the watch never stops
+                    errlog.error("phone app watch", e)
         self._timer = threading.Thread(target=loop, daemon=True, name="phone-app-address")
         self._timer.start()
+
+    def _watch(self) -> None:
+        """Every minute while the app is on: cloudflared that stopped (no internet at start, a sleep, a crash) is
+        started again, a little later each time; the address is said again until ntfy took it, and every few
+        hours anyway (ntfy keeps a message 12 hours)."""
+        t = self.tunnel
+        if not self.srv or not t:
+            return
+        if t.state == "error":
+            if time.time() >= self._next_try:
+                self._fails += 1
+                self._next_try = time.time() + RESTART_S[min(self._fails, len(RESTART_S)) - 1]
+                errlog.warn("phone app", f"cloudflared stopped ({t.why()}): starting it again (try {self._fails})")
+                self.turn_on()
+            return
+        if t.state == "on":
+            self._fails = 0
+        if t.url and (self._said != t.url and time.time() - self._posted > 300 or time.time() - self._posted > REPOST_S):
+            self._posted = time.time()
+            self._tell("", t.url)
 
     def _say(self, topic: str, url: str) -> bool:
         server = self.s.ntfy_server or phone.NTFY_SERVER
@@ -525,9 +614,14 @@ class PhoneApp:
         try:
             with httpx.Client(timeout=15, transport=self.ntfy_transport, headers={"User-Agent": "Lanterna"}) as c:
                 r = c.post(server, json={"topic": topic, "message": url})
-            return r.status_code < 300
+            ok = r.status_code < 300
         except httpx.HTTPError:
-            return False
+            ok = False
+        if ok and topic == self.topic():
+            self._said = url
+        elif not ok:
+            errlog.warn("phone app", "ntfy didn't take the address")
+        return ok
 
     # ---------------------------------------------------------------- pairing
     def pair(self, code: str, name: str) -> dict:
@@ -544,7 +638,12 @@ class PhoneApp:
                 return {"ok": False, "error": "tries" if self.wrong >= TRIES else "code"}
             token = secrets.token_hex(32)
             name = re.sub(r"[^\w .,()+-]", "", str(name or ""))[:40].strip() or "Phone"
-            items = self.devices()[-(MAX_DEVICES - 1):]
+            items = self.devices()
+            # the same phone pairing again (Safari and the home-screen icon keep separate storage on an iPhone):
+            # its old entry, unused for a week, goes; a full list drops the phone unused the longest
+            items = [d for d in items if not (d.get("name") == name and time.time() - (d.get("seen") or 0) > 7 * 86400)]
+            items.sort(key=lambda d: d.get("seen") or 0)
+            items = items[-(MAX_DEVICES - 1):]
             items.append({"id": secrets.token_hex(6), "name": name, "hash": _hash(token), "added": time.time(), "seen": time.time()})
             self._save_devices(items)
             self.code = ""                          # one code, one phone
@@ -574,12 +673,14 @@ class PhoneApp:
                                 for x in api.search_chats(str(args.get("q") or "")[:100]) if x["id"] > 0][:40]}
         if name == "messages":
             tid = self._tid(args)
+            running = api.running(tid)
             msgs = [{"role": m["role"], "text": str(m.get("content") or "")[:20000], "at": m.get("at") or 0}
                     for m in api.messages(tid) if m.get("role") in ("user", "assistant")][-60:]
             pins = api.store.pins(tid)
             return {"messages": msgs, "cards": [self._card(c) for c in api.cards(tid)],
                     "title": (api.store.thread(tid) or {}).get("title") or "",
-                    "pins": len(pins["files"]) + (1 if pins["notes"] else 0), "role": self._role_of(tid)}
+                    "pins": len(pins["files"]) + (1 if pins["notes"] else 0), "role": self._role_of(tid),
+                    "running": running}
         if name in ("rename", "delete"):
             tid = self._tid(args)
             if name == "rename":
@@ -605,28 +706,25 @@ class PhoneApp:
             r = api.set_chat_role(self._tid(args), str(args.get("role") or ""))
             return {"ok": r.get("ok", False), "role": self._role_of(self._tid(args))}
         if name == "send":
-            text = str(args.get("text") or "").strip()[:8000]
-            files = [{"name": str(f.get("name") or "file")[:120], "data": str(f.get("data") or "")}
-                     for f in (args.get("files") or [])[:MAX_SEND_FILES] if isinstance(f, dict) and f.get("data")]
-            again = bool(args.get("again"))
-            if not text and not files and not again:
-                return {"error": "empty"}
-            tid = int(args.get("tid") or 0)
-            if tid <= 0 or not api.store.thread(tid):
-                if again:
-                    return {"error": "chat"}
-                tid = api.new_thread()["id"]
-            self.api.phone.add_log("message", (text or ", ".join(f["name"] for f in files) or "↻")[:80])
-            r = api.send(tid, text, files=files or None, again=again)
-            if not r.get("ok"):
-                return {"error": r.get("message") or r.get("error") or "?", "tid": tid}
-            return {"stream": r["stream"], "tid": tid}
+            rid = str(args.get("rid") or "")[:64]
+            now = time.time()
+            for k, (at, _) in list(self._rids.items()):
+                if now - at > 600:
+                    self._rids.pop(k, None)
+            if rid and rid in self._rids:                   # the same send again (its answer was lost on the way)
+                return self._rids[rid][1]
+            r = self._send(args)
+            if rid and "stream" in r:
+                self._rids[rid] = (now, r)
+            return r
         if name == "poll":
             p = api.poll(str(args.get("sid") or ""), int(args.get("offset") or 0))
             out = {k: p.get(k) for k in ("text", "offset", "replace", "final", "done", "stopped") if k in p}
             err = p.get("error")
             if err:
-                out["error"] = (err.get("message") if isinstance(err, dict) else str(err)) or "?"
+                err = err if isinstance(err, dict) else {"kind": "other", "message": str(err)}
+                out["kind"] = err.get("kind") or "other"
+                out["error"] = error_text(err, self.s.lang)
             out["cards"] = [self._card(c) for c in p.get("cards") or []]
             return out
         if name == "stop":
@@ -637,6 +735,36 @@ class PhoneApp:
             self.api.phone.add_log("confirmed" if name == "confirm" else "cancelled", r.get("text") or aid)
             return {"state": r.get("state", ""), "text": r.get("text", "")}
         return {"error": "unknown"}
+
+    def _send(self, args: dict) -> dict:
+        api = self.api
+        text = str(args.get("text") or "").strip()[:8000]
+        files = [{"name": str(f.get("name") or "file")[:120], "data": str(f.get("data") or "")}
+                 for f in (args.get("files") or [])[:MAX_SEND_FILES] if isinstance(f, dict) and f.get("data")]
+        again = bool(args.get("again"))
+        if not text and not files and not again:
+            return {"error": "empty"}
+        tid = int(args.get("tid") or 0)
+        if tid <= 0 or not api.store.thread(tid):
+            if again:
+                return {"error": "chat"}
+            tid = api.new_thread()["id"]
+        if api.running(tid):
+            return {"error": "busy", "tid": tid, "stream": api.running(tid)}
+        if again and args.get("last"):
+            # "answer again" from a phone that may not see the newest: only when its last message is the last
+            last = [m for m in api.messages(tid) if m.get("role") in ("user", "assistant")]
+            if not last or abs(float(last[-1].get("at") or 0) - float(args.get("last") or 0)) > 1e-6:
+                return {"error": "stale", "tid": tid}
+        self.api.phone.add_log("message", (text or ", ".join(f["name"] for f in files) or "↻")[:80])
+        r = api.send(tid, text, files=files or None, again=again)
+        if not r.get("ok"):
+            if r.get("error") == "busy":
+                return {"error": "busy", "tid": tid, "stream": r.get("stream", "")}
+            return {"error": r.get("error") or "?", "tid": tid,
+                    "message": error_text({"kind": r.get("error"), "message": r.get("message") or r.get("error")},
+                                          self.s.lang)}
+        return {"stream": r["stream"], "tid": tid}
 
     def _tid(self, args: dict) -> int:
         """The chat a call is about: one of the saved chats (a private chat never reaches the phone)."""
@@ -725,18 +853,24 @@ class PhoneApp:
                         time.sleep(1)                       # guessing is slow
                     return self._json(200 if r["ok"] else 403, r)
                 auth = self.headers.get("Authorization") or ""
-                device = app.device_for(auth[7:].strip() if auth.startswith("Bearer ") else "")
+                try:
+                    device = app.device_for(auth[7:].strip() if auth.startswith("Bearer ") else "")
+                except _Unavailable:
+                    return self._json(503, {"error": "busy"})
                 if not device:
                     time.sleep(0.5)
                     return self._json(401, {"error": "token"})
                 if parts[1] not in CALLS:
                     return self._json(404, {})
-                if time.time() - (device.get("seen") or 0) > 300:
-                    app._seen(device["id"])
                 try:
+                    if time.time() - (device.get("seen") or 0) > 300:
+                        app._seen(device["id"])
                     return self._json(200, app.call(device, parts[1], args))
                 except (ValueError, KeyError, TypeError) as e:
                     return self._json(400, {"error": type(e).__name__})
+                except Exception as e:                      # noqa: BLE001  an answer, never a dropped connection
+                    errlog.error(f"phone app call {parts[1]}", e)
+                    return self._json(500, {"error": "server"})
 
         return H
 

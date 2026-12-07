@@ -33,3 +33,16 @@ def _no_background_loops(monkeypatch):
         # tests written before the modes (24.11) expect a card before every change, as in the "ask" mode
         self.settings.pc_mode = self.settings.browser_mode = "ask"
     monkeypatch.setattr(app.Api, "__init__", without_loops)
+
+
+@pytest.fixture(autouse=True)
+def _log_in_memory(monkeypatch):
+    """Lanterna's own error log (errlog) writes nowhere in tests: a file opened in one test's data folder would stay
+    open (Windows can't remove the folder) and collect the next tests' errors."""
+    import logging
+    from lanterna import errlog
+    log = logging.getLogger("lanterna.tests")
+    log.handlers[:] = [logging.NullHandler()]
+    log.propagate = False
+    monkeypatch.setattr(errlog, "_log", log)
+    monkeypatch.setattr(errlog, "_seen", {})

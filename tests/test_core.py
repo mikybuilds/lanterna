@@ -313,6 +313,8 @@ def test_settings_roundtrip(tmp_path, monkeypatch):
     s.save()
     assert Settings.load() == s
     (tmp_path / "settings.json").write_text("{broken", encoding="utf-8")
+    assert Settings.load() == s                                  # a broken file: the last good save (settings.bak)
+    (tmp_path / "settings.bak").unlink()
     assert Settings.load() == Settings()
     assert "key" not in (tmp_path / "settings.json").read_text(encoding="utf-8")
 

@@ -2165,5 +2165,19 @@
  "Yesterday": "Ayer",
  "Lanterna keeps here what this chat must not forget: where you are, goals, decisions. It sees this with every message, and you can change it.": "Aquí Lanterna guarda lo que este chat no debe olvidar: dónde estás, objetivos, decisiones. Lo ve con cada mensaje y tú puedes cambiarlo.",
  "Records Lanterna sees with every message, like a training diary or a plan.": "Registros que Lanterna ve con cada mensaje, como un diario de entrenamiento o un plan.",
- "Lanterna writes here by itself as you talk; you can change it too.": "Lanterna escribe aquí sola mientras habláis; tú también puedes cambiarlo."
+ "Lanterna writes here by itself as you talk; you can change it too.": "Lanterna escribe aquí sola mientras habláis; tú también puedes cambiarlo.",
+ "Lanterna's log": "Registro de Lanterna",
+ "What went wrong and where, kept only on this computer. No chats, keys or your name. Add it to a report when asked.": "Qué falló y dónde, guardado solo en este ordenador. Sin chats, claves ni tu nombre. Añádelo a un informe si te lo piden.",
+ "Copy the log": "Copiar el registro",
+ "Open its folder": "Abrir su carpeta",
+ "No errors in the last day.": "Ningún error en el último día.",
+ "Errors in the last day: {n}": "Errores en el último día: {n}",
+ "The model stopped answering. Retry uses another one.": "El modelo dejó de responder. «Reintentar» usa otro.",
+ "Reconnecting…": "Reconectando…",
+ "Connection lost. The answer goes on on the computer: open the chat again in a moment.": "Se perdió la conexión. La respuesta sigue en el ordenador: vuelve a abrir el chat en un momento.",
+ "Lanterna is still answering in this chat.": "Lanterna todavía está respondiendo en este chat.",
+ "The chat changed on the computer. Here it is as it is now.": "El chat cambió en el ordenador. Así está ahora.",
+ "Something went wrong on the computer. Try again.": "Algo salió mal en el ordenador. Inténtalo de nuevo.",
+ "The answer stopped here.": "La respuesta se cortó aquí.",
+ "Lanterna is still answering in this chat (maybe from your phone). Wait a moment and send it again.": "Lanterna todavía está respondiendo en este chat (quizá desde tu teléfono). Espera un momento y envíalo de nuevo."
 }

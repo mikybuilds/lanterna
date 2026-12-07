@@ -335,6 +335,8 @@ How keys are stored, what leaves your computer and how to report a security prob
 
 Open **About → Report a bug** (or **Settings → Found a bug?**, or `lanterna bug` in a terminal). Write what happened; Lanterna adds the version, the system, the mode and the last errors — never chats, memory, keys or your name, and you can untick that. You see the exact text, then open it as a [GitHub issue](../../issues) or copy it. Sending it by e-mail from your own mail app is coming soon.
 
+Lanterna also keeps its own log of what went wrong (`logs/lanterna.log` in its data folder, at most about 1 MB): where an error happened and why, never what you wrote, with keys and e-mail addresses hidden. It stays on your computer; the same window has **Copy the log** and **Open its folder**, so you can add it to a report when asked.
+
 Questions and ideas go to [Discussions](../../discussions). A security problem goes privately through the Security tab: see [SECURITY.md](SECURITY.md). To change something yourself: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Good to know

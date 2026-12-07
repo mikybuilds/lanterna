@@ -2664,3 +2664,18 @@ _T.update({
     "Rename": {"uk": "Перейменувати"},
     "Lanterna writes here by itself as you talk; you can change it too.": {"uk": "Lanterna сама пише сюди, поки ви розмовляєте; ти теж можеш це змінювати.", "it": "Lanterna scrive qui da sola mentre parlate; puoi cambiarlo anche tu."},
 })
+
+
+# Round 183 (1.1.12b19): reliability: the phone's connection and its errors in the user's words.
+_T.update({
+    "No connection. Check your internet.": {"uk": "Немає з'єднання. Перевір інтернет.", "it": "Nessuna connessione. Controlla internet."},
+    "Something went wrong: {e}": {"uk": "Щось пішло не так: {e}", "it": "Qualcosa è andato storto: {e}"},
+    "Add a key in Settings to start.": {"uk": "Додай ключ у Налаштуваннях, щоб почати.", "it": "Aggiungi una chiave nelle Impostazioni per iniziare."},
+    "The model stopped answering. Retry uses another one.": {"uk": "Модель перестала відповідати. «Ще раз» спробує іншу.", "it": "Il modello ha smesso di rispondere. «Riprova» ne usa un altro."},
+    "Reconnecting…": {"uk": "Знову зʼєднуюсь…", "it": "Mi riconnetto…"},
+    "Connection lost. The answer goes on on the computer: open the chat again in a moment.": {"uk": "Зʼєднання зникло. Відповідь далі пишеться на компʼютері: відкрий чат ще раз за хвилинку.", "it": "Connessione persa. La risposta continua sul computer: riapri la chat tra un momento."},
+    "Lanterna is still answering in this chat.": {"uk": "Lanterna ще відповідає в цьому чаті.", "it": "Lanterna sta ancora rispondendo in questa chat."},
+    "The chat changed on the computer. Here it is as it is now.": {"uk": "Чат змінився на компʼютері. Ось який він зараз.", "it": "La chat è cambiata sul computer. Eccola com'è ora."},
+    "Something went wrong on the computer. Try again.": {"uk": "Щось пішло не так на компʼютері. Спробуй ще раз.", "it": "Qualcosa è andato storto sul computer. Riprova."},
+    "The answer stopped here.": {"uk": "Відповідь обірвалась тут.", "it": "La risposta si è interrotta qui."},
+})

@@ -28,7 +28,7 @@ METHODS = {"state", "connectors", "connectors_search", "connector_add", "connect
            "reminders", "cancel_reminder", "alerts", "hardware", "local_status", "set_local_model",
            "pull_model", "pulls", "cancel_pull", "hf_models", "hf_files", "check_update", "update_notice", "update_install", "update_status", "limits",
            "cards", "pc_undo", "chat_folder", "set_chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "forget_private", "mcp_presets", "mcp_add_preset", "mcp_update_preset", "backup_status", "backup_set_password", "backup_off", "backup_now", "backup_set_folder", "backup_open_folder", "backup_restore", "choose_folder", "check_folder", "limit_now", "action_confirm", "action_cancel", "workdir", "pick_folder", "set_workdir",
-           "github_status", "github_connect", "github_cancel", "github_disconnect", "drive_status", "drive_connect", "drive_cancel", "drive_disconnect", "bug_report", "open_mail",
+           "github_status", "github_connect", "github_cancel", "github_disconnect", "drive_status", "drive_connect", "drive_cancel", "drive_disconnect", "bug_report", "app_log", "open_log_folder", "open_mail",
            "sync_status", "sync_sign_in", "sync_cancel", "sync_password", "sync_now", "sync_sign_out", "sync_no_password", "sync_start_over", "auto_status", "auto_stop",
            "plan", "clear_plan", "open_project",
            "doctor", "history_list", "history_undo", "history_clear", "install_ollama",

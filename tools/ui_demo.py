@@ -489,7 +489,7 @@ class Play:
 
 
 # ---------------------------------------------------------------- the calls the window makes
-REAL = {"state", "threads", "messages", "new_thread", "rename_thread", "pin_thread", "delete_thread", "search_chats",
+REAL = {"app_log", "state", "threads", "messages", "new_thread", "rename_thread", "pin_thread", "delete_thread", "search_chats",
         "facts", "add_fact", "delete_fact", "reminders", "cancel_reminder", "snooze_reminder", "alerts", "cards",
         "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "chat_code", "set_chat_code", "code_undo", "code_undo_files", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",
@@ -619,11 +619,13 @@ class Demo:
     def poll(self, sid: str, offset: int = 0) -> dict:
         p = self.plays.get(str(sid))
         if not p:
-            return {"done": True, "error": {"kind": "other", "message": "unknown stream"}}
-        out = p.poll(int(offset or 0))
-        if out["done"]:
-            self.plays.pop(str(sid), None)
-        return out
+            return {"done": True, "error": {"kind": "gone", "message": "unknown stream"}}
+        return p.poll(int(offset or 0))                 # kept, as the real app keeps a finished answer a while
+
+    def running(self, tid: int) -> str:
+        """The made-up answer still coming in this chat (the phone picks it up when the chat is opened again)."""
+        with self.lock:
+            return next((sid for sid, p in self.plays.items() if p.tid == int(tid) and not p.kept and not p.second), "")
 
     def stop_answer(self, sid: str) -> bool:
         return True
@@ -743,7 +745,7 @@ class PhoneSide:
         self._api, self._demo = api, demo
 
     def __getattr__(self, name: str):
-        if name in ("send", "poll", "stop_answer"):
+        if name in ("send", "poll", "stop_answer", "running"):
             return getattr(self._demo, name)
         return getattr(self._api, name)
 

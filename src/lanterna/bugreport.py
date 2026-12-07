@@ -48,8 +48,15 @@ def scrub(text: str) -> str:
 
 
 def remember_error(kind: str, message: str) -> None:
-    """Called when a reply fails, so a report can say what the last errors were."""
+    """Called when a reply fails, so a report can say what the last errors were. Inside an `except` block the
+    traceback goes to Lanterna's own log too (errlog), so a failure can be traced later."""
     _errors.append((time.strftime("%H:%M"), str(kind or "other")[:20], scrub(message)[:200]))
+    from . import errlog
+    exc = sys.exc_info()[1]
+    if exc is not None:
+        errlog.error(str(kind or "error"), exc)
+    else:
+        errlog.warn(str(kind or "error"), scrub(message))
 
 
 def recent_errors() -> list[str]:
