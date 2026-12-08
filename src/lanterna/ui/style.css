@@ -827,6 +827,9 @@ body.quick .under { display: flex; }
 .toast .t-ic { width: 16px; height: 16px; color: var(--muted); }
 .toast span { white-space: pre-line; }
 .toast.out { opacity: 0; transform: translateY(-4px); }
+.toast.to-chat { cursor: pointer; }
+.toast.to-chat:hover { background: var(--surface-2); border-color: var(--line-2); }
+.toast.to-chat:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .morning-set { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0 0 30px; }
 .morning-set #morning-at { width: 120px; } .morning-set #morning-city { flex: 1; min-width: 160px; }
 .agent-set { display: grid; gap: 8px; margin: 8px 0 0 30px; }

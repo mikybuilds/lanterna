@@ -88,7 +88,7 @@ def run(api, network: bool = True) -> list[Check]:
     else:
         out += [Check(PROVIDERS[pid].name, "info", "A key is saved.") for pid in with_key]
 
-    resting = api._router.resting() if getattr(api, "_router", None) else {}
+    resting = api._router.limited() if getattr(api, "_router", None) else {}
     if resting:
         out.append(Check("Limits", "warn", "{n} models are resting after a limit; Lanterna uses the others meanwhile.",
                          {"n": len(resting)}))

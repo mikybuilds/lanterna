@@ -66,6 +66,7 @@ class Router:
         self._clients: dict[str, Client] = {}
         self._client_for = client_for or self._default_client
         self._until: dict[tuple[str, str], float] = {}     # (provider, model or "*") -> skip until
+        self._why: dict[tuple[str, str], str] = {}         # the same keys -> the error kind ("rate" = its limit)
         self.no_tools = {(c.provider, c.model) for c in candidates if not c.tools}   # models that can't use tools
         self._clock = clock
         self._sleep = sleep
@@ -101,7 +102,9 @@ class Router:
         if not PROVIDERS[c.provider].local and (e.kind == "timeout" or e.status == 404):
             from .health import HEALTH                   # hung or gone: remembered across restarts, longer each time
             secs = max(secs, HEALTH.bad(c.provider, c.model, "timeout" if e.kind == "timeout" else "gone"))
-        self._until[(c.provider, "*" if whole_provider else c.model)] = self._clock() + secs
+        key = (c.provider, "*" if whole_provider else c.model)
+        self._until[key] = self._clock() + secs
+        self._why[key] = "rate" if e.kind == "rate" or getattr(e, "whole", False) else e.kind
 
     def resting(self) -> dict[str, float]:
         """"provider/model" -> seconds until it is tried again (after a limit, an error, or hanging earlier)."""
@@ -114,6 +117,22 @@ class Router:
             if left > 0:
                 out[f"{c.provider}/{c.model}"] = left
         return out
+
+    def limited(self) -> dict[str, float]:
+        """"provider/model" -> seconds until its limit is back: only models the service refused for their limit
+        (not ones that hung or failed, which rest too but still have their limit)."""
+        now, out = self._clock(), {}
+        for c in self.candidates:
+            left = max([self._until[k] - now for k in ((c.provider, c.model), (c.provider, "*"))
+                        if k in self._until and self._why.get(k) == "rate"], default=0)
+            if left > 0:
+                out[f"{c.provider}/{c.model}"] = left
+        return out
+
+    def paused(self) -> dict[str, float]:
+        """Resting for another reason (it hung, an error): "provider/model" -> seconds."""
+        lim = self.limited()
+        return {k: v for k, v in self.resting().items() if k not in lim}
 
     def available(self) -> list[Candidate]:
         return [c for c in self.candidates if not self._cooling(c)]
@@ -222,6 +241,7 @@ class Router:
                     if not PROVIDERS[c.provider].local:
                         from .health import HEALTH
                         HEALTH.good(c.provider, c.model)      # it answered: an old "hung" mark goes away
+                    self._until.pop((c.provider, c.model), None)     # and it isn't resting any more
                     return
                 except ProviderError as e:
                     if started:                                 # the answer was half-way: don't mix two models

@@ -1224,7 +1224,8 @@ class Api:
     def limits(self) -> list[dict]:
         """Free limits per model: used today, what the service says is left, resting after a limit."""
         from .limits import TRACKER
-        rows = TRACKER.view(self._router.resting() if self._router else None)
+        r = self._router
+        rows = TRACKER.view(r.limited() if r else None, r.paused() if r else None)
         for x in rows:
             x["service"] = PROVIDERS[x["provider"]].name if x["provider"] in PROVIDERS else x["provider"]
         return rows
@@ -3544,7 +3545,7 @@ class Api:
                 return {}
             prov, model = last
             label = f"{PROVIDERS[prov].name} · {model}" if prov in PROVIDERS else model
-        rest = (self._router.resting() if self._router else {}).get(f"{prov}/{model}")
+        rest = (self._router.limited() if self._router else {}).get(f"{prov}/{model}")
         return {"label": label, **TRACKER.current(prov, model, rest)}
 
     # ---------------------------------------------------------------- Google Drive connector

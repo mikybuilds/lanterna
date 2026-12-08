@@ -1,4 +1,12 @@
+import os
+import tempfile
+
 import pytest
+
+# Between tests (and in a test that removes it on purpose) LANTERNA_HOME still points at a throwaway folder: a
+# background thread that outlives its test must never write the real log or limits (1.1.12b29: test errors were
+# found in the real logs/lanterna.log)
+os.environ["LANTERNA_HOME"] = tempfile.mkdtemp(prefix="lanterna-tests-")
 
 
 @pytest.fixture(autouse=True)

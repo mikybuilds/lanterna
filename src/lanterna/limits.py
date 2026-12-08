@@ -15,6 +15,7 @@ import re
 import threading
 import time
 
+from . import atomic, errlog
 from .config import data_dir
 
 _HDR = re.compile(r"^x-ratelimit-(limit|remaining|reset)-(requests|tokens)(?:-(minute|hour|day|month))?$")
@@ -22,7 +23,6 @@ _HDR = re.compile(r"^x-ratelimit-(limit|remaining|reset)-(requests|tokens)(?:-(m
 _DEFAULT_PERIOD = {"groq": {"requests": "day", "tokens": "minute"}}
 _LIMIT_IN_MSG = re.compile(r"\blimit:\s*(\d+)", re.I)
 LONG_REST = 10 * 60          # longer waits are kept in limits.json, so a restart doesn't try that model again
-GEMINI_DAY = 20              # free requests per day of a Gemini model when it hasn't told us yet (shown as "about")
 
 
 def _nth_sunday(year: int, month: int, n: int) -> int:
@@ -105,12 +105,9 @@ class Limits:
 
     def _save(self) -> None:
         try:
-            f = self._file()
-            tmp = f.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._data, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(f)
-        except OSError:
-            pass
+            atomic.write_text(self._file(), json.dumps(self._data, ensure_ascii=False))
+        except (OSError, TypeError, ValueError) as e:      # the counts still work for this run; the log says why
+            errlog.error("limits: saving limits.json", e)
 
     # -- recording
     def note(self, provider: str, model: str, status: int, headers=None, message: str = "",
@@ -124,9 +121,12 @@ class Limits:
                                                                  "day": _day(provider, now)})
             m["at"] = now
             if status == 200:
-                m["requests"] += 1
+                m["requests"] = int(m.get("requests") or 0) + 1
+                m.pop("rest_until", None)                  # it answers: whatever it said about a limit is over
+                if m.get("limit") and m["requests"] > m["limit"]:
+                    m.pop("limit")                         # it said that number another day (or for a smaller plan)
             elif status == 429:
-                m["refused"] += 1
+                m["refused"] = int(m.get("refused") or 0) + 1
                 m["limited_at"] = now
                 hit = _LIMIT_IN_MSG.search(message or "")
                 if hit:
@@ -177,9 +177,7 @@ class Limits:
         now = self._clock()
         with self._lock:
             d = self._load()
-            m = d["models"].get(f"{provider}/{model}", {})
-            learned = [x.get("limit") for x in d["models"].values()
-                       if x.get("provider") == provider and x.get("limit") and str(x.get("model", "")).startswith("gemini-")]
+            m = dict(d["models"].get(f"{provider}/{model}", {}))
         used = m.get("requests", 0)
         out = {"used": used, "limit": None, "left": None, "reset_in": None, "approx": False, "period": "day"}
         heads = [h for h in m.get("headers", {}).values() if "remaining" in h and h.get("limit")
@@ -190,10 +188,11 @@ class Limits:
         if pick:                                         # what the service itself said
             out.update(limit=pick["limit"], left=pick["remaining"], period=pick["period"] or "day",
                        reset_in=round(pick["reset_at"] - now) if pick.get("reset_at") else None)
-        elif m.get("limit") or (provider == "gemini" and model.startswith("gemini-")):
-            limit = m.get("limit") or (learned[0] if learned else GEMINI_DAY)
-            out.update(limit=limit, left=max(0, limit - used), approx=not m.get("limit"),
-                       reset_in=round(_next_day_in(provider, now)))
+        elif m.get("limit"):                             # the number this model named when it was reached
+            # (no guess for the others: Google's free limits differ from model to model, and a wrong "0 left"
+            # while the model still answers is worse than no number)
+            limit = m["limit"]
+            out.update(limit=limit, left=max(0, limit - used), reset_in=round(_next_day_in(provider, now)))
         rest = _rest(resting, m.get("rest_until", 0) - now)
         if rest:                                         # out of its limit right now
             out.update(left=0, reset_in=rest, resting=True)
@@ -201,10 +200,12 @@ class Limits:
                 out["limit"] = max(used, 1)
         return out
 
-    def view(self, resting: dict | None = None) -> list[dict]:
-        """Per model: used today, what the service says is left, and whether it is resting after a limit."""
+    def view(self, resting: dict | None = None, paused: dict | None = None) -> list[dict]:
+        """Per model: used today, what the service says is left, and whether it is resting after a limit.
+        paused: "provider/model" -> seconds, models left out for a while for another reason (they hung, an error):
+        shown apart, as that isn't the limit."""
         now = self._clock()
-        resting = resting or {}
+        resting, paused = resting or {}, paused or {}
         with self._lock:
             d = self._load()
             out = []
@@ -222,9 +223,9 @@ class Limits:
                 out.append({"provider": m["provider"], "model": m["model"], "used": m.get("requests", 0),
                             "refused": m.get("refused", 0), "limit": limit,
                             "left": left, "resting": _rest(resting.get(key), m.get("rest_until", 0) - now),
-                            "at": m.get("at", 0)})
+                            "paused": _rest(paused.get(key), 0), "at": m.get("at", 0)})
         out.sort(key=lambda x: (x["provider"], -x["at"]))
-        return [x for x in out if x["used"] or x["refused"] or x["left"] or x["resting"]]
+        return [x for x in out if x["used"] or x["refused"] or x["left"] or x["resting"] or x["paused"]]
 
 
 def _rest(a: float | None, b: float) -> int | None:

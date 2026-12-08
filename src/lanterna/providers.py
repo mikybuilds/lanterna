@@ -583,8 +583,9 @@ class Client:
         try:
             from .limits import TRACKER
             TRACKER.note(self.provider.id, model, r.status_code, r.headers, message, retry_after)
-        except Exception:                                   # noqa: BLE001  never break a reply over a counter
-            pass
+        except Exception as e:                              # noqa: BLE001  never break a reply over a counter
+            from . import errlog
+            errlog.error("limits: counting a request", e)
 
     def chat(self, model: str, messages: list[dict], temperature: float = 0.7) -> str:
         return "".join(p for p in self.stream_chat(model, messages, temperature) if isinstance(p, str)).strip()

@@ -607,6 +607,8 @@ const STR = {
   "This backup also has your settings: language, models, voice, how much Lanterna asks first and the rest.": { uk: "У цій копії є й твої налаштування: мова, моделі, голос, як часто Lanterna питає дозволу та інше.", it: "Questo backup ha anche le tue impostazioni: lingua, modelli, voce, quanto Lanterna chiede prima e il resto." },
   "Bring back the settings": { uk: "Повернути налаштування", it: "Ripristina le impostazioni" },
   "And {n} more.": { uk: "І ще {n}.", it: "E altri {n}." },
+  "Open the chat": { uk: "Відкрити чат", it: "Apri la chat" },
+  "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": { uk: "Останнім часом вона не відповідала вчасно, тож {t} Lanterna питає інші. Її ліміт не вичерпано.", it: "Di recente non ha risposto in tempo, quindi per {t} Lanterna chiede agli altri. Il suo limite non è esaurito." },
 };
 let LANG = "en";
 let S = null;          // backend state (declared before t(), which reads its strings)
@@ -1011,16 +1013,28 @@ function backIn(s) {                       // "about 3 h 20 min" / "about 15 min
   return h_ ? t("{h} h {m} min", { h: h_, m }) : t("{m} min", { m });
 }
 
-function toast(text, sticky = false, action = null, ic = "") {
+function toast(text, sticky = false, action = null, ic = "", opt = {}) {
   // short notices fade out; reminders stay until closed. action: {label, run} adds one button (e.g. snooze); ic: an icon before it
-  const el = h(`<div class="toast${sticky ? " sticky" : ""}">${ic ? icon(ic, "i t-ic") : ""}<span></span><button class="x" title="${t("Close")}">${icon("x")}</button></div>`);
+  // opt.tid: the notice is about that chat: a click on it opens the chat. opt.fade: a sticky notice that goes by
+  // itself once the user has been busy in the window for a while (fadeNotices), or opened its chat
+  const el = h(`<div class="toast${sticky ? " sticky" : ""}${opt.tid ? " to-chat" : ""}">${ic ? icon(ic, "i t-ic") : ""}<span></span><button class="x" title="${t("Close")}">${icon("x")}</button></div>`);
   el.querySelector("span").textContent = text;
-  const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 600); };
-  el.querySelector("button.x").onclick = close;
+  const close = () => { el.classList.add("out"); el.dataset.gone = "1"; setTimeout(() => el.remove(), 600); };
+  el._close = close;
+  el.querySelector("button.x").onclick = e => { e.stopPropagation(); close(); };
+  if (opt.tid) {
+    el.dataset.tid = opt.tid;
+    el.title = t("Open the chat");
+    el.tabIndex = 0;
+    const go = () => { close(); if (opt.tid !== thread) openThread(opt.tid); else scrollDown(true); };
+    el.onclick = e => { if (!e.target.closest("button")) go(); };
+    el.onkeydown = e => { if (e.key === "Enter" && e.target === el) go(); };
+  }
+  if (opt.fade) { el.dataset.fade = "0"; el.onpointermove = () => { el._read = Date.now(); }; fadeNotices(); }
   if (action) {
     const b = h(`<button class="btn ghost small t-act"></button>`);
     b.textContent = action.label;
-    b.onclick = async () => { b.disabled = true; try { await action.run(); } finally { close(); } };
+    b.onclick = async e => { e.stopPropagation(); b.disabled = true; try { await action.run(); } finally { close(); } };
     el.querySelector("span").after(b);
   }
   const stack = $("#toasts") || document.body.appendChild(h(`<div id="toasts" role="status" aria-live="polite"></div>`));
@@ -1032,12 +1046,38 @@ function toast(text, sticky = false, action = null, ic = "") {
   el.onmouseleave = () => { from = Date.now(); timer = setTimeout(close, Math.max(left, 1200)); };
 }
 
+// Lanterna's own messages, regular tasks, the morning card: they stay while the user is away, and go once the user
+// has spent FADE_AFTER ms busy in the window (keys, clicks, scrolling; the pointer resting on a notice holds it)
+const FADE_AFTER = 20000;
+let lastAct = 0, fadeTimer = null;
+["keydown", "pointerdown", "wheel", "pointermove"].forEach(k => addEventListener(k, e => {
+  if (k !== "pointermove" || e.movementX || e.movementY) lastAct = Date.now();
+}, { passive: true, capture: true }));
+function fadeNotices() {
+  if (fadeTimer) return;
+  fadeTimer = setInterval(() => {
+    const left = [...document.querySelectorAll(".toast[data-fade]:not([data-gone])")];
+    if (!left.length) { clearInterval(fadeTimer); fadeTimer = null; return; }
+    if (document.hidden || !document.hasFocus() || Date.now() - lastAct > 5000) return;     // away: they wait
+    left.forEach(el => {
+      // read now: the pointer moving on it, or the keyboard in it (a pointer that only rests where it appeared doesn't hold it)
+      if (Date.now() - (el._read || 0) < 3000 || el.matches(":focus-within")) return;
+      const n = +el.dataset.fade + 1000;
+      el.dataset.fade = n;
+      if (n >= FADE_AFTER) el._close();
+    });
+  }, 1000);
+}
+function closeNoticesFor(tid) {       // the chat was opened: its notices have done their job
+  if (tid) document.querySelectorAll(`.toast[data-tid="${+tid}"]:not([data-gone])`).forEach(el => el._close());
+}
+
 async function watchAlerts() {
   try {
     const list = await api.alerts();
     list.forEach(a => a.kind
-      ? toast(a.text, true, a.kind === "own" && a.tid && a.tid !== thread ? { label: t("Open"), run: () => openThread(a.tid) } : null,
-          { tidy: "folder", task: "auto", morning: "sun", own: "spark" }[a.kind] || "disk")
+      ? toast(a.text, true, null, { tidy: "folder", task: "auto", morning: "sun", own: "spark" }[a.kind] || "disk",
+          { tid: a.kind !== "broken" && a.tid ? a.tid : 0, fade: a.kind !== "broken" })
       : toast(`${t("Reminder")}: ${a.text}`, true, a.id ? {
           label: t("Snooze 10 min"),
           run: async () => { if (await api.snooze_reminder(a.id, 10)) toast(t("I'll remind you again in 10 minutes."), false, null, "bell"); },
@@ -2456,6 +2496,7 @@ async function openThread(id, priv, keep) {   // keep: a redraw of the same new 
   if (thread && thread < 0 && id !== thread) api.forget_private(id && id < 0 ? id : 0);   // leaving a private chat
   privateNext = !id && !!priv;
   thread = id;
+  if (!keep) closeNoticesFor(id);           // (a redraw after a new message keeps them)
   const sv = $("#save-chat");
   if (sv) { sv.hidden = !id; sv.onclick = async () => { if (thread) savedToast(await api.export_chat(thread)); }; }
   const mb = $("#memory-chat");
@@ -5702,6 +5743,7 @@ async function limitsPanel(box) {
     r.left.forEach(x => parts.push(`${t(LBL[x.kind + ":" + x.period] || "Requests left")}: <span class="ln"><b>${n(x.remaining)}</b>${x.limit ? " / " + n(x.limit) : ""}</span>${x.reset_in != null ? ` <span class="faint">· ${t("full again in {t}", { t: fmtSecs(x.reset_in) })}</span>` : ""}`));
     if (!r.limit && !r.left.length && !r.resting) parts.push(`<span class="faint">${t("The service doesn't say how much is left; it is shown when the limit is reached.")}</span>`);
     if (r.resting) parts.unshift(`<span class="amber-t">${capital(t("resting, back in {t}", { t: fmtSecs(r.resting) }))}</span>`);
+    else if (r.paused) parts.unshift(`<span class="faint">${esc(t("It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.", { t: fmtSecs(r.paused) }))}</span>`);
     return `<div class="limrow"><div class="nm"><small>${esc(r.service)}</small>${esc(r.model)}</div>
       <div class="lnum">${t("Requests today: {n}", { n: n(r.used) })}${r.refused ? ` · <span class="amber-t">${t("Refused: {n}", { n: n(r.refused) })}</span>` : ""}</div>
       ${bar}<div class="ldet">${parts.join("<br>")}</div></div>`;

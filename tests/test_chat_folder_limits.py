@@ -92,7 +92,8 @@ def test_limit_bar_numbers(tmp_path):
     for _ in range(3):
         L.note("gemini", "gemini-3.5-flash", 200)
     c = L.current("gemini", "gemini-3.5-flash")
-    assert (c["used"], c["limit"], c["left"], c["approx"]) == (3, 20, 17, True) and c["reset_in"] == 20 * 3600
+    # no guessed number (1.1.12b29): Google's free limits differ by model; only the count until it names one
+    assert (c["used"], c["limit"], c["left"]) == (3, None, None)
     L.note("gemini", "gemini-3.5-flash", 429, message="Quota exceeded ... limit: 25, model: gemini-3.5-flash", retry_after=3600)
     c = L.current("gemini", "gemini-3.5-flash")
     assert (c["limit"], c["left"], c["approx"], c.get("resting")) == (25, 0, False, True) and c["reset_in"] == 3600

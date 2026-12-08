@@ -2214,5 +2214,7 @@
  "Weekly backups are off (Settings → Chats → Backups).": "Les sauvegardes hebdomadaires sont coupées (Paramètres → Discussions → Sauvegardes).",
  "The last backup is {n} days old.": "La dernière sauvegarde date de {n} jours.",
  "No backup for more than 10 days: check the backups folder in Settings → Chats → Backups.": "Plus de 10 jours sans sauvegarde : vérifie le dossier dans Paramètres → Discussions → Sauvegardes.",
- "And {n} more.": "Et {n} de plus."
+ "And {n} more.": "Et {n} de plus.",
+ "Open the chat": "Ouvrir la discussion",
+ "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": "Il n'a pas répondu à temps ces derniers temps, alors pendant {t} Lanterna demande aux autres. Sa limite n'est pas épuisée."
 }
