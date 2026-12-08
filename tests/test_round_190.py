@@ -144,6 +144,8 @@ def test_the_start_check_says_only_problems_once(tmp_path, monkeypatch):
     api.backup_set_password("довгий пароль 42")
     api.settings.backup_last = time.time() - 30 * 86400
     monkeypatch.setattr(api.store, "quick_check", lambda: "malformed")
+    real = doctor.run                                               # the key vault is checked apart (CI on Linux has none)
+    monkeypatch.setattr(doctor, "run", lambda a, network=True: [c for c in real(a, network) if c.title != "Key vault"])
     got = api.startup_check()["problems"]
     titles = [p["title"] for p in got]
     assert titles == ["Файл розмов", "Резервні копії"] and got[0]["status"] == "fail"
