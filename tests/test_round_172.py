@@ -25,7 +25,7 @@ PY = (f'& "{sys.executable}"' if sys.platform == "win32" else f'"{sys.executable
     ("gh release create v1", ["publish"]), ("rm -rf node_modules", ["delete"]), ("Remove-Item dist -Recurse", ["delete"]),
     ("git clean -fdx", ["delete"]), ("git reset --hard HEAD~1", ["delete"]), ("cd .. && ls", ["outside"]),
     ("type C:\\Windows\\win.ini", ["outside"]), ("cat ~/.ssh/id_rsa", ["never"]), ("setx PATH x", ["outside"]),
-    ("Get-Content $env:USERPROFILE\\x.txt", ["outside"]), ("reg add HKCU\\Software\\X /v a /d 1", ["outside"]),
+    ("Get-Content $env:USERPROFILE\\x.txt", ["outside", "inline"]), ("reg add HKCU\\Software\\X /v a /d 1", ["outside"]),
 ])
 def test_the_judge_knows_what_always_asks(tmp_path, cmd, always):
     j = coder.judge(cmd, tmp_path.resolve())

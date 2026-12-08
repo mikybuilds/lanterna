@@ -880,7 +880,8 @@ function addCard(c) {
   const facts = (c.facts || []).map(x => `<div class="fact">${esc(x)}</div>`).join("");
   const files = (c.files || []).length ? `<div class="fact">${esc((c.files || []).join(", "))}${c.count > c.files.length ? " " + esc(t("And {n} more.", { n: c.count - c.files.length })) : ""}</div>` : "";
   const prev = c.preview ? `<pre class="prev">${esc(c.preview)}${c.more ? "\n…" : ""}</pre>` : "";
-  msgs.insertAdjacentHTML("beforeend", `<div class="card" data-card="${esc(c.id)}"><p>${esc(c.title)}</p>${facts}${files}${prev}
+  const why = (c.why || []).map(w => `<div class="fact warn">⚠ ${esc(t(w))}</div>`).join("");   // why it asks every time
+  msgs.insertAdjacentHTML("beforeend", `<div class="card" data-card="${esc(c.id)}"><p>${esc(c.title)}</p>${facts}${files}${why}${prev}
     <div class="row end"><button class="btn ghost small" data-no>${esc(t("Cancel"))}</button>
     <button class="btn primary small" data-yes>${esc(t("Confirm"))}</button></div></div>`);
   const el = msgs.lastElementChild;

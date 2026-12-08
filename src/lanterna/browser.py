@@ -688,6 +688,9 @@ def judge_url(url: str) -> Verdict:
     return Verdict()
 
 
+PURE_SINCE = (1, 1, 11, 11)                         # the extension that runs scripts read-only first
+
+
 def judge_js(code: str, site: str) -> Verdict:
     if JS_CHANGES.search(code or ""):
         return Verdict("important", "script")
@@ -1143,14 +1146,35 @@ class Tools:
         return (f"{cap}: it comes as a picture right after this. Points in it are page points"
                 + (f" divided by {round(1 / scale, 2)}" if scale < 0.99 else "") + " (browser_act takes page points).")
 
+    def _pure_ok(self) -> bool:
+        """The extension can keep a script to reading (1.1.11.11+: Chrome's own side-effect check)."""
+        try:
+            v = str((getattr(self.b, "status", lambda: {})() or {}).get("version", ""))
+            return tuple(int(x) for x in v.split(".")) >= PURE_SINCE
+        except (ValueError, TypeError):
+            return False
+
     def js(self, code: str, tab=None) -> str:
+        """A list of what scripts must not do always misses a spelling (el['cl'+'ick']()), so a script that should go
+        without a card first runs in Chrome's read-only mode: Chrome itself stops it before it changes anything, and
+        only then the user sees a card (1.1.12b31, second audit B1)."""
         tab = self._tab(tab)
         site, info = self._site_of_tab(tab)
         self._remember(info)
-        why = self._gate("js", site, judge_js(str(code), site), {"code": _short(code, 1500)})
-        if why:
-            return why
-        data = self._call("js", tab=info.get("id"), code=str(code))
+        verdict, data = judge_js(str(code), site), None
+        mode = self.mode()
+        if verdict.level == "ok" and mode != "full" and not self.never_site(site) and                 not needs_card(mode, verdict, site_ok=self.site_ok(site), risky=risky_site(site)):
+            if self._pure_ok():
+                data = self._call("js", tab=info.get("id"), code=str(code), pure=True)
+                if data.get("side_effect"):
+                    data, verdict = None, Verdict("important", "script")
+            else:
+                verdict = Verdict("important", "script")     # an older extension can't keep a script to reading
+        if data is None:
+            why = self._gate("js", site, verdict, {"code": _short(code, 1500)})
+            if why:
+                return why
+            data = self._call("js", tab=info.get("id"), code=str(code))
         if data.get("error"):
             return "The script failed: " + data["error"]
         val = str(data.get("value", ""))

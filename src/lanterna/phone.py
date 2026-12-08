@@ -398,9 +398,12 @@ class Phone:
     def _send_card(self, c: dict) -> None:
         from .app import action_title
         lang = self.lang()
+        from .phoneapp import card_text
         title = action_title(c["kind"], c.get("details") or {}, "", lang)
         self.add_log("card", title)
-        msg = self.say("❔ " + title, reply_markup={"inline_keyboard": [[
+        # the same facts as on the computer: who gets a mail and its text, the files, the command (second audit A5)
+        text = card_text(title, c.get("details") or {}, lambda k, **kw: t(k, lang, **kw))
+        msg = self.say(text, reply_markup={"inline_keyboard": [[
             {"text": "✓ " + t("Confirm", lang), "callback_data": "y:" + c["id"]},
             {"text": "✕ " + t("Cancel", lang), "callback_data": "n:" + c["id"]}]]})
         if isinstance(msg, dict):

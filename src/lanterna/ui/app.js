@@ -1805,7 +1805,9 @@ function renderPanel() {
     } finally { b.disabled = false; paintPanel(); }
   };
   window.addEventListener("message", e => {               // "Ask Lanterna" in the page's menu (sidepanel.js)
-    if (String(e.origin).startsWith("chrome-extension://") && e.data && e.data.lanterna === "ask" && e.data.ask) panelAsk(e.data.ask);
+    // only Lanterna's own extension (its id is fixed by the manifest's key), not any other one (second audit B8)
+    const own = panelState && panelState.id ? "chrome-extension://" + panelState.id : "";
+    if (own && e.origin === own && e.data && e.data.lanterna === "ask" && e.data.ask) panelAsk(e.data.ask);
   });
   paintPanel();
   setInterval(paintPanel, 3000);
@@ -2494,7 +2496,10 @@ function privBar() {
   return h(`<div class="priv-bar">${icon("incog")}<span><b>${esc(t("Private chat"))}</b> ${esc(t("It isn't saved, and memory and your other chats aren't used. It disappears when you leave it."))}</span></div>`);
 }
 
+// each openThread has its number: a slow one that ends after a newer one draws nothing (two chats never mix)
+let openSeq = 0;
 async function openThread(id, priv, keep) {   // keep: a redraw of the same new chat keeps its folder, role and depth
+  const seq = ++openSeq;
   if (thread && thread < 0 && id !== thread) api.forget_private(id && id < 0 ? id : 0);   // leaving a private chat
   privateNext = !id && !!priv;
   thread = id;
@@ -2514,6 +2519,7 @@ async function openThread(id, priv, keep) {   // keep: a redraw of the same new 
   document.body.classList.toggle("private", privateNext || (id || 0) < 0);
   if (!id) { setTitle(QUICK ? t("Quick question") : privateNext ? t("Private chat") : t("New chat")); showEmpty(); if (privateNext) msgs.prepend(privBar()); paintPlan(null); refreshThreads(); $("#input").focus(); return; }
   const [list, items] = await Promise.all([api.threads(), api.messages(id)]);
+  if (seq !== openSeq) return;                         // another chat was opened meanwhile
   const th = list.find(x => x.id === id);
   setTitle(id < 0 ? t("Private chat") : (th && th.title) || t("New chat"));
   if (!items.length) showEmpty();
@@ -2533,6 +2539,7 @@ async function openThread(id, priv, keep) {   // keep: a redraw of the same new 
   const back = busy && live && live.tid === id && thread === id && items.length && items[items.length - 1].role === "user";
   if (back) { if (live.sw) msgs.append(live.sw); msgs.append(live.el); }
   const waiting = back ? [] : await api.cards(id);    // changes still waiting for Confirm: not kept in the history
+  if (seq !== openSeq) return;
   if (waiting.length && thread === id) {               // at the end: the reply that proposed them may still be coming
     const last = msgs.lastElementChild;
     const host = last && last.classList.contains("bot") ? last : addBot("");

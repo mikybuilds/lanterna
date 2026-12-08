@@ -2729,3 +2729,8 @@ _T.update({
 _T.update({
     "And {n} more.": {"uk": "І ще {n}.", "it": "E altri {n}."},
 })
+
+# 1.1.12b31: why a command asks, on the phone and in Telegram
+_T.update({
+    "It runs code written right in the command, which can do anything.": {"uk": "Вона виконує код, написаний прямо в команді, а він може зробити що завгодно.", "it": "Esegue codice scritto direttamente nel comando, che può fare qualsiasi cosa."},
+})

@@ -395,8 +395,30 @@ def card_preview(msg: EmailMessage) -> dict:
     itself, and whether the body goes on: a long subject can never push the body out of sight (audit A6)."""
     body = msg.get_content() if msg.get_content_maintype() == "text" else ""
     body = body.replace("\r\n", "\n").rstrip("\n")
-    shown = body[:PREVIEW_BODY]
-    return {"preview": f"{msg['Subject'] or ''}\n\n{shown}", "chars": len(body), "cut": len(body) > len(shown)}
+    shown = _squeeze(body)[:PREVIEW_BODY]
+    return {"preview": f"{msg['Subject'] or ''}\n\n{shown}", "chars": len(body),
+            "cut": len(_squeeze(body)) > len(shown)}
+
+
+# blank lines and lines of invisible characters (spaces, braille blanks, Hangul fillers, zero-width marks)
+_BLANK_LINE = re.compile(r"^[\s\u00a0\u115f\u1160\u180e\u200b-\u200f\u2028\u2029\u202f\u205f-\u2064\u2800\u3000\u3164\ufeff\uffa0]*$")
+
+
+def _squeeze(body: str) -> str:
+    """The card's view of a body: a run of empty lines becomes one line saying how many there were, so text padded
+    down out of sight still shows on the card (second audit A6). What is sent stays as it was."""
+    out, run = [], 0
+    for line in body.split("\n") + ["x"]:
+        if _BLANK_LINE.match(line):
+            run += 1
+            continue
+        if run > 2:
+            out += ["", f"[ ⋮ {run} × ↵ ⋮ ]", ""]
+        else:
+            out += [""] * run
+        run = 0
+        out.append(line)
+    return "\n".join(out[:-1])
 
 
 def _message(conn: Connector, to: str, subject: str, body: str, cc: str = "") -> EmailMessage:

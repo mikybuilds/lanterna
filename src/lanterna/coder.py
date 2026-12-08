@@ -82,7 +82,7 @@ _NEVER = [
     (r"\b(net\s+user|net\s+localgroup)\b", "it changes Windows accounts"),
 ]
 # always a card, even in "full" (the user's choice): what sends code out, what deletes, what reaches outside
-_PUBLISH = re.compile(r"\bgit\b[^;&|\n]*?\spush\b|\bgit\b[^;&|\n]*?\s(config\b[^;&|\n]*\balias\.|-c\s+alias\.)|\bgh\s+(release|repo\s+create|pr\s+(create|merge)|gist\s+create)\b|"
+_PUBLISH = re.compile(r"\bgit\b[^;&|\n]*?\spush\b|\bgit\b[^;&|\n]*?\s(config\b[^;&|\n]*\balias\.|-c\s+alias\.)|\bgh\s+(release|repo\s+(create|edit|delete|rename|archive)|pr\s+(create|merge)|gist\s+create|secret|variable)\b|"
                       r"\b(npm|pnpm|yarn|bun)\s+publish\b|\btwine\s+upload\b|\bcargo\s+publish\b|\bpoetry\s+publish\b|"
                       r"\buv\s+publish\b|\bvercel\b|\bnetlify\s+deploy\b|\bfirebase\s+deploy\b|\bwrangler\s+(deploy|publish|pages)\b|"
                       r"\b(fly|flyctl)\s+deploy\b|\bdocker\s+push\b|\bsurge\b|\bgh-pages\b|\bheroku\b|\brailway\s+up\b|"
@@ -90,7 +90,8 @@ _PUBLISH = re.compile(r"\bgit\b[^;&|\n]*?\spush\b|\bgit\b[^;&|\n]*?\s(config\b[^
                       # sending files or data out: uploads, posts (1.1.12b30, audit A2)
                       r"\bcurl\b[^;&|\n]*\s(-[a-zA-Z]*[FTd]\b|--(data|data-\w+|form|upload-file|json)\b)|"
                       r"\bwget\b[^;&|\n]*--post-(file|data)\b|\b(invoke-webrequest|invoke-restmethod|iwr|irm)\b[^;&|\n]*"
-                      r"\s-(method\s+(post|put|patch)|infile|body)\b|\b(ftp|sftp|tftp|nc|ncat|netcat)\b", re.I)
+                      r"\s-(method\s+(post|put|patch)|infile|body)\b|\b(ftp|sftp|tftp|nc|ncat|netcat)\b|"
+                      r"\bgh\s+api\b[^;&|\n]*\s(-X|--method)\s*=?\s*(post|put|patch|delete)\b|\bgh\s+api\b[^;&|\n]*\s(-f|-F|--field|--raw-field|--input)\b", re.I)
 # code given on the command line itself (python -c, node -e, powershell -command…): it can do anything at all, so it
 # always asks; a script file in the project is something the user can see and Undo covers (1.1.12b30, audit A2)
 _INLINE = re.compile(r"\b(python[\d.]*|py|pythonw)\s+(-\w*\s+)*-c\b|\b(node|bun)\s+(-\w+\s+)*(-e|-p|--eval|--print)\b|"
@@ -127,24 +128,140 @@ def judge(cmd: str, root: Path) -> dict:
         if re.search(rx, low, re.I):
             return {"never": why, "always": [], "prefix": "", "kinds": []}
     always = []
-    plain = re.sub(r"""\.(exe|cmd|bat)["']?(?=\s|$)""", " ", text, flags=re.I)     # "C:\...\git.exe" push → git push
-    if _PUBLISH.search(plain):
+    plain_text = re.sub(r"""\.(exe|cmd|bat)["']?(?=\s|$)""", " ", text, flags=re.I)     # "C:\...\git.exe" push → git push
+    if _PUBLISH.search(plain_text):
         always.append("publish")
-    if _DELETE.search(plain):
+    if _DELETE.search(plain_text) or re.search(r"[\s\"'(]((remove|clear)-item|rm|del|rmdir)\s", " " + plain_text, re.I):
         always.append("delete")
     if _OUTSIDE_WORDS.search(text) or _VARS.search(text) or _leaves(text, root):
         always.append("outside")
-    if _INLINE.search(plain):
+    if _INLINE.search(plain_text) or not plain(text):
         always.append("inline")
-    for word in re.split(r"""[\s'"`;|&<>()=,]+""", text):          # cat .env, type .env, curl -F f=@.env …
-        if word and secret_file(word.lstrip("@").rstrip(".,")):
-            return {"never": "it reads a file with keys or passwords, which Lanterna never opens or sends to a model",
-                    "always": [], "prefix": "", "kinds": []}
+    if reads_secret(text):                              # cat .env, curl -F f=@.env, git show HEAD:.env …
+        return {"never": "it reads a file with keys or passwords, which Lanterna never opens or sends to a model",
+                "always": [], "prefix": "", "kinds": []}
     kinds = prefixes(text)
     return {"never": "", "always": always, "prefix": " · ".join(kinds), "kinds": kinds}
 
 
 _HARMLESS = {"cd", "set-location", "pushd", "popd", "echo", "write-output", "write-host", "pwd", "get-location", "sl"}
+
+# ---------------------------------------------------------------- the plain shape (1.1.12b31, second audit A2)
+# A list of what NOT to run without a card always misses a spelling: PowerShell can say anything many ways. So it is
+# the other way round: a command goes without a card only when it has a plain shape (programs with arguments, chained
+# with && ; |), and anything that makes PowerShell or another program run code given right there asks every time.
+_SHELLS = {"powershell", "pwsh", "cmd", "bash", "sh", "zsh", "dash", "fish", "wscript", "cscript", "mshta", "rundll32",
+           "regsvr32", "iex", "invoke-expression", "start-process", "saps", "start", "invoke-command", "icm", "osascript",
+           "wsl", "runas", "sudo", "doas", "env", "xargs", "nohup", "time", "invoke-item", "ii", "add-type"}
+_INTERP = {"python", "python3", "py", "pythonw", "node", "nodejs", "bun", "deno", "ruby", "perl", "php", "lua", "rscript",
+           "tsx", "ts-node", "jshell", "groovy", "julia"}
+_SCRIPT = re.compile(r"\.(py|pyw|js|mjs|cjs|ts|mts|cts|tsx|jsx|rb|pl|php|lua|r|jl|groovy)$", re.I)
+# reading or sending a file (a key file then never runs); a copy whose target is the key file is fine
+_READERS = {"cat", "type", "gc", "get-content", "more", "less", "head", "tail", "select-string", "sls", "findstr", "grep",
+            "rg", "strings", "xxd", "od", "base64", "certutil", "curl", "wget", "iwr", "irm", "invoke-webrequest",
+            "invoke-restmethod", "scp", "rsync", "ftp", "sftp", "nc", "ncat", "bat", "notepad", "code", "nano", "vim",
+            "vi", "get-filehash", "format-hex", "openssl", "gpg", "zip", "tar", "7z", "compress-archive", "awk", "sed",
+            "sort", "uniq", "diff", "fc", "comp", "import-csv", "convertfrom-json", "ssh-keygen", "ssh-add"}
+_COPIES = {"cp", "copy", "copy-item", "cpi", "mv", "move", "move-item", "mi", "ren", "rename-item", "rni", "xcopy",
+           "robocopy"}
+_SECRET_SAMPLES = (".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "key.pem", "server.key",
+                   "credentials.json", "client_secret.json", "service-account.json", ".npmrc", ".pypirc", ".netrc")
+
+
+def _segments(text: str) -> list[str]:
+    """The commands chained in it (&& || ; | and new lines outside quotes)."""
+    blank = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: re.sub(r"[;&|\n]", "\0", m.group(0)), text)
+    return [x.replace("\0", "") for x in re.split(r"&&|\|\||;|\||\n", blank)]
+
+
+def _words(seg: str) -> list[str]:
+    words = re.findall(r"\"[^\"]*\"|'[^']*'|\S+", seg.strip())
+    if words and words[0] == "&":
+        words = words[1:]
+    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", words[0]):
+        words = words[1:]
+    return words
+
+
+def _program(word: str) -> str:
+    w = word.strip("&'\"").lower()
+    w = w.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    return re.sub(r"\.(exe|cmd|bat|ps1|com)$", "", w)
+
+
+def plain(text: str) -> bool:
+    """True: programs with arguments only. False: variables, $(…), backticks, (…), {…}, [Type]::, dot-sourcing, a
+    shell or Start-Process anywhere, an interpreter given code instead of a script file."""
+    no_single = re.sub(r"'[^']*'", "''", text)
+    if re.search(r"[$`]", no_single):                 # PowerShell runs $(…) and reads $x even inside "…"
+        return False
+    bare = re.sub(r"\"[^\"]*\"", '""', no_single)
+    if re.search(r"[(){}%]|\]::|@\"|@'", bare):
+        return False
+    for seg in _segments(text):
+        words = _words(seg)
+        if not words:
+            continue
+        if seg.strip().startswith((".", "[", "&&")) and not seg.strip().startswith(("./", ".\\", "..")):
+            return False
+        if seg.strip().startswith("&") and not re.match(r"&\s*[\"']?[^\s\"']+\.(exe|com)[\"']?(\s|$)", seg.strip(), re.I):
+            return False                                # & runs whatever follows: only a program's own path
+        first = _program(words[0])
+        if first in _SHELLS:
+            return False
+        if any(_program(w) in _SHELLS for w in words[1:] if not w.startswith(("'", '"', "-"))) and first in {"npx", "pnpx", "bunx", "uvx", "pipx"}:
+            return False
+        if first in _INTERP:
+            args = [w.strip("'\"") for w in words[1:]]
+            if any(a.lower() in ("-c", "-e", "-p", "-pe", "-r", "--eval", "--print", "-x", "eval", "--input-type=module",
+                                  "--input-type=commonjs", "-command", "-ec") for a in args):
+                return False
+            if not any(_SCRIPT.search(a) for a in args if not a.startswith("-")) and "-m" not in args \
+                    and not (first in ("deno", "bun") and args and args[0] in ("run", "test", "task", "install", "x")) \
+                    and not any(a in ("--version", "-V", "--help", "-h") for a in args):
+                return False                            # code from a pipe or the keyboard, not from a file
+    return True
+
+
+def _secret_word(w: str) -> bool:
+    w = w.strip("'\"").lstrip("@<").rstrip(".,;")
+    for part in {w, w.split(":", 1)[-1].lstrip("@<"), w.split("=", 1)[-1].lstrip("@<")}:
+        if not part:
+            continue
+        if any(c in part for c in "*?[") and any(fnmatch.fnmatch(x, part.rsplit("/", 1)[-1].rsplit("\\", 1)[-1])
+                                                  for x in _SECRET_SAMPLES):
+            return True
+        if secret_file(part):
+            return True
+    return False
+
+
+def reads_secret(text: str) -> bool:
+    """The command reads or sends a file with keys: `cat .env`, `curl -F f=@.env`, `git show HEAD:.env`, `< .env`.
+    Not: `cp .env.example .env`, `echo .env >> .gitignore`, `git rm --cached .env`, `docker compose --env-file .env`."""
+    for seg in _segments(text):
+        words = _words(seg)
+        if not words:
+            continue
+        first = _program(words[0])
+        for i, raw in enumerate(words[1:], start=1):
+            if not _secret_word(raw):
+                continue
+            w = raw.strip("'\"")
+            before = words[i - 1] if i > 1 else ""
+            if w.startswith(("@", "<")) or "=@" in w or ":@" in w or before == "<":
+                return True                             # sent as a file (curl @) or fed in
+            if first == "git" and (":" in w or any(x in ("show", "cat-file", "archive", "diff", "log", "blame", "grep")
+                                                   for x in (y.lower() for y in words[1:3]))):
+                return True
+            if first in _COPIES:
+                args = [x for x in words[1:] if not x.startswith("-")]
+                if raw != args[-1]:
+                    return True                         # copied somewhere it can be read
+                continue
+            if first in _READERS:
+                return True
+    return False
 
 
 def prefixes(text: str) -> list[str]:

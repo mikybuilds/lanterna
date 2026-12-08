@@ -124,7 +124,7 @@ def test_toolbox_memory_and_reminders(tmp_path):
     assert "Saved" in tb.run("remember", '{"fact": "Allergic to peanuts"}')
     tb.run("remember", '{"fact": "allergic to peanuts"}')                  # duplicate ignored
     assert [f["text"] for f in st.facts()] == ["Allergic to peanuts"]
-    assert "Removed 1" in tb.run("forget", '{"fact": "peanut"}')
+    assert "Removed from memory: Allergic to peanuts" in tb.run("forget", '{"fact": "peanut"}')
     out = tb.run("set_reminder", '{"text": "water", "in_minutes": 30}')
     assert "#1" in out and "20:30" in out
     assert "in the past" in tb.run("set_reminder", '{"text": "x", "at": "2026-11-01 10:00"}')

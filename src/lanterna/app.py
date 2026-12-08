@@ -2664,7 +2664,9 @@ class Api:
         with self._send_lock:
             # an answer is still being written in this chat, or about to be (a second tap, the phone and the window
             # at once): a second one would mix up the chat, and two "Answer again" would take back two answers
-            if tid in self._starting or not auto and self.running(tid):
+            # (auto: a task writes into a chat while it answers; but "again" takes the last answer back, so a running
+            # one always waits: the loop's retry checked "nothing runs" a moment before, second audit A7)
+            if tid in self._starting or (not auto or again) and self.running(tid):
                 return {"ok": False, "error": "busy", "stream": self.running(tid)}
             self._starting.add(tid)
         try:
@@ -3776,6 +3778,7 @@ class Api:
         except Exception as e:                              # noqa: BLE001  no keys, no internet: next time
             bugreport.remember_error(type(e).__name__, str(e))
             return ""
+        self._mail_seen()                                   # a model saw the new letters: they are not new any more
         d = agent.parse(reply, allowed)
         if not d:
             return ""
@@ -3802,10 +3805,18 @@ class Api:
         uid = lambda m: int(m["uid"]) if str(m.get("uid", "")).isdigit() else 0    # noqa: E731
         top = max((uid(m) for m in items), default=0)
         new = [m for m in items if uid(m) > s.agent_mail_seen] if s.agent_mail_seen else []
-        if top > s.agent_mail_seen:
+        if top > s.agent_mail_seen and not s.agent_mail_seen:   # the very first check: only where the mailbox is
             s.agent_mail_seen = top
             s.save()
+        else:                                    # the rest only once a model has looked at them (second audit B6):
+            self._mail_top = top                 # a check without internet doesn't lose them
         return new
+
+    def _mail_seen(self) -> None:
+        top, self._mail_top = getattr(self, "_mail_top", 0), 0
+        if top > self.settings.agent_mail_seen:
+            self.settings.agent_mail_seen = top
+            self.settings.save()
 
     def agent_less(self, topic: str) -> dict:
         """«Less of this» under an own message: once = only important ones on that topic, twice = none."""

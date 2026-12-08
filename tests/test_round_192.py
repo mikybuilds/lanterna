@@ -156,7 +156,7 @@ def test_phone_cards_show_the_facts():
     f = phoneapp.card_facts({"place": "Downloads", "count": 40, "files": [f"f{i}.mp4" for i in range(40)]})
     assert f["files"][:2] == ["f0.mp4", "f1.mp4"] and len(f["files"]) == 12 and f["count"] == 40
     f = phoneapp.card_facts({"cmd": "npm publish", "why": ["publish"]})
-    assert f["facts"] == ["npm publish"] and f["why"] == ["publish"]
+    assert f["facts"] == ["npm publish"] and f["why"] == [phoneapp.WHY["publish"]]     # its sentence (b31)
     src = PHONE.read_text(encoding="utf-8")
     assert '<div class="fact">${esc(x)}</div>' in src and '<pre class="prev">${esc(c.preview)}' in src
     assert "And {n} more." in phoneapp.STRINGS

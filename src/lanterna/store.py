@@ -716,11 +716,16 @@ class Store:
             gone = {u: at for u, at in snap.get("deleted", {}).items() if (at or 0) >= cutoff}
             db.executemany("INSERT OR REPLACE INTO deleted(uid, at) VALUES (?,?)", list(gone.items()))
             gone = {r[0] for r in db.execute("SELECT uid FROM deleted")}     # deleted here or there: never brought back
+            shorter = set()                     # chats that lost messages: their summary counted those (second audit B7)
             for table in ("threads", "messages", "facts", "reminders", "helpers"):
-                for (uid,) in db.execute(f"SELECT uid FROM {table}").fetchall():
+                for uid, tid in db.execute(f"SELECT uid, {'thread' if table == 'messages' else '0'} FROM {table}").fetchall():
                     if uid in gone:
                         db.execute(f"DELETE FROM {table} WHERE uid=?", (uid,))
+                        shorter.add(tid)
                         n += 1
+            shorter.discard(0)
+            if shorter:                         # summary_upto is a count of first messages: made again when needed
+                db.executemany("UPDATE threads SET summary='', summary_upto=0 WHERE id=?", [(t,) for t in shorter])
             ids = {r[0]: r[1] for r in db.execute("SELECT uid, id FROM threads")}
             for uid, t in snap.get("threads", {}).items():
                 pin, pin_at = 1 if t.get("pinned") else 0, t.get("pinned_at") or 0
@@ -771,8 +776,11 @@ class Store:
                     db.execute("UPDATE threads SET updated=max(coalesce(updated,0), ?) WHERE id=?", (m["at"] or 0, ids[m["thread"]]))
                     n += 1
             have = {r[0] for r in db.execute("SELECT uid FROM facts")}
+            texts = {str(r[0]).casefold() for r in db.execute("SELECT text FROM facts")}
             for uid, f in snap.get("facts", {}).items():
-                if uid not in have and uid not in gone:
+                # the same fact saved on two computers comes once (second audit B7)
+                if uid not in have and uid not in gone and str(f["text"]).casefold() not in texts:
+                    texts.add(str(f["text"]).casefold())
                     db.execute("INSERT INTO facts(uid, text, at, src) VALUES (?,?,?,?)",
                                (uid, f["text"], f["at"], str(f.get("src") or "")[:60]))
                     n += 1

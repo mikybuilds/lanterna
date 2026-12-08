@@ -82,7 +82,9 @@ LOG = {"app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phon
        "app_removed": "Phone removed from the app"}
 
 # what the app on the phone says, translated on this computer (served as strings.json)
-STRINGS = ["Reconnecting…", "And {n} more.", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
+STRINGS = ["Reconnecting…", "And {n} more.", "It sends code out of this computer (push, publishing, deploying).",
+           "It deletes files.", "It reaches outside the project's folder.",
+           "It runs code written right in the command, which can do anything.", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
            "Lanterna is still answering in this chat.", "The chat changed on the computer. Here it is as it is now.",
            "Something went wrong on the computer. Try again.", "The answer stopped here.", "Retry",
            "Lanterna", "Type the code from your computer", "Lanterna on the computer: Connectors → Lanterna app on the phone → Turn on.",
@@ -223,9 +225,33 @@ def card_facts(d: dict) -> dict:
     if isinstance(prev, str) and prev:
         out["preview"] = prev[:900]
         out["more"] = bool(d.get("cut")) or len(prev) > 900 or (d.get("cut") is None and int(d.get("chars") or 0) > len(prev))
+    elif isinstance(d.get("diff"), str) and d["diff"]:      # a change to code: the lines themselves (second audit A5)
+        out["facts"].append(f"+{int(d.get('add') or 0)} −{int(d.get('del') or 0)}")
+        out["preview"] = d["diff"][:900]
+        out["more"] = len(d["diff"]) > 900
     if d.get("why"):
-        out["why"] = [str(w) for w in d["why"]][:4]
+        out["why"] = [WHY.get(str(w), str(w)) for w in d["why"]][:4]
     return out
+
+
+# why a command asks every time (the same words as the computer's card)
+WHY = {"publish": "It sends code out of this computer (push, publishing, deploying).", "delete": "It deletes files.",
+       "outside": "It reaches outside the project's folder.",
+       "inline": "It runs code written right in the command, which can do anything."}
+
+
+def card_text(title: str, d: dict, tr) -> str:
+    """A card as plain text (Telegram): the title, then the facts, files, why and the text or change itself.
+    tr translates a sentence into the app's language."""
+    f = card_facts(d)
+    lines = ["❔ " + title, *f["facts"]]
+    if f.get("files"):
+        more = int(f.get("count") or 0) - len(f["files"])
+        lines.append(", ".join(f["files"]) + (" " + tr("And {n} more.", n=more) if more > 0 else ""))
+    lines += ["⚠ " + tr(w) for w in f.get("why", [])]
+    if f.get("preview"):
+        lines += ["", f["preview"] + ("\n…" if f.get("more") else "")]
+    return "\n".join(lines)[:3800]
 
 
 class _Bounded(ThreadingHTTPServer):
@@ -892,6 +918,7 @@ class PhoneApp:
         class H(BaseHTTPRequestHandler):
             server_version = "Lanterna"
             sys_version = ""
+            timeout = 30                        # a request that stalls after its headers doesn't hold a slot for ever
 
             def log_message(self, *a):
                 pass

@@ -820,10 +820,15 @@ async function run(cmd, a) {
       await show(t.id);
       await attach(t.id);
       acting = Date.now();
-      const r = await cdp(t.id, "Runtime.evaluate", { expression: String(a.code), awaitPromise: true, returnByValue: true, replMode: true, timeout: 15000, userGesture: true });
+      // pure: Chrome stops the script before it changes anything (a click, typing, fetch, storage, navigation);
+      // Lanterna then asks the user and runs it for real
+      const pure = !!a.pure;
+      const r = await cdp(t.id, "Runtime.evaluate", { expression: String(a.code), awaitPromise: true, returnByValue: true, replMode: true, timeout: 15000, userGesture: !pure, ...(pure ? { throwOnSideEffect: true } : {}) });
       if (r.exceptionDetails) {
         const d = r.exceptionDetails;
-        return { error: ((d.exception && d.exception.description) || d.text || "error").slice(0, 1500) };
+        const said = ((d.exception && d.exception.description) || d.text || "error");
+        if (pure && /side-effect/i.test(said)) return { side_effect: true };
+        return { error: said.slice(0, 1500) };
       }
       const v = r.result;
       let text;

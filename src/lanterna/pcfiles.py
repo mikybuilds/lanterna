@@ -186,16 +186,28 @@ def _trash_windows(paths: list[Path]) -> None:
     # without it Windows deletes for good, silently, what can't go to the Recycle Bin (too big for it, a drive
     # without one): with it Windows asks first, and "No" leaves the file where it was (audit A3)
     FOF_WANTNUKEWARNING = 0x4000
-    for p in paths:
+    for p in paths:                                     # every drive first: nothing moves if one can't (second audit)
         if not has_recycle_bin(p):
             raise WorkError(f"'{p.name}' is on a drive without a Recycle Bin (a USB stick or a network folder): "
                             "it would be deleted for good, so Lanterna leaves it. The user can delete it themselves.")
+    done: list[Path] = []
+    for p in paths:
         op = SHFILEOPSTRUCTW(None, FO_DELETE, str(p) + "\0", None,
                              FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING,
                              False, None, None)
         rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
         if rc or op.fAnyOperationsAborted or p.exists():
-            raise WorkError(f"Windows couldn't move '{p.name}' to the Recycle Bin (code {rc}).")
+            raise TrashStopped(f"Windows couldn't move '{p.name}' to the Recycle Bin (code {rc})"
+                               + (f"; {len(done)} other item(s) went there before it." if done else "."), done)
+        done.append(p)
+
+
+class TrashStopped(WorkError):
+    """The Recycle Bin took some of the items, then stopped: Undo still knows the ones it took."""
+
+    def __init__(self, text: str, done: list[Path]):
+        super().__init__(text)
+        self.done = done
 
 
 def has_recycle_bin(p: Path) -> bool:
@@ -1014,7 +1026,12 @@ class Places:
             ps = [self.path(place, r) for r in rels]
             missing = [r for r, p in zip(rels, ps) if not p.exists()]
             there = [p for p in ps if p.exists()]
-            self._trash(there)
+            try:
+                self._trash(there)
+            except TrashStopped as e:
+                if e.done:
+                    self.actions.note_undo({"type": "trash", "paths": [str(p) for p in e.done]})
+                raise
             self.actions.note_undo({"type": "trash", "paths": [str(p) for p in there]})
             return f"{len(ps) - len(missing)} moved to the Recycle Bin" + (f"; already gone: {', '.join(missing[:5])}" if missing else "")
         self.actions.propose("pc_trash", details, run)
