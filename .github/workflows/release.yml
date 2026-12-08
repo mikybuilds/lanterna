@@ -22,10 +22,7 @@ jobs:
           - { os: ubuntu-latest, python: "3.10", label: "Ubuntu · Python 3.10" }
           - { os: ubuntu-latest, python: "3.12", label: "Ubuntu · Python 3.12" }
           - { os: windows-latest, python: "3.10", label: "Windows · Python 3.10" }
-          # Lanterna isn't made for macOS yet: its tests run for information, and a failure there doesn't stop a version
-          - { os: macos-latest, python: "3.12", label: "macOS · Python 3.12", info: true }
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.info == true }}
     timeout-minutes: 30                 # a hanging test fails the run instead of holding it for hours
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +35,26 @@ jobs:
         if: always()
         with:
           name: junit-${{ matrix.os }}-${{ matrix.python }}
+          path: junit.xml
+          retention-days: 30
+
+  # Lanterna isn't made for macOS yet: its tests run for information only. The version doesn't wait for them (a Mac
+  # runner can stay queued for hours); their numbers go in the notes when they are done by then.
+  macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q --junitxml=junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-macos-latest-3.12
           path: junit.xml
           retention-days: 30
 
@@ -62,8 +79,7 @@ jobs:
 
   windows:
     needs: [tests, screens]
-    # macOS only informs: when its job is cancelled (a hang, a lost runner) the version is still built. The tests'
-    # numbers step below stops it if a required system (Ubuntu, Windows) failed or has no results.
+    # The tests' numbers step below stops it if a required system (Ubuntu, Windows) failed or has no results.
     if: ${{ !cancelled() && needs.screens.result == 'success' }}
     runs-on: windows-latest
     steps:

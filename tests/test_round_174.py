@@ -48,8 +48,10 @@ def test_macos_that_never_finished_says_so(tmp_path):
 
 def test_the_workflow_runs_macos_for_information():
     wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert '- { os: macos-latest, python: "3.12", label: "macOS · Python 3.12", info: true }' in wf
-    assert "continue-on-error: ${{ matrix.info == true }}" in wf
+    mac = wf[wf.index("\n  macos:"):wf.index("\n  screens:")]          # its own job: the version never waits for it
+    assert "runs-on: macos-latest" in mac and "continue-on-error: true" in mac and "name: junit-macos-latest-3.12" in mac
+    assert "macos" not in wf[wf.index("\n  tests:"):wf.index("\n  macos:")]
+    assert "needs: [tests, screens]" in wf
     assert '--info "macOS · Python 3.12=results/junit-macos-latest-3.12/junit.xml"' in wf
 
 

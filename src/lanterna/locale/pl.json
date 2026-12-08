@@ -2247,5 +2247,6 @@
  "Lanterna's chats file was damaged, so it started a new one. The old file is kept as {name} in its data folder. To get your chats back, restore a backup (Settings → Chats → Backups).": "Plik czatów Lanterny był uszkodzony, więc zaczęła nowy. Stary plik zostaje jako {name} w jej folderze danych. Aby odzyskać czaty, przywróć kopię zapasową (Ustawienia → Czaty → Kopie zapasowe).",
  "Sending files… {p}%": "Wysyłanie plików… {p}%",
  "Not sent.": "Nie wysłano.",
- "Also kept: one backup a month for the last {m} months.": "Zostaje też jedna kopia na miesiąc z ostatnich {m} miesięcy."
+ "Also kept: one backup a month for the last {m} months.": "Zostaje też jedna kopia na miesiąc z ostatnich {m} miesięcy.",
+ "The model stopped in the middle of the answer (its service was busy): another model writes it again": "Model zatrzymał się w połowie odpowiedzi (jego usługa była przeciążona): inny model pisze ją od nowa"
 }

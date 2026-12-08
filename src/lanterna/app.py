@@ -1577,7 +1577,8 @@ class Api:
         try:
             msgs = self.store.messages(tid)
             new_upto = min(total, len(msgs)) - KEEP_RECENT
-            text = summarize(router.quick, old, msgs[upto:new_upto]) if new_upto > upto else ""
+            notes = self.store.pins(tid).get("notes") or ""          # the state now: the summary agrees with it
+            text = summarize(router.quick, old, msgs[upto:new_upto], notes) if new_upto > upto else ""
             if text and self.store.summary(tid)[1] == upto:   # nobody else summarized it meanwhile
                 self.store.set_summary(tid, text, new_upto)
         except Exception as e:                              # noqa: BLE001  the chat goes on without it
@@ -2814,7 +2815,9 @@ class Api:
                     elif isinstance(p, Redo):               # it said it did something no tool did: it answers again
                         st.pieces = []
                         st.redo = True
-                        st.steps.note(t("The answer said «{said}», but nothing was done: Lanterna asked the model again",
+                        st.steps.note(t("The model stopped in the middle of the answer (its service was busy): another model writes it again", self.settings.lang)
+                                      if p.cut else
+                                      t("The answer said «{said}», but nothing was done: Lanterna asked the model again",
                                         self.settings.lang, said=p.said))
                     else:
                         st.pieces.append(p)

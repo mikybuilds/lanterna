@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 from typing import Iterator
 
 from . import AUTHOR, HOMEPAGE, i18n, mathtext, soul
-from .providers import ToolCalls
+from .providers import ProviderError, ToolCalls
 from .roles import DEPTHS
-from .router import Router, Switched, used_model
+from .router import AllFailed, Router, Switched, used_model
 from .tools import READ_ONLY_TOOLS
 
 MAX_HISTORY = 30          # messages kept in context (older ones are dropped, or summarized: see summarize)
@@ -126,8 +126,10 @@ class Questions:
 @dataclass
 class Redo:
     """Yielded when the reply said something was done (or waits on a card) that no tool did: the words written so far
-    are withdrawn and the model answers again (the UI clears them)."""
+    are withdrawn and the model answers again (the UI clears them). cut: the model broke off half-way (an overloaded
+    service), so another one writes the answer again from its start."""
     said: str = ""
+    cut: bool = False
 
 
 # ------------------------------------------------------------------ the mini-questionnaire before a big task
@@ -357,10 +359,10 @@ _CLAIM_DONE = re.compile(
     r"\bI(?:'ve| have) (just )?(moved|sorted|organi[sz]ed)" + _FILES + "|"
     r"\bho (installato|configurato|cambiato|spostato)|"
     # a diary, the chat's notes: written down only when chat_notes / pinned_file did it
-    r"(записав|записала|занотував|занотувала|зберіг|зберегла|додав|додала|вніс|внесла|оновив|оновила)\b[^.!?\n]{0,40}?"
-    r"(щоденник|нотатк|закріплен|журнал)|"
+    r"(записав|записала|занотував|занотувала|зберіг|зберегла|додав|додала|вніс|внесла|оновив|оновила|зафіксував|"
+    r"зафіксувала|запам['’ʼ]?ятав|запам['’ʼ]?ятала)\b[^.!?\n]{0,40}?(щоденник|нотатк|закріплен|журнал|пам['’ʼ]?ят)|"
     r"\bI(?:'ve| have) (just )?(saved|added|written|noted|logged|updated|put)\b[^.!?\n]{0,40}?"
-    r"(diary|journal|\blog\b|\bnotes\b|pinned)|"
+    r"(diary|journal|\blog\b|\bnotes\b|pinned|\bmemory\b)|"
     r"\bho (salvato|aggiunto|annotato|scritto|aggiornato)\b[^.!?\n]{0,40}?(diario|note|appunti)",
     re.I | re.M)
 # A reply that sends the user to a card ("press Confirm"): true only when a card is there.
@@ -410,9 +412,10 @@ def claims_change(text: str) -> bool:
 _MOVING = re.compile(r"переміщ|перемісти|перенес|перенош|переніс|сортув|відсорту|\bmov|\bsort|spost", re.I)
 _INSTALLING = re.compile(r"встанов|установ|instal", re.I)
 MOVE_TOOLS = frozenset(("pc_move", "pc_sort", "pc_trash", "folder_move", "drive_upload"))
-_PINNING = re.compile(r"щоденник|нотатк|закріплен|журнал|diary|journal|\blog\b|\bnotes\b|pinned|diario|appunti",
-                      re.I)
-PIN_TOOLS = frozenset(("chat_notes", "pinned_file"))      # what makes "I wrote it in your diary" true
+_PINNING = re.compile(r"щоденник|нотатк|закріплен|журнал|пам['’ʼ]?ят|diary|journal|\blog\b|\bnotes\b|pinned|"
+                      r"\bmemory\b|diario|appunti|memoria", re.I)
+# what makes "I wrote it in your diary" or "I saved it in our memory" true
+PIN_TOOLS = frozenset(("chat_notes", "pinned_file", "remember"))
 # "встановив" is also "set" (a reminder, a theme, a wallpaper): these make "I installed / set up …" true, and so does
 # a tool of a connected service (mcp_…); a new folder or a file doesn't
 SETUP_TOOLS = frozenset(("app_install", "app_update", "pc_theme", "pc_look_set", "pc_power_set", "pc_startup_switch",
@@ -693,8 +696,10 @@ SUMMARY_PROMPT = ("You keep notes on a long chat so it can go on without the old
                   "questions and what the user wants. Keep EVERY number and its date exactly: weights, sets, "
                   "prices, scores, versions, and where things stand in anything that goes in steps (week 3 day 2 of a "
                   "programme, chapter 5, stage 2 of a project), with the date of each message (the [Wed 02.12 18:40] "
-                  "tags). Newer facts replace older ones: say what is true now. Drop greetings and repeats. Write in "
-                  "the user's language, short points, at most 600 words. Reply with the summary only.")
+                  "tags). Newer facts replace older ones: say what is true now. A question that was answered later "
+                  "is not open any more: write its answer, never that someone still asks it. When the chat's pinned "
+                  "notes are given, they are true now: the summary must agree with them. Drop greetings and repeats. "
+                  "Write in the user's language, short points, at most 600 words. Reply with the summary only.")
 
 
 def summary_due(total: int, upto: int) -> bool:
@@ -702,9 +707,11 @@ def summary_due(total: int, upto: int) -> bool:
     return total - upto >= KEEP_RECENT + SUMMARY_EVERY
 
 
-def summarize(quick, old: str, msgs: list[dict]) -> str:
-    """The new summary: the old one plus these messages, written by a fast side model; "" if none answered."""
-    head = (f"Summary so far:\n{old[:8000]}\n\n" if old else "") + "Messages to add:\n"
+def summarize(quick, old: str, msgs: list[dict], notes: str = "") -> str:
+    """The new summary: the old one plus these messages, written by a fast side model; "" if none answered.
+    notes: the chat's pinned notes (the state now), so the summary never says something older than them."""
+    head = ((f"The chat's pinned notes (true now):\n{notes[:3000]}\n\n" if notes.strip() else "")
+            + (f"Summary so far:\n{old[:8000]}\n\n" if old else "") + "Messages to add:\n")
     room = max(4000, 24000 - len(head))                 # the old summary is never cut: the messages are shortened
     each = max(300, min(2000, room // max(1, len(msgs)) - 40))
     lines = [f"{time_tag(m.get('at'))}{m.get('role')}: {' '.join(str(m.get('content') or '').split())[:each]}"
@@ -744,8 +751,9 @@ def pins_note(pins: dict | None, provider: str | None = None) -> str:
         return ("\n\nPinned in this chat: nothing yet. When the chat has something that must last (a programme and "
                 "where the user is in it, goals, a project's state), save it with chat_notes.")
     left = PIN_BUDGET.get(provider or "", PIN_BUDGET_DEFAULT) - len(notes)
-    out = ["\n\nPinned in this chat (the user sees and edits it too; keep it up to date with chat_notes and "
-           "pinned_file):", "Notes:\n" + (notes or "(empty)")]
+    out = ["\n\nPinned in this chat: the state of things NOW, newer than any summary above (the user sees and edits "
+           "it too; keep it up to date with chat_notes and pinned_file). Use what is written here; never ask the user "
+           "for something it already says (which week or day it is, a goal, a number):", "Notes:\n" + (notes or "(empty)")]
     for i, f in enumerate(files):
         text = str(f.get("text") or "")
         when = datetime.datetime.fromtimestamp(f["at"]).strftime("%d.%m.%Y %H:%M") if f.get("at") else ""
@@ -1009,8 +1017,10 @@ class Conversation:
         return {"depth": self.depth} if self.depth in DEPTHS else {}
 
     def _summary_note(self) -> str:
-        return ("\n\nEarlier in this chat (a summary; those older messages are not shown to you, search_this_chat "
-                "finds their exact words):\n" + self.summary if self.summary else "")
+        return ("\n\nEarlier in this chat (a summary written some time ago; those older messages are not shown to "
+                "you, search_this_chat finds their exact words). Where it differs from the pinned notes below or from "
+                "newer messages, they are right, and a question in it may have been answered since:\n" + self.summary
+                if self.summary else "")
 
     def _context(self, text: str) -> str:
         """The new message and the last few turns: what decides which tool groups are offered."""
@@ -1145,6 +1155,7 @@ class Conversation:
     def _rounds(self, w: _Work) -> Iterator[str | Switched | ToolUse | Questions]:
         """The model's rounds: text, tool calls and their results, until it answers without calls or runs out of
         rounds (the last round forbids calls)."""
+        broke = ""                                  # words of a round whose model broke off (said again if all fail)
         while True:
             calls: ToolCalls | None = None
             round_text: list[str] = []
@@ -1155,18 +1166,32 @@ class Conversation:
             tools = w.schemas
             choice = ("none" if last else "required" if tools and w.rnd == 0 and not w.redo and must_use_tool(w.text)
                       else "auto")
-            for p in self.router.stream(w.msgs, need_vision=bool(w.images) or w.see, tools=tools, tool_choice=choice,
-                                        prefer_cloud=w.cloud_first, careful=w.careful, **self._depth()):
-                if isinstance(p, ToolCalls):
-                    calls = p
-                elif isinstance(p, str):
-                    if gap and p.strip() and not round_text and not p[:1].isspace():
-                        round_text.append("\n\n")
-                        yield "\n\n"
-                    round_text.append(p)
-                    yield p
-                else:
-                    yield p
+            try:
+                for p in self.router.stream(w.msgs, need_vision=bool(w.images) or w.see, tools=tools, tool_choice=choice,
+                                            prefer_cloud=w.cloud_first, careful=w.careful, **self._depth()):
+                    if isinstance(p, ToolCalls):
+                        calls = p
+                    elif isinstance(p, str):
+                        if gap and p.strip() and not round_text and not p[:1].isspace():
+                            round_text.append("\n\n")
+                            yield "\n\n"
+                        round_text.append(p)
+                        yield p
+                    else:
+                        yield p
+            except ProviderError as e:
+                written = "".join(round_text)
+                if not broke and e.kind in ("dropped", "timeout") and written.strip() and not isinstance(e, AllFailed):
+                    # the model broke off mid-answer (a busy service): once, another model writes this round again
+                    # from its start; the half sentence never stays as if it were the whole answer
+                    broke = written
+                    yield Redo(cut=True)
+                    if w.pieces:
+                        yield "".join(w.pieces)         # earlier rounds' words stay on screen
+                    continue
+                if broke and not written.strip():
+                    yield broke                         # no other model could: the first one's words come back
+                raise
             w.pieces += round_text
             if not calls or not calls.calls or last:
                 self.out_of_rounds = last           # it had to answer: no tool rounds were left

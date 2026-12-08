@@ -263,6 +263,19 @@ def _chunk_error(err) -> ProviderError:
     return ProviderError("dropped", msg or "the service sent an error in the middle of the answer", code)
 
 
+def _plain_error(lines: list[str]) -> ProviderError | None:
+    """Lines outside "data:" in a stream: Gemini's error after a 200 ([{"error": {"code": 503, ...}}]); None when
+    they hold no error (anything else a service adds is let be)."""
+    try:
+        body = json.loads("\n".join(lines))
+    except ValueError:
+        body = None
+    if isinstance(body, list) and body:
+        body = body[0]
+    err = body.get("error") if isinstance(body, dict) else None
+    return _chunk_error(err) if err else None
+
+
 # The «Thinking» button (1.1.11b11): what each service is told about how long to think, for "quick" and "deep".
 # Medium sends nothing: the service's own default. A model that refuses it is asked again without it, and isn't
 # told again (Client._no_depth). Gemini: a thinking budget (2.5) or level (3 and newer) inside its thinking_config,
@@ -469,6 +482,7 @@ class Client:
         # online services send the headers together with the first piece: a short wait for them, then the usual one
         first = {} if self.provider.local else {"timeout": httpx.Timeout(self._timeout, read=min(FIRST_WAIT * slow, self._timeout))}
         t0, heard, wrote, ended = time.monotonic(), False, False, ""   # heard: any word, thought or tool call
+        closed, other = False, []                       # [DONE] came; lines that weren't "data:" (an error)
         try:
             with self._http.stream("POST", "chat/completions", json=body, **first) as r:
                 limits = r.request.extensions.get("timeout")
@@ -489,9 +503,14 @@ class Client:
                         if took > LONGEST:
                             raise ProviderError("timeout", "The answer took too long")
                     if not line.startswith("data:"):
+                        # Gemini, overloaded half-way, sends its error as plain JSON lines ([{"error": {...}}]) and
+                        # closes the answer: kept, so it isn't taken for the end of a whole answer
+                        if line.strip() and not line.startswith((":", "event:", "id:", "retry:")):
+                            other.append(line)
                         continue
                     payload = line[5:].strip()
                     if payload == "[DONE]":
+                        closed = True
                         break
                     try:
                         chunk = json.loads(payload)
@@ -528,6 +547,11 @@ class Client:
                     if out:
                         wrote = wrote or bool(out.strip())
                         yield out
+                said = _plain_error(other) if other else None
+                if said:
+                    raise said
+                if other and not (closed or ended):   # odd lines and no end: the service let go half-way
+                    raise ProviderError("dropped", "The answer broke off: the service closed it before its end")
             outcome = "ok"
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:   # no way to reach the service at all
             outcome = "refused"

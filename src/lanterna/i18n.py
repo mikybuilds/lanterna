@@ -2701,3 +2701,8 @@ _T.update({
     "Sending files… {p}%": {"uk": "Надсилаю файли… {p}%", "it": "Invio dei file… {p}%"},
     "Not sent.": {"uk": "Не надіслано.", "it": "Non inviato."},
 })
+
+# 1.1.12b25 (round 189): an answer cut off half-way is written again by another model
+_T.update({
+    "The model stopped in the middle of the answer (its service was busy): another model writes it again": {"uk": "Модель зупинилась посеред відповіді (її сервіс був перевантажений): інша модель пише відповідь заново", "it": "Il modello si è fermato a metà risposta (il suo servizio era sovraccarico): un altro modello la riscrive"},
+})
