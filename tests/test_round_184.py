@@ -144,7 +144,7 @@ def test_a_too_long_request_is_not_a_day_of_rest():
     with pytest.raises(AllFailed):
         list(r.stream([{"role": "user", "content": "x"}]))
     left = r._until[("groq", "a")] - r._clock()
-    assert 0 < left <= 120
+    assert 0 < left <= 120.01       # Windows clocks can add a hair
 
 
 def test_tools_are_kept_when_the_400_was_about_something_else():
