@@ -244,7 +244,8 @@ class Phone:
             items = self.log()
             items.append({"at": time.time(), "kind": kind, "text": str(text or "")[:160]})
             try:
-                self._log_path().write_text(json.dumps(items[-LOG_MAX:], ensure_ascii=False), encoding="utf-8")
+                from . import atomic
+                atomic.write_text(self._log_path(), json.dumps(items[-LOG_MAX:], ensure_ascii=False))
             except OSError:
                 pass
 

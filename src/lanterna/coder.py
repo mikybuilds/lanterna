@@ -35,6 +35,8 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+from . import atomic
+
 MODES = ("ask", "semi", "full")
 READ_LINES = 400                    # lines of a file at once
 LINE_MAX = 2000                     # characters of one line shown
@@ -356,7 +358,7 @@ class Undo:
                 idx["files"][rel] = name
             else:
                 idx["files"][rel] = None                         # new: Undo removes it
-            (d / "index.json").write_text(json.dumps(idx, ensure_ascii=False), encoding="utf-8")
+            atomic.write_text(d / "index.json", json.dumps(idx, ensure_ascii=False))     # an Undo list cut in half is no Undo
             self._trim(tid)
 
     @staticmethod

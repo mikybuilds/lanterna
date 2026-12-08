@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import httpx
+import pytest
 
 from lanterna import gui, i18n, keys, piper_voices, speech
 from lanterna.store import Store
@@ -207,6 +208,7 @@ def test_voices_for_a_newer_piper_are_left_out():
     assert not [k for k in speech.CATALOG if k.startswith(("en_US-mike-", "it_IT-serena-"))]
 
 
+@pytest.mark.skipif(sys.platform not in speech.PIPER_FILES, reason="no Piper build for this system (macOS)")
 def test_the_terminal_lists_the_voices_and_takes_a_new_one(tmp_path, monkeypatch):
     import asyncio
 

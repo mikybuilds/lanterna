@@ -1,6 +1,7 @@
 """1.0: voice input. No real microphone, network or speech engine here."""
 import hashlib
 import io
+import sys
 import time
 import wave
 import zipfile
@@ -230,9 +231,13 @@ def test_terminal_settings_and_f2(tmp_path, monkeypatch):
                 if isinstance(app.screen, SettingsScreen) and app.screen.query("#voiceget") and "…" not in str(app.screen.query_one("#voiceget", Button).label):
                     break
             assert api.settings.voice == "local"
-            label = str(app.screen.query_one("#voiceget", Button).label)   # the engine size differs by system
-            assert label.startswith("Download (") and label.endswith(" MB)") and "…" not in label, label
-            assert "Nothing leaves your PC" in str(app.screen.query_one("#voiceinfo", Static).render())
+            if sys.platform not in voice.ENGINE_FILES:             # macOS: no ready engine, so no Download button
+                assert not app.screen.query_one("#voiceget", Button).display
+                assert "There is no ready speech engine" in str(app.screen.query_one("#voiceinfo", Static).render())
+            else:
+                label = str(app.screen.query_one("#voiceget", Button).label)   # the engine size differs by system
+                assert label.startswith("Download (") and label.endswith(" MB)") and "…" not in label, label
+                assert "Nothing leaves your PC" in str(app.screen.query_one("#voiceinfo", Static).render())
             app.screen.dismiss("")
             await pilot.pause(0.3)
             api.save_settings({"voice": "groq"})

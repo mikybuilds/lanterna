@@ -197,7 +197,8 @@ def save_cache(cands: list[Candidate], providers: list[str]) -> None:
     d = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "providers": sorted(providers),
          "candidates": [asdict(c) for c in cands],
          "missing": sorted(set(providers) - {c.provider for c in cands})}
-    _cache_file().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    from . import atomic
+    atomic.write_text(_cache_file(), json.dumps(d, ensure_ascii=False, indent=1))
 
 
 def configured_providers() -> list[str]:

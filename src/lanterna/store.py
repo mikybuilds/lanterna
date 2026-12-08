@@ -50,6 +50,7 @@ _ADDED = {"threads": ["uid TEXT", "title_at REAL NOT NULL DEFAULT 0", "summary T
           "facts": ["uid TEXT", "src TEXT NOT NULL DEFAULT ''"], "reminders": ["uid TEXT", "changed REAL NOT NULL DEFAULT 0",
                                                    "repeat TEXT NOT NULL DEFAULT ''"]}
 MAX_FACTS = 60
+TOMB_DAYS = 365          # how long a deletion is remembered for the sync (then a computer away longer can't undo it)
 # A chat's pinned part: notes the model keeps up to date and files (a gym diary, a project plan). The model sees them
 # with every message, so nothing in them is forgotten in a long chat.
 MAX_NOTES = 4000
@@ -700,7 +701,10 @@ class Store:
         n = 0
         with self._lock, self._db:
             db = self._db
-            gone = snap.get("deleted", {})
+            # a deletion is remembered for a year (every computer syncs it by then), so the list doesn't grow for ever
+            cutoff = time.time() - TOMB_DAYS * 86400
+            db.execute("DELETE FROM deleted WHERE at < ?", (cutoff,))
+            gone = {u: at for u, at in snap.get("deleted", {}).items() if (at or 0) >= cutoff}
             db.executemany("INSERT OR REPLACE INTO deleted(uid, at) VALUES (?,?)", list(gone.items()))
             gone = {r[0] for r in db.execute("SELECT uid FROM deleted")}     # deleted here or there: never brought back
             for table in ("threads", "messages", "facts", "reminders", "helpers"):

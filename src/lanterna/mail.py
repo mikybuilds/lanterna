@@ -374,8 +374,8 @@ class Connector:
             keys.set_key(VAULT, password)
         except Exception as e:                               # noqa: BLE001  no system vault
             return {"ok": False, "error": "vault", "message": str(e)[:200]}
-        f = _file()
-        f.write_text(json.dumps(conf, indent=2), encoding="utf-8")
+        from . import atomic
+        atomic.write_text(_file(), json.dumps(conf, indent=2))
         return {"ok": True, **self.status()}
 
     def disconnect(self) -> dict:

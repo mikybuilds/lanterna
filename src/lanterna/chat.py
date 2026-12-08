@@ -889,6 +889,40 @@ def join_answers(history: list[dict]) -> list[dict]:
     return out
 
 
+HISTORY_BUDGET = 60_000   # characters of the earlier messages; past it, files attached earlier are shortened first
+FILE_KEEP = 2_000         # what stays of such a file: its start, and a note that the rest was left out
+_FILE_IN = re.compile(r"\[File: ([^\]\n]+)\]\n```\n(.*?)\n```(?:\n\[…file cut, too long\])?", re.S)
+FILE_LEFT_OUT = ("[…the rest of this file, sent earlier in the chat ({n} characters), is left out so the chat fits; "
+                 "if you need it, ask the user to attach it again]")
+
+
+def fit_history(history: list[dict], budget: int = HISTORY_BUDGET, keep: int = 2) -> list[dict]:
+    """A long chat with files in it: each file's whole text went with every message, until the request was too big
+    for a model with a small limit and it was refused. Over the budget, the oldest files keep only their start; the
+    newest `keep` messages and every word the user and Lanterna wrote stay as they are."""
+    size = sum(len(m["content"]) for m in history if isinstance(m.get("content"), str))
+    if size <= budget:
+        return history
+    out = list(history)
+
+    def short(mm: re.Match) -> str:
+        body = mm.group(2)
+        if len(body) <= FILE_KEEP:
+            return mm.group(0)
+        return f"[File: {mm.group(1)}]\n```\n{body[:FILE_KEEP]}\n```\n" + FILE_LEFT_OUT.format(n=len(body))
+
+    for i, m in enumerate(out[:max(len(out) - keep, 0)]):
+        if size <= budget:
+            break
+        c = m.get("content")
+        if not isinstance(c, str) or "[File: " not in c:
+            continue
+        new = _FILE_IN.sub(short, c)
+        size -= len(c) - len(new)
+        out[i] = {**m, "content": new}
+    return out
+
+
 def _dated(m: dict) -> dict:
     """A saved message as the model gets it: the user's words with their time in front ([Wed 02.12 18:40]), so a
     long chat knows what happened when. The time itself is never sent as a field of its own."""
@@ -992,7 +1026,7 @@ class Conversation:
         if images and hint:                 # photo models listen to the user turn more than to the system prompt
             ask = f"{text}\n\n({hint})"
         # a card's note right before this message goes with it, as one user turn
-        return [self._system(text), *join_answers([*map(_dated, self.history[-MAX_HISTORY:]),
+        return [self._system(text), *join_answers([*map(_dated, fit_history(self.history[-MAX_HISTORY:])),
                                                    {"role": "user", "content": user_content(ask, images)}])]
 
     def _done_before(self) -> str:

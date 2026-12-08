@@ -30,7 +30,7 @@ from typing import Callable
 
 import httpx
 
-from . import HOMEPAGE, __version__
+from . import HOMEPAGE, __version__, atomic
 
 # The project page is <host>/<owner>/<repo>; its release list lives on api.<host>.
 _REPO = "/".join(HOMEPAGE.rstrip("/").split("/")[-2:])
@@ -471,7 +471,7 @@ def swap(app: Path, take: list[str], gone: list[str], files_list: bytes) -> None
     done: list[tuple[Path, Path | None, Path | None]] = []      # (place, where the old file went, where the new came from)
     journal = app / STAGE / JOURNAL                 # a power cut in the middle: the old files are not cleaned away
     journal.parent.mkdir(parents=True, exist_ok=True)
-    journal.write_text(json.dumps({"state": "swapping", "take": take, "gone": gone}), encoding="utf-8")
+    atomic.write_text(journal, json.dumps({"state": "swapping", "take": take, "gone": gone}))
     try:
         for rel in [*take, *gone, FILES_LIST]:
             dest = app / rel
@@ -490,7 +490,7 @@ def swap(app: Path, take: list[str], gone: list[str], files_list: bytes) -> None
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(src, dest)
                 done[-1] = (dest, bak, src)
-        journal.write_text(json.dumps({"state": "done"}), encoding="utf-8")
+        atomic.write_text(journal, json.dumps({"state": "done"}))
     except OSError as e:
         for dest, bak, src in reversed(done):
             try:
