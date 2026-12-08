@@ -497,7 +497,7 @@ class Play:
 
 
 # ---------------------------------------------------------------- the calls the window makes
-REAL = {"app_log", "state", "threads", "messages", "new_thread", "rename_thread", "pin_thread", "delete_thread", "search_chats",
+REAL = {"file_preview", "app_log", "state", "threads", "messages", "new_thread", "rename_thread", "pin_thread", "delete_thread", "search_chats",
         "facts", "add_fact", "delete_fact", "reminders", "cancel_reminder", "snooze_reminder", "alerts", "cards",
         "plan", "clear_plan", "chat_folder", "chat_role", "set_chat_role", "helpers", "save_helper", "delete_helper", "chat_depth", "set_chat_depth", "chat_code", "set_chat_code", "code_undo", "code_undo_files", "folders", "add_folder", "move_to_folder", "rename_folder", "delete_folder", "fold_folder", "auto_status", "auto_stop",
         "history_list", "history_clear", "limits", "limit_now", "task_list", "task_add", "task_delete", "task_pause",

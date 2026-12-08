@@ -8,7 +8,6 @@ Every upload and every new folder is a proposed change: the user confirms it on 
 """
 from __future__ import annotations
 
-import json
 import threading
 from pathlib import Path
 
@@ -63,14 +62,8 @@ class Files(sync.Drive):
         meta = {"name": name, "parents": [pid]}
         if convert_to:
             meta["mimeType"] = convert_to
-        start = self._call("POST", f"{UPLOAD}/files", params={"uploadType": "resumable", "fields": "id,name,webViewLink"},
-                           content=json.dumps(meta).encode(),
-                           headers={"Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime})
-        loc = start.headers.get("location", "")
-        if not loc.startswith(UPLOAD + "/files"):
-            raise SyncError("other", "Google Drive did not accept the upload")
-        r = self._call("PUT", loc, content=data, headers={"Content-Type": mime})
-        return r.json()
+        loc = self._session("POST", f"{UPLOAD}/files", meta, mime, fields="id,name,webViewLink")
+        return self.put_parts(loc, data, mime).json()          # in parts: a broken connection carries on
 
 
 class Connector:

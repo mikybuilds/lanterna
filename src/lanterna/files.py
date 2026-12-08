@@ -287,6 +287,19 @@ def doc_text(name: str, data: bytes) -> str:
     raise FileError(f"{name}: this file type is not supported yet")
 
 
+PREVIEW_LIMIT = 60_000               # characters of a document shown in the look before sending
+
+
+def doc_preview(name: str, data: bytes) -> dict:
+    """What the model reads of an office file, a PDF or an e-book: shown before the file is sent."""
+    if len(data) > MAX_BYTES:
+        raise FileError(f"{name} is bigger than 20 MB")
+    text = doc_text(name, data)
+    if not text.strip() and (Path(name).suffix.lower() == ".pdf" or data[:5] == b"%PDF-"):
+        return {"ok": True, "scan": True, "chars": 0}
+    return {"ok": True, "text": text[:PREVIEW_LIMIT], "chars": len(text), "cut": len(text) > PREVIEW_LIMIT}
+
+
 def is_audio(name: str) -> bool:
     return Path(name).suffix.lower() in AUDIO_EXT
 

@@ -105,7 +105,8 @@ STRINGS = ["Reconnecting…", "Connection lost. The answer goes on on the comput
            "It's too long: up to {n} characters.", "A file with this name is already here.",
            "Only text files, documents and PDFs can be kept here.", "There can be up to {n} files here.",
            # 1.1.12b23: files going out from the phone
-           "Sending files… {p}%", "Not sent."]
+           "Sending files… {p}%", "Not sent.",
+           "Look at it before sending", "changed", "There is no preview for this kind of file."]
 
 
 def _alphabet_code(n: int = CODE_LEN) -> str:

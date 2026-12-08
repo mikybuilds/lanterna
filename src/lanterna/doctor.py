@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 
 from . import __version__
@@ -153,6 +154,31 @@ def run(api, network: bool = True) -> list[Check]:
                          {"gb": _gb(free)}))
     except OSError as e:
         out.append(Check("Data folder", "fail", "Can't write: {error}", {"error": e.__class__.__name__}))
+
+    # the chats file: SQLite's own look at it (a power cut or a bad disk can damage it without a word)
+    store = getattr(api, "store", None)
+    if store is not None and hasattr(store, "quick_check"):
+        try:
+            said = store.quick_check()
+            out.append(Check("Chats file", "ok", "Whole.") if said == "ok" else
+                       Check("Chats file", "fail", "Damaged ({error}). Make a backup now, then report a bug.", {"error": said[:80]}))
+        except Exception as e:                   # noqa: BLE001  a check must never stop the others
+            out.append(Check("Chats file", "fail", "Can't be read: {error}", {"error": e.__class__.__name__}))
+
+    # weekly backups: on, and the last one not too old
+    from . import backup
+    try:
+        on = backup.stored() is not None
+    except Exception:                            # noqa: BLE001  no key vault: said by its own check
+        on = False
+    if not on:
+        out.append(Check("Backups", "info", "Weekly backups are off (Settings → Chats → Backups)."))
+    else:
+        days = int((time.time() - float(s.backup_last or 0)) // 86400)
+        if s.backup_last and days <= 10:
+            out.append(Check("Backups", "ok", "The last backup is {n} days old.", {"n": days}))
+        else:
+            out.append(Check("Backups", "warn", "No backup for more than 10 days: check the backups folder in Settings → Chats → Backups."))
 
     # terminal (Linux terminal app)
     if sys.platform.startswith("linux") and sys.stdout.isatty():

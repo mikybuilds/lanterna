@@ -588,6 +588,25 @@ const STR = {
   "Downloading the changed files… {done} of {total} MB": { uk: "Завантажую змінені файли… {done} з {total} МБ", it: "Scarico i file cambiati… {done} di {total} MB" },
   "Saved as your helper «{name}» and picked for this chat.": { uk: "Збережено як твого помічника «{name}» і вибрано для цього чату.", it: "Salvato come tuo assistente «{name}» e scelto per questa chat." },
   "Your helper «{name}» is changed and picked for this chat.": { uk: "Твого помічника «{name}» змінено, і він вибраний для цього чату.", it: "Il tuo assistente «{name}» è cambiato ed è scelto per questa chat." },
+  "Look at it before sending": { uk: "Переглянути перед надсиланням", it: "Guardalo prima di inviare" },
+  "changed": { uk: "змінено", it: "modificato" },
+  "A photo goes to the model made smaller, 1024 pixels on its long side.": { uk: "Фото йде до моделі зменшеним: 1024 пікселі по довшій стороні.", it: "La foto va al modello rimpicciolita: 1024 pixel sul lato lungo." },
+  "Lanterna turns the sound into text first, and the model reads that text.": { uk: "Спершу Lanterna перетворює звук на текст, і модель читає цей текст.", it: "Lanterna trasforma prima il suono in testo, e il modello legge quel testo." },
+  "Back to the original": { uk: "Повернути як було", it: "Torna all'originale" },
+  "This is the text the model reads from this file.": { uk: "Це текст, який модель прочитає з цього файлу.", it: "Questo è il testo che il modello legge da questo file." },
+  "Reading…": { uk: "Читаю…", it: "Leggo…" },
+  "There is no preview for this kind of file.": { uk: "Для такого файлу перегляду немає.", it: "Per questo tipo di file non c'è anteprima." },
+  "Remove from the message": { uk: "Прибрати з повідомлення", it: "Togli dal messaggio" },
+  "Too long to change here: the start is shown.": { uk: "Задовгий, щоб змінювати тут: показано початок.", it: "Troppo lungo per modificarlo qui: ne vedi l'inizio." },
+  "Lines: {n}": { uk: "Рядків: {n}", it: "Righe: {n}" },
+  "Characters: {n}": { uk: "Символів: {n}", it: "Caratteri: {n}" },
+  "This file can't be read.": { uk: "Цей файл не вдається прочитати.", it: "Questo file non si riesce a leggere." },
+  "This PDF has no text (it is a scan): its first pages go to the model as pictures.": { uk: "У цьому PDF немає тексту (це скан): його перші сторінки підуть до моделі як картинки.", it: "Questo PDF non ha testo (è una scansione): le prime pagine vanno al modello come immagini." },
+  "the whole file goes": { uk: "піде весь файл", it: "va tutto il file" },
+  "only the parts that fit your question go": { uk: "підуть лише частини, що стосуються питання", it: "vanno solo le parti che servono alla domanda" },
+  "This backup also has your settings: language, models, voice, how much Lanterna asks first and the rest.": { uk: "У цій копії є й твої налаштування: мова, моделі, голос, як часто Lanterna питає дозволу та інше.", it: "Questo backup ha anche le tue impostazioni: lingua, modelli, voce, quanto Lanterna chiede prima e il resto." },
+  "Bring back the settings": { uk: "Повернути налаштування", it: "Ripristina le impostazioni" },
+  "And {n} more.": { uk: "І ще {n}.", it: "E altri {n}." },
 };
 let LANG = "en";
 let S = null;          // backend state (declared before t(), which reads its strings)
@@ -874,11 +893,117 @@ function paintFiles() {
   box.hidden = !pending.length;
   // a long document sends only the parts that fit the question; "Whole file" sends all of it (up to 100 000 characters)
   const longDoc = f => !/\.(png|jpe?g|webp|gif|bmp|mp3|wav|m4a|ogg|oga|opus|flac|webm|aac)$/i.test(f.name) && (f.size || 0) > 12000;
-  box.innerHTML = pending.map((f, i) => `<span class="file">${icon("clip")}<span>${esc(f.name)}</span>${longDoc(f)
+  // a photo shows itself; any file opens in a look (and a text file in a small editor) by a click on its name
+  box.innerHTML = pending.map((f, i) => `<span class="file${IMG_RE.test(f.name) ? " pic" : ""}"><button class="file-open" data-o="${i}" title="${esc(t("Look at it before sending"))}">${IMG_RE.test(f.name)
+    ? `<img class="file-thumb" alt="" src="${dataUrl(f)}">` : icon(fileIcon(f.name))}<span>${esc(f.name)}</span><small>${esc(fileSize(f.size))}</small>${f.orig ? `<em>${esc(t("changed"))}</em>` : ""}</button>${longDoc(f)
     ? `<button class="whole${f.whole ? " on" : ""}" data-w="${i}" title="${esc(t("Long files: only the parts that fit your question go to the model. Press to send the whole file."))}">${esc(t("Whole file"))}</button>` : ""}<button data-i="${i}" title="${t("Remove")}">${icon("x")}</button></span>`).join("");
   box.querySelectorAll("[data-i]").forEach(b => b.onclick = () => { pending.splice(+b.dataset.i, 1); paintFiles(); });
   box.querySelectorAll("[data-w]").forEach(b => b.onclick = () => { const f = pending[+b.dataset.w]; f.whole = !f.whole; paintFiles(); });
+  box.querySelectorAll("[data-o]").forEach(b => b.onclick = () => previewFile(pending[+b.dataset.o]));
   $("#input").oninput();
+}
+
+// ---- a look at a file before it goes: a photo, a sound, a text file to change, or the text the model reads
+const IMG_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+const AUD_RE = /\.(mp3|wav|m4a|ogg|oga|opus|flac|webm|aac|mpga|mpeg)$/i;
+const DOC_RE = /\.(pdf|docx|xlsx|xlsm|pptx|odt|ods|odp|epub)$/i;
+const TXT_RE = /\.(txt|md|csv|tsv|json|xml|html?|py|js|ts|java|c|cpp|h|cs|go|rs|rb|php|sh|ps1|bat|ya?ml|toml|ini|cfg|log|sql|css|tex|srt)$/i;
+const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", bmp: "image/bmp",
+  mp3: "audio/mpeg", mpga: "audio/mpeg", mpeg: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg",
+  oga: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", webm: "audio/webm" };
+const EDIT_MAX = 300000;                     // characters a text file may have to be changed here
+const extOf = n => ((/\.([^./\\]+)$/.exec(String(n)) || ["", ""])[1]).toLowerCase();
+const dataUrl = f => `data:${MIME[extOf(f.name)] || "application/octet-stream"};base64,${f.data}`;
+function b64Bytes(b64) { const s = atob(b64 || ""); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function bytesB64(u) { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+function looksText(u) {                       // no NUL byte in its start: a text file without a known ending
+  for (let i = 0; i < Math.min(u.length, 4096); i++) if (u[i] === 0) return false;
+  return true;
+}
+function bytesText(u) {                       // UTF-8, or the Windows Cyrillic page an older text file may use
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(u); }
+  catch (e) { return new TextDecoder("windows-1251").decode(u); }
+}
+function fileKind(f) {
+  if (IMG_RE.test(f.name)) return "image";
+  if (AUD_RE.test(f.name)) return "audio";
+  if (DOC_RE.test(f.name)) return "doc";
+  if (TXT_RE.test(f.name)) return "text";
+  return f.size <= 4 * 1024 * 1024 && looksText(b64Bytes(f.data)) ? "text" : "none";
+}
+
+async function previewFile(f) {
+  if (!f) return;
+  const kind = fileKind(f), facts = [fileSize(f.size)];
+  let body = "";
+  if (kind === "image") body = `<div class="pv-img"><img alt="${esc(f.name)}" src="${dataUrl(f)}"></div>
+    <p class="muted pv-note" hidden>${esc(t("A photo goes to the model made smaller, 1024 pixels on its long side."))}</p>`;
+  else if (kind === "audio") body = `<audio class="pv-audio" controls src="${dataUrl(f)}"></audio>
+    <p class="muted pv-note">${esc(t("Lanterna turns the sound into text first, and the model reads that text."))}</p>`;
+  else if (kind === "text") body = `<textarea class="field pv-text" id="pv-text" spellcheck="false" aria-label="${esc(f.name)}"></textarea>
+    <div class="dlg-btns"><small class="pv-count" id="pv-count" role="status"></small>
+      <button class="btn ghost small" id="pv-orig" hidden>${esc(t("Back to the original"))}</button>
+      <button class="btn ghost small" id="pv-no">${esc(t("Cancel"))}</button>
+      <button class="btn primary small" id="pv-save" disabled>${esc(t("Save"))}</button></div>`;
+  else if (kind === "doc") body = `<p class="muted pv-note">${esc(t("This is the text the model reads from this file."))}</p>
+    <pre class="pv-doc" id="pv-doc" tabindex="0">${esc(t("Reading…"))}</pre>`;
+  else body = `<p class="muted pv-note">${esc(t("There is no preview for this kind of file."))}</p>`;
+  const v = dialog(f.name, `<section class="pv pv-${kind}"><p class="pv-facts" id="pv-facts"></p>${body}
+    <div class="dlg-btns pv-out"><button class="btn ghost small danger" id="pv-drop">${icon("x")} ${esc(t("Remove from the message"))}</button></div></section>`);
+  v.querySelector(".dialog").classList.add("pv-dialog");
+  const showFacts = () => { $("#pv-facts", v).textContent = facts.filter(Boolean).join(" · "); };
+  showFacts();
+  const close = () => v.querySelector("header button").click();
+  $("#pv-drop", v).onclick = () => { const i = pending.indexOf(f); if (i >= 0) pending.splice(i, 1); paintFiles(); close(); };
+  if (kind === "image") {
+    const img = $(".pv-img img", v);
+    img.onload = () => {
+      facts.push(`${img.naturalWidth} × ${img.naturalHeight}`); showFacts();
+      $(".pv-note", v).hidden = Math.max(img.naturalWidth, img.naturalHeight) <= 1024;
+    };
+  } else if (kind === "text") {
+    const box = $("#pv-text", v), save = $("#pv-save", v), orig = $("#pv-orig", v);
+    $("#pv-count", v).after($("#pv-drop", v));            // one row of buttons under the editor
+    $(".pv-out", v).remove();
+    const start = bytesText(b64Bytes(f.data));
+    const big = start.length > EDIT_MAX;
+    box.value = big ? start.slice(0, EDIT_MAX) : start;
+    box.readOnly = big;
+    const count = () => {
+      const lines = box.value ? box.value.split("\n").length : 0;
+      $("#pv-count", v).textContent = big ? t("Too long to change here: the start is shown.")
+        : t("Lines: {n}", { n: lines }) + " · " + t("Characters: {n}", { n: box.value.length });
+      save.disabled = big || box.value === start;
+    };
+    box.oninput = count;
+    count();
+    orig.hidden = !f.orig;
+    orig.onclick = () => { f.data = f.orig.data; f.size = f.orig.size; delete f.orig; paintFiles(); close(); };
+    const keep = () => {
+      if (save.disabled) return;
+      const u = new TextEncoder().encode(box.value);
+      if (!f.orig) f.orig = { data: f.data, size: f.size };
+      f.data = bytesB64(u); f.size = u.length;
+      paintFiles(); close(); toast(t("Saved"));
+    };
+    save.onclick = keep;
+    $("#pv-no", v).onclick = close;
+    box.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); keep(); } };
+    box.focus();
+    box.setSelectionRange(0, 0);
+    box.scrollTop = 0;
+  } else if (kind === "doc") {
+    let r;
+    try { r = await api.file_preview(f.name, f.data); } catch (e) { r = { ok: false }; }
+    const pre = $("#pv-doc", v);
+    if (!pre) return;
+    if (!r || !r.ok) { pre.textContent = t("This file can't be read."); return; }
+    if (r.scan) { pre.textContent = t("This PDF has no text (it is a scan): its first pages go to the model as pictures."); return; }
+    pre.textContent = r.text + (r.cut ? "\n…" : "");
+    facts.push(t("Characters: {n}", { n: r.chars }));
+    if (r.chars > 12000) facts.push(f.whole ? t("the whole file goes") : t("only the parts that fit your question go"));
+    showFacts();
+  }
 }
 
 function backIn(s) {                       // "about 3 h 20 min" / "about 15 min"
@@ -959,9 +1084,20 @@ async function boot() {
   if (view === "update") { renderMain(); return api.check_update().then(u => u.newer && showUpdate(u)); }
   if (S.settings.onboarded && (S.providers.some(p => p.has_key) || S.settings.mode === "local")) {
     if (!S.settings.sync_asked && (await api.sync_status()).phase === "off") return renderOnboard("G");
-    renderMain(); checkUpdateOnStart();
+    renderMain(); checkUpdateOnStart(); setTimeout(checkOnStart, 2500);
   }
   else renderOnboard(S.settings.onboarded ? 3 : 0);
+}
+
+// the quick checks when Lanterna starts: a word only when something is broken (the chats file, the data folder, the
+// key vault, backups that stopped), with «Check Lanterna» to see all of it
+async function checkOnStart() {
+  let r;
+  try { r = await api.startup_check(); } catch (e) { return; }
+  const bad = (r && r.problems) || [];
+  if (!bad.length) return;
+  const first = bad[0], more = bad.length > 1 ? " " + t("And {n} more.", { n: bad.length - 1 }) : "";
+  toast(`${first.title}: ${first.detail}${more}`, true, { label: t("Check Lanterna"), run: async () => openDoctor() }, "warn");
 }
 
 document.addEventListener("click", e => {
@@ -2519,14 +2655,14 @@ function helperStart(x) {
 }
 
 const FILE_LINE = /^(📎|🖼) (.+)$/u;
-function addUser(text) {
+function addUser(text, pics = null) {        // pics: {name: data URL} of photos just sent, shown small
   const e = $(".empty"); if (e) e.remove();
   const el = h(`<div class="msg user"></div>`);
   const files = [];
   text = String(text || "").split("\n").filter(l => { const f = FILE_LINE.exec(l); if (f) files.push(f); return !f; }).join("\n").trim();
   if (LIST_LINE.test(text)) { el.classList.add("rich"); el.innerHTML = md(text, true); } else el.textContent = text;
   if (files.length) el.append(h(`<div class="msg-files${text ? "" : " only"}">${files.map(f =>
-    `<span class="mf">${icon(f[1] === "📎" ? "file" : "photo")}<span>${esc(f[2])}</span></span>`).join("")}</div>`));
+    `<span class="mf${pics && pics[f[2]] ? " pic" : ""}">${pics && pics[f[2]] ? `<img class="mf-thumb" alt="" src="${pics[f[2]]}">` : icon(f[1] === "📎" ? "file" : "photo")}<span>${esc(f[2])}</span></span>`).join("")}</div>`));
   el.prepend(h(`<span class="sr-only">${esc(t("You"))}: </span>`));
   $("#msgs").append(el); return el;
 }
@@ -2799,7 +2935,8 @@ async function send(retryText) {
   if (!retry) {
     pending = []; inp.value = ""; paintFiles();
     const names = files.map(f => (/[.](png|jpe?g|webp|gif|bmp)$/i.test(f.name) ? "🖼 " : "📎 ") + f.name);
-    addUser([text, ...names].filter(Boolean).join(String.fromCharCode(10, 10)));
+    addUser([text, ...names].filter(Boolean).join(String.fromCharCode(10, 10)),
+      Object.fromEntries(files.filter(f => IMG_RE.test(f.name) && f.data).map(f => [f.name, dataUrl(f)])));
   }
   const bot = addBot(null, "", null, second);
   announce(t("Thinking…"));
@@ -4690,6 +4827,9 @@ async function paintBackup(box) {
     const n = r.chats + r.messages + r.facts + r.reminders + r.tasks + (r.helpers || 0);
     toast(n ? restoredText(r) : t("Nothing to restore: everything in this backup is already here."), true);
     refreshThreads();
+    // the backup's settings differ from these: they come back only when you say so (the window opens again in them)
+    if (r.settings) toast(t("This backup also has your settings: language, models, voice, how much Lanterna asks first and the rest."), true,
+      { label: t("Bring back the settings"), run: async () => { const s = await api.backup_restore_settings(); if (s && s.ok) location.reload(); } }, "gear");
   };
   box.querySelector("#bk-restore").onclick = () => file.click();
   file.onchange = () => {

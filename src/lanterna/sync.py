@@ -25,6 +25,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -45,6 +46,9 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 DRIVE = "https://www.googleapis.com/drive/v3"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3"
+RESUMABLE_FROM = 5 * 1024 * 1024      # a bigger file goes in parts and carries on after a broken connection
+CHUNK = 8 * 1024 * 1024               # one part (Google asks for a multiple of 256 KB)
+RESUME_WAITS = (1, 4, 10)             # seconds before asking Google how much got there, after a break
 FILE_NAME = "lanterna-sync.bin"
 KEY_FILE = "lanterna-sync-key.json"              # only without a password: the copy's key, next to it
 VAULT_TOKEN, VAULT_KEY, VAULT_ACCOUNT = "google-sync-token", "google-sync-key", "google-sync-account"
@@ -293,7 +297,52 @@ class Drive:
     def download(self, fid: str) -> bytes:
         return self._call("GET", f"{DRIVE}/files/{fid}", params={"alt": "media"}).content
 
+    def put_parts(self, loc: str, blob: bytes, mime: str = "application/octet-stream", sleep=time.sleep) -> httpx.Response:
+        """Sends a file to a resumable upload session part by part. When the connection breaks (or Google has a
+        moment of trouble), it waits, asks Google how much got there and goes on from that byte, a few times."""
+        total, at, tries, ask = len(blob), 0, 0, False
+        if not total:
+            return self._call("PUT", loc, content=b"", headers={"Content-Type": mime})
+        while True:
+            try:
+                if ask:
+                    r = self._call("PUT", loc, content=b"", headers={"Content-Range": f"bytes */{total}"})
+                else:
+                    end = min(at + CHUNK, total) - 1
+                    r = self._call("PUT", loc, content=blob[at:end + 1],
+                                   headers={"Content-Type": mime, "Content-Range": f"bytes {at}-{end}/{total}"})
+            except SyncError as e:
+                passing = e.kind == "network" or (e.kind == "other" and re.match(r"Google Drive: 5\d\d", str(e)))
+                if not passing or tries >= len(RESUME_WAITS):
+                    raise
+                sleep(RESUME_WAITS[tries])
+                tries, ask = tries + 1, True
+                continue
+            ask = False
+            if r.status_code != 308:                       # 200 / 201: all of it is there
+                return r
+            got = re.match(r"bytes=0-(\d+)", r.headers.get("range", ""))
+            at = int(got.group(1)) + 1 if got else 0
+
+    def _session(self, method: str, url: str, meta: dict, mime: str, fields: str = "id") -> str:
+        """A resumable upload session's address."""
+        r = self._call(method, url, params={"uploadType": "resumable", "fields": fields},
+                       content=json.dumps(meta).encode(),
+                       headers={"Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime})
+        loc = r.headers.get("location", "")
+        if not loc.startswith(UPLOAD + "/files"):
+            raise SyncError("other", "Google Drive did not accept the upload")
+        return loc
+
     def upload(self, blob: bytes, fid: str = "", name: str = FILE_NAME) -> str:
+        if len(blob) > RESUMABLE_FROM:                     # a big sync file: in parts, so a break doesn't start it over
+            mime = "application/octet-stream"
+            if fid:
+                self.put_parts(self._session("PATCH", f"{UPLOAD}/files/{fid}", {}, mime), blob, mime)
+                return fid
+            r = self.put_parts(self._session("POST", f"{UPLOAD}/files", {"name": name, "parents": ["appDataFolder"]}, mime),
+                               blob, mime)
+            return r.json()["id"]
         if fid:
             self._call("PATCH", f"{UPLOAD}/files/{fid}", params={"uploadType": "media"}, content=blob,
                        headers={"Content-Type": "application/octet-stream"})

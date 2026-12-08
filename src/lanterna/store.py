@@ -248,6 +248,12 @@ class Store:
             except Exception:                 # noqa: BLE001
                 pass
 
+    def quick_check(self) -> str:
+        """SQLite's own look at the chats file: "ok", or the first damage it found."""
+        with self._lock:
+            row = self._db.execute("PRAGMA quick_check(1)").fetchone()
+        return str(row[0]) if row else "ok"
+
     def _q(self, sql: str, args: tuple = ()) -> list[dict]:
         with self._lock, self._db:
             if not sql.lstrip().upper().startswith("SELECT"):

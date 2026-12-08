@@ -1157,6 +1157,26 @@ class Api:
         worst = "fail" if any(c.status == "fail" for c in checks) else "warn" if any(c.status == "warn" for c in checks) else "ok"
         return {"checks": rows, "worst": worst, "text": "\n".join(doctor.summary(checks))}
 
+    # the checks at start that need saying: only what is broken (a fail) or about to be (some warnings), once a run
+    _START_WARN = ("Data folder", "Chats file", "Backups", "Key vault")
+
+    def startup_check(self) -> dict:
+        """The quick checks (no network) when the window opens; only the problems, and only the first time."""
+        from . import doctor
+        if getattr(self, "_start_checked", False) or not self.settings.onboarded:
+            return {"problems": []}
+        self._start_checked = True
+        try:
+            checks = doctor.run(self, network=False)
+        except Exception as e:                       # noqa: BLE001  a check must never stop Lanterna
+            from . import errlog
+            errlog.error("startup check", e)
+            return {"problems": []}
+        lang = self.settings.lang
+        bad = [c for c in checks if c.status == "fail" or (c.status == "warn" and c.title in self._START_WARN)]
+        return {"problems": [{"title": t(c.title, lang), "status": c.status,
+                              "detail": t(c.detail, lang, **c.vars) if c.detail else ""} for c in bad]}
+
     def app_log(self) -> dict:
         """Lanterna's own log of what went wrong (on this computer only): a short report to copy, and how many errors
         the last day had."""
@@ -2521,7 +2541,7 @@ class Api:
     def backup_now(self) -> dict:
         from . import backup
         try:
-            p = backup.write(self.store, self._backup_folder())
+            p = backup.write(self.store, self._backup_folder(), settings=self.settings)
         except backup.BackupError as e:
             return {"ok": False, "error": e.kind}
         except OSError as e:
@@ -2568,7 +2588,7 @@ class Api:
 
     def backup_restore(self, name: str, data: str, password: str = "") -> dict:
         """Brings back chats, memory, reminders and regular tasks from a backup file (encrypted, or an older plain
-        JSON one). Nothing here is removed or changed."""
+        JSON one). Nothing here is removed or changed; the backup's settings are only offered ("settings": True)."""
         import base64
         import binascii
 
@@ -2584,7 +2604,24 @@ class Api:
         except backup.BackupError as e:
             return {"ok": False, "error": e.kind, "sealed": backup.is_sealed(blob)}
         counts = self.store.restore(snap.get("data") or {})
-        return {"ok": True, "saved": snap.get("saved", ""), **counts}
+        # the backup's settings never take the place of these by themselves: the window offers them
+        self._backup_settings = backup.changed_settings(self.settings, snap.get("settings"))
+        return {"ok": True, "saved": snap.get("saved", ""), "settings": bool(self._backup_settings), **counts}
+
+    def backup_restore_settings(self) -> dict:
+        """«Bring them back»: the settings of the backup just restored take the place of these. They go through
+        the same checks as the ones changed in Settings; lists and the models picked are only checked for kind."""
+        patch = dict(getattr(self, "_backup_settings", None) or {})
+        self._backup_settings = {}
+        if not patch:
+            return {"ok": False, "error": "none"}
+        for k in ("models", "local_models", "tts_voices", "browser_never", "shortcuts"):
+            if k in patch:
+                setattr(self.settings, k, patch.pop(k))
+                if k in ("models", "local_models"):
+                    self._router = None
+        self.save_settings(patch)
+        return {"ok": True}
 
     def show_saved(self, path: str) -> bool:
         """Opens the folder of a file Lanterna has just saved (only those: the window can't open any path)."""
@@ -2655,6 +2692,15 @@ class Api:
             return {"ok": True, "stream": sid}
         threading.Thread(target=self._run, args=(sid, tid, full, history, prep.images, audio), daemon=True).start()
         return {"ok": True, "stream": sid}
+
+    def file_preview(self, name: str, data: str) -> dict:
+        """The text the model will read from an attached PDF or office file, for a look before it is sent."""
+        from .files import doc_preview, read_upload
+        try:
+            n, raw = read_upload({"name": name, "data": data})
+            return doc_preview(n, raw)
+        except FileError as e:
+            return {"ok": False, "message": str(e)}
 
     def second_opinion(self, tid: int) -> dict:
         """The last question again, to another model (another service first), shown under the first answer.

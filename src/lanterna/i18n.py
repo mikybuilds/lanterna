@@ -2706,3 +2706,21 @@ _T.update({
 _T.update({
     "The model stopped in the middle of the answer (its service was busy): another model writes it again": {"uk": "Модель зупинилась посеред відповіді (її сервіс був перевантажений): інша модель пише відповідь заново", "it": "Il modello si è fermato a metà risposta (il suo servizio era sovraccarico): un altro modello la riscrive"},
 })
+
+# 1.1.12b27 (round 190): a look at a file before it is sent (the phone app's words; the window has its own)
+_T.update({
+    "Look at it before sending": {"uk": "Переглянути перед надсиланням", "it": "Guardalo prima di inviare"},
+    "changed": {"uk": "змінено", "it": "modificato"},
+    "There is no preview for this kind of file.": {"uk": "Для такого файлу перегляду немає.", "it": "Per questo tipo di file non c'è anteprima."},
+})
+
+# 1.1.12b27 (round 190): the chats file and backups in Check Lanterna
+_T.update({
+    "Chats file": {"uk": "Файл розмов", "it": "File delle chat"},
+    "Whole.": {"uk": "Цілий.", "it": "Integro."},
+    "Damaged ({error}). Make a backup now, then report a bug.": {"uk": "Пошкоджений ({error}). Зроби резервну копію зараз, а тоді повідом про помилку.", "it": "Danneggiato ({error}). Fai subito un backup, poi segnala il problema."},
+    "Can't be read: {error}": {"uk": "Не читається: {error}", "it": "Non si legge: {error}"},
+    "Weekly backups are off (Settings → Chats → Backups).": {"uk": "Щотижневі резервні копії вимкнені (Налаштування → Розмови → Резервні копії).", "it": "I backup settimanali sono spenti (Impostazioni → Chat → Backup)."},
+    "The last backup is {n} days old.": {"uk": "Останню копію зроблено {n} дн. тому.", "it": "L'ultimo backup ha {n} giorni."},
+    "No backup for more than 10 days: check the backups folder in Settings → Chats → Backups.": {"uk": "Понад 10 днів без резервної копії: перевір папку копій у Налаштування → Розмови → Резервні копії.", "it": "Nessun backup da più di 10 giorni: controlla la cartella dei backup in Impostazioni → Chat → Backup."},
+})

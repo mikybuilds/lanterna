@@ -689,9 +689,44 @@ async function pick(files) {
 function paintChips() {
   const el = $("#chips");
   if (!el) return;
-  el.innerHTML = attached.map((f, i) => `<span class="chip">${f.thumb ? `<img src="${f.thumb}" alt="">` : icon("file", 16)}
-    <span class="name">${esc(f.name)}</span><button type="button" class="x" data-drop="${i}" aria-label="${esc(t("Remove"))}">${icon("x", 14)}</button></span>`).join("");
+  el.innerHTML = attached.map((f, i) => `<span class="chip"><button type="button" class="look" data-look="${i}" aria-label="${esc(t("Look at it before sending"))}: ${esc(f.name)}">${f.thumb ? `<img src="${f.thumb}" alt="">` : icon("file", 16)}
+    <span class="name">${esc(f.name)}</span>${f.orig ? `<em>${esc(t("changed"))}</em>` : ""}</button><button type="button" class="x" data-drop="${i}" aria-label="${esc(t("Remove"))}">${icon("x", 14)}</button></span>`).join("");
   for (const b of el.querySelectorAll("[data-drop]")) b.onclick = () => { attached.splice(+b.dataset.drop, 1); paintChips(); };
+  for (const b of el.querySelectorAll("[data-look]")) b.onclick = () => lookAt(attached[+b.dataset.look]);
+}
+
+// a look at a picked file: a photo big, a text file to change before it goes
+const TEXT_NAME = /\.(txt|md|csv|tsv|json|xml|html?|py|js|ts|java|c|cpp|h|cs|go|rs|rb|php|sh|ps1|bat|ya?ml|toml|ini|cfg|log|sql|css|tex|srt)$/i;
+function fromB64(b64) { const s = atob(b64 || ""); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function toB64(u) { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+function asText(f) {                        // the file's text, or null when it isn't one (or too long to change here)
+  if (f.thumb || f.data.length > 2 * 1024 * 1024) return null;
+  const u = fromB64(f.data);
+  if (!TEXT_NAME.test(f.name) && u.subarray(0, 4096).includes(0)) return null;
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(u); }
+  catch { try { return new TextDecoder("windows-1251").decode(u); } catch { return null; } }
+}
+
+function lookAt(f) {
+  if (!f) return;
+  const text = asText(f);
+  const p = sheet(`<p class="q">${esc(f.name)}</p>
+    ${f.thumb ? `<img class="look-img" src="${f.thumb}" alt="">`
+      : text !== null ? `<textarea class="field ftext look-text" id="look-text" spellcheck="false" aria-label="${esc(f.name)}"></textarea>`
+      : `<p class="muted small">${esc(t("There is no preview for this kind of file."))}</p>`}
+    <div class="row end"><button class="btn ghost small danger-text" id="look-drop">${esc(t("Remove"))}</button><span class="grow"></span>
+      ${text !== null ? `<button class="btn ghost small" data-close>${esc(t("Cancel"))}</button><button class="btn primary small" id="look-save" disabled>${esc(t("Save"))}</button>` : ""}</div>`);
+  p.classList.add("look");
+  $("#look-drop", p).onclick = () => { const i = attached.indexOf(f); if (i >= 0) attached.splice(i, 1); paintChips(); closeSheet(); };
+  if (text === null) return;
+  const box = $("#look-text", p), save = $("#look-save", p);
+  box.value = text;
+  box.oninput = () => { save.disabled = box.value === text; };
+  save.onclick = () => {
+    if (!f.orig) f.orig = f.data;
+    f.data = toB64(new TextEncoder().encode(box.value));
+    paintChips(); closeSheet(); toast(t("Saved"));
+  };
 }
 
 // ---------------------------------------------------------------- sending, the answer coming in, Stop, Again

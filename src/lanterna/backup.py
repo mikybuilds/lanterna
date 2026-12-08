@@ -4,7 +4,8 @@ A backup opens on any computer with its password.
 
 The password itself is never stored: only a key made from it (scrypt) sits in the system's secure store, like the
 API keys. No API keys or sign-in tokens are put in a backup. Restoring never removes or changes anything here: it
-brings back what is missing (a deleted chat comes back as a chat again).
+brings back what is missing (a deleted chat comes back as a chat again). The settings you chose go in too
+(SETTINGS: never folders, sign-ins or keys) and come back only when you say so.
 """
 from __future__ import annotations
 
@@ -27,6 +28,14 @@ MONTHS = 6                                 # and the newest backup of each of th
 SHRANK = 0.5                               # a backup under half the size of the one before doesn't push older ones out
 EVERY = 7 * 24 * 3600
 MIN_PASSWORD = 8
+# settings that go into a backup and may come back on another computer: what you chose, never this computer's own
+# things (its folders, sign-ins, the phone, the window) and never a key; chats keep their own roles and folders
+SETTINGS = ("lang", "name", "instructions", "theme", "mode", "provider", "models", "local_models", "auto_cloud",
+            "local_fallback", "update_check", "warn_private", "ai_titles", "follow_ups", "compact_chats", "ask_first",
+            "auto_memory", "pc_access", "pc_mode", "browser_mode", "code_mode", "modes_linked", "voice", "voice_model",
+            "tts", "tts_auto", "tts_rate", "tts_voices", "hotkey", "copied_text", "remind_closed", "tidy_weekly",
+            "space_help", "morning", "morning_at", "morning_city", "agent_on", "agent_checks", "agent_where",
+            "agent_notify", "agent_cap", "agent_quiet_from", "agent_quiet_to", "browser_never", "shortcuts")
 _OURS = re.compile(r"^Lanterna backup \d{4}-\d{2}-\d{2}(?: \(\d+\))?" + re.escape(EXT) + "$")
 
 
@@ -64,12 +73,34 @@ def forget() -> None:
 
 
 # ---------------------------------------------------------------- the file
-def snapshot(store) -> dict:
+def snapshot(store, settings=None) -> dict:
     data = store.export_sync()
     data.pop("deleted", None)
     data["tasks"] = [{k: t[k] for k in ("text", "name", "every", "at", "day", "only_if", "paused")} for t in store.tasks()]
-    return {"app": "Lanterna", "version": __version__, "saved": dt.datetime.now().isoformat(timespec="seconds"),
+    snap = {"app": "Lanterna", "version": __version__, "saved": dt.datetime.now().isoformat(timespec="seconds"),
             "data": data}
+    if settings is not None:
+        snap["settings"] = {k: getattr(settings, k) for k in SETTINGS if hasattr(settings, k)}
+    return snap
+
+
+def _fits(new, old) -> bool:
+    """A value from a backup may take the place of this one only when it is of the same kind."""
+    if old is None:
+        return new is None or isinstance(new, bool)
+    if isinstance(old, bool) or isinstance(new, bool):
+        return isinstance(old, bool) and isinstance(new, bool)
+    if isinstance(old, (int, float)):
+        return isinstance(new, (int, float))
+    return isinstance(new, type(old))
+
+
+def changed_settings(settings, saved) -> dict:
+    """The backup's settings that differ from these: only the known ones, each only when it is of the right kind."""
+    if not isinstance(saved, dict):
+        return {}
+    return {k: saved[k] for k in SETTINGS
+            if k in saved and hasattr(settings, k) and saved[k] != getattr(settings, k) and _fits(saved[k], getattr(settings, k))}
 
 
 def seal(snap: dict, salt: bytes, key: bytes) -> bytes:
@@ -157,7 +188,7 @@ def ours(folder: Path) -> list[Path]:
     return sorted(files, key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
 
 
-def write(store, folder: Path, now: dt.datetime | None = None) -> Path:
+def write(store, folder: Path, now: dt.datetime | None = None, settings=None) -> Path:
     key = stored()
     if not key:
         raise BackupError("no_key", "no backup password")
@@ -168,7 +199,7 @@ def write(store, folder: Path, now: dt.datetime | None = None) -> Path:
     from .export import free_path
     p = free_path(folder, f"Lanterna backup {(now or dt.datetime.now()):%Y-%m-%d}", EXT)
     tmp = p.with_name(p.name + ".part")
-    tmp.write_bytes(seal(snapshot(store), *key))
+    tmp.write_bytes(seal(snapshot(store, settings), *key))
     tmp.replace(p)
     files = ours(folder)
     if _shrank(files):
