@@ -609,6 +609,7 @@ const STR = {
   "And {n} more.": { uk: "І ще {n}.", it: "E altri {n}." },
   "Open the chat": { uk: "Відкрити чат", it: "Apri la chat" },
   "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": { uk: "Останнім часом вона не відповідала вчасно, тож {t} Lanterna питає інші. Її ліміт не вичерпано.", it: "Di recente non ha risposto in tempo, quindi per {t} Lanterna chiede agli altri. Il suo limite non è esaurito." },
+  "It runs code written right in the command, which can do anything.": { uk: "Вона виконує код, написаний прямо в команді, а він може зробити що завгодно.", it: "Esegue codice scritto direttamente nel comando, che può fare qualsiasi cosa." },
 };
 let LANG = "en";
 let S = null;          // backend state (declared before t(), which reads its strings)
@@ -752,7 +753,8 @@ function md(text, plain = false) {
   return blocks.map((b, i) => {
     if (i % 2) { const code = b.replace(/^[\w+-]*\n/, ""); return `<pre><code>${esc(code.replace(/\n$/, ""))}</code></pre>`; }
     const maths = [];
-    const lines = esc(plain ? b : cutMath(b, maths)).split("\n");
+    // the two private characters mark formulas below: the same ones in the text itself (icon fonts, pasted text) go
+    const lines = esc(plain ? b : cutMath(b.replace(/[\uE000\uE001]/g, ""), maths)).split("\n");
     let html = "", list = null, start = 1, num = 0, blank = false;
     const items = [];
     // a link opens in the browser (the click handler), never inside this window: no href, so it gets the role,
@@ -823,7 +825,7 @@ function md(text, plain = false) {
     flush(); close();
     // the formulas back in their places; one of its own line is a block, without the line breaks around it
     return maths.length ? html.replace(/(<br>)?(\d+)(<br>)?/g, (all, a, n, z) =>
-      maths[n].block ? maths[n].html : (a || "") + maths[n].html + (z || "")) : html;
+      !maths[n] ? all : maths[n].block ? maths[n].html : (a || "") + maths[n].html + (z || "")) : html;
   }).join("");
 }
 
@@ -5241,7 +5243,7 @@ function diffHtml(d) {
   }).join("\n");
 }
 const CODE_WHY = { publish: "It sends code out of this computer (push, publishing, deploying).", delete: "It deletes files.",
-  outside: "It reaches outside the project's folder." };
+  outside: "It reaches outside the project's folder.", inline: "It runs code written right in the command, which can do anything." };
 function codeCardExtra(k, d) {
   if (k === "code_run") {
     return `<pre class="cc-prev cc-cmd">${esc(d.cmd || "")}</pre>
@@ -5509,7 +5511,8 @@ function actCard(c) {
       : t("a Word document (headings, lists and bold become real formatting)"));
     if (d.chars != null) meta.push(t("{n} characters", { n: d.chars }));
   }
-  const prev = d.preview ? `<pre class="cc-prev">${esc(d.preview)}${(d.chars || 0) > 1500 ? "\n…" : ""}</pre>` : "";
+  const cut = d.cut !== undefined ? d.cut : (d.chars || 0) > 1500;    // mail says it itself (the subject is apart)
+  const prev = d.preview ? `<pre class="cc-prev">${esc(d.preview)}${cut ? "\n…" : ""}</pre>` : "";
   const el = h(`<div class="cc"><div class="cc-h">${icon(cardIcon(c.kind), "i cc-ic")}<b>${esc(title)}</b></div>
     ${fold || meta.length ? `<div class="cc-meta">${fold ? `<span class="cc-fold">${icon("folder")}${esc(fold)}</span>${meta.length ? " · " : ""}` : ""}${esc(meta.join(" · "))}</div>` : ""}${prev}${extra}
     <div class="cc-foot"><span class="cc-q">${t("Lanterna will do this only after you confirm.")}</span>

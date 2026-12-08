@@ -643,7 +643,7 @@ def test_one_mode_for_both_while_they_are_linked(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("mode, kind, why", [
     ("ask", "pc_move", ""), ("semi", "pc_move", "mode"), ("full", "pc_move", "mode"),
-    ("semi", "pc_trash", "mode"), ("semi", "app_install", "mode"),
+    ("semi", "pc_trash", "mode"), ("semi", "app_install", ""),
     ("semi", "github_push", ""), ("semi", "mail_send", ""), ("semi", "app_remove", ""),
     ("full", "github_push", "mode"),
     ("full", "auto_on", ""), ("full", "browser_act", ""),

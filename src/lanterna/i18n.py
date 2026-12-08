@@ -2724,3 +2724,8 @@ _T.update({
     "The last backup is {n} days old.": {"uk": "Останню копію зроблено {n} дн. тому.", "it": "L'ultimo backup ha {n} giorni."},
     "No backup for more than 10 days: check the backups folder in Settings → Chats → Backups.": {"uk": "Понад 10 днів без резервної копії: перевір папку копій у Налаштування → Розмови → Резервні копії.", "it": "Nessun backup da più di 10 giorni: controlla la cartella dei backup in Impostazioni → Chat → Backup."},
 })
+
+# 1.1.12b30 (round 192): phone card facts
+_T.update({
+    "And {n} more.": {"uk": "І ще {n}.", "it": "E altri {n}."},
+})

@@ -42,8 +42,9 @@ def test_word_forms_still_match():
 def test_read_page_uses_the_focus():
     answer = "Opening hours: Tuesday to Sunday 9:00-19:00."
     body = "<html><body>" + "".join(f"<p>{x}</p>" for x in [*FILLER[:200], answer, *FILLER[200:]]) + "</body></html>"
-    resp = SimpleNamespace(status_code=200, headers={"content-type": "text/html"}, text=body, is_redirect=False)
-    http = SimpleNamespace(get=lambda url: resp)
+    import httpx                       # read_page streams the page since 1.1.12b30 (a size cap)
+    http = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(
+        200, headers={"content-type": "text/html; charset=utf-8"}, content=body.encode())))
     out = read_page("https://example.org/museum", http=http, check_host=lambda h: True,
                     focus="museum opening hours sunday", limit=1500)
     assert answer in out and "only the parts that fit the question" in out

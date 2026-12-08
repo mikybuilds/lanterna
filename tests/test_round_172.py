@@ -24,11 +24,12 @@ PY = (f'& "{sys.executable}"' if sys.platform == "win32" else f'"{sys.executable
     ("git push origin main", ["publish"]), ("npm publish", ["publish"]), ("vercel --prod", ["publish"]),
     ("gh release create v1", ["publish"]), ("rm -rf node_modules", ["delete"]), ("Remove-Item dist -Recurse", ["delete"]),
     ("git clean -fdx", ["delete"]), ("git reset --hard HEAD~1", ["delete"]), ("cd .. && ls", ["outside"]),
-    ("type C:\\Windows\\win.ini", ["outside"]), ("cat ~/.ssh/id_rsa", ["outside"]), ("setx PATH x", ["outside"]),
+    ("type C:\\Windows\\win.ini", ["outside"]), ("cat ~/.ssh/id_rsa", ["never"]), ("setx PATH x", ["outside"]),
     ("Get-Content $env:USERPROFILE\\x.txt", ["outside"]), ("reg add HKCU\\Software\\X /v a /d 1", ["outside"]),
 ])
 def test_the_judge_knows_what_always_asks(tmp_path, cmd, always):
-    assert coder.judge(cmd, tmp_path.resolve())["always"] == always
+    j = coder.judge(cmd, tmp_path.resolve())
+    assert (["never"] if j["never"] else j["always"]) == always       # a key file is never read at all (b30)
 
 
 def test_a_relative_path_down_and_back_up_stays_inside(tmp_path):
@@ -140,16 +141,21 @@ def test_the_ask_mode_shows_a_card_for_a_change_and_no_means_no(tmp_path):
 
 def test_commands_run_in_the_folder_and_the_modes_decide_the_cards(tmp_path):
     c, root, asked, events = _coder(tmp_path, "semi")
-    out = c.run(f'{PY} -c "import os; print(6*7, os.getcwd())"')
+    (root / "where.py").write_text("import os\nprint(6*7, os.getcwd())\n", encoding="utf-8")
+    (root / "one.py").write_text("print(1)\n", encoding="utf-8")
+    (root / "boom.py").write_text("import sys\nprint('boom')\nsys.exit(3)\n", encoding="utf-8")
+    out = c.run(f'{PY} where.py')
     assert out.startswith("[exit code 0") and "42" in out and str(root.resolve()) in out
     assert len(asked) == 1 and asked[0][0] == "code_run" and asked[0][1]["goes_on"]
-    c.run(f'{PY} -c "print(1)"')
+    c.run(f'{PY} one.py')
     assert len(asked) == 1                                       # the same kind of command goes on by itself
     assert events[-1]["k"] == "run" and events[-1]["code"] == 0
-    bad = c.run(f'{PY} -c "import sys; print(\'boom\'); sys.exit(3)"')
+    c.run(f'{PY} -c "print(1)"')                                 # code in the command itself: asks every time
+    assert len(asked) == 2 and asked[-1][1]["why"] == ["inline"] and not asked[-1][1]["goes_on"]
+    bad = c.run(f'{PY} boom.py')
     assert bad.startswith("[exit code 3") and "boom" in bad
-    c2, _, asked2, _ = _coder(tmp_path, "full", ["no"])
-    c2.run(f'{PY} -c "print(2)"')
+    c2, root2, asked2, _ = _coder(tmp_path, "full", ["no"])
+    c2.run(f'{PY} one.py')
     assert asked2 == []
     with pytest.raises(coder.CodeError, match="said no"):
         c2.run("git push origin main")                          # always asks, even in "full"

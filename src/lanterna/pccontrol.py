@@ -28,6 +28,16 @@ NEVER_OPEN = {".exe", ".msi", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".vbs", "
               ".appimage", ".desktop", ".py", ".pyw", ".pl", ".rb", ".command", ".deb", ".rpm", ".flatpakref", ".msix",
               ".appx", ".dll", ".sys", ".inf", ".application", ".url", ".scf", ".iso", ".img", ".vhd", ".vhdx"}
 
+# what Lanterna opens at all (1.1.12b30, audit A9): documents, pictures, sound, video, text, archives. A list of what
+# NOT to open always missed some kind that runs code or a system tool when opened (.msc, .chm, .search-ms…)
+SAFE_OPEN = IMAGES | {
+    ".pdf", ".txt", ".md", ".rtf", ".csv", ".tsv", ".log", ".json", ".xml", ".yaml", ".yml", ".ini", ".srt", ".vtt",
+    ".doc", ".docx", ".odt", ".xls", ".xlsx", ".ods", ".ppt", ".pptx", ".odp", ".epub", ".pages", ".numbers", ".key",
+    ".mp3", ".wav", ".ogg", ".oga", ".opus", ".flac", ".m4a", ".aac", ".wma", ".mid", ".midi",
+    ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v", ".mpg", ".mpeg", ".3gp",
+    ".zip", ".7z", ".rar", ".tar", ".gz", ".ico", ".psd", ".xcf", ".kra", ".blend", ".stl", ".obj", ".fbx", ".glb",
+    ".ttf", ".otf", ".woff", ".woff2", ".html", ".htm", ".tex", ".bib", ".ipynb"}
+
 ADVANCED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
 DESKTOP = r"Control Panel\Desktop"
 IFACE = "org.gnome.desktop.interface"
@@ -555,10 +565,9 @@ class Launcher:
         p = self.places.path(place, path)
         if not p.exists():
             raise WorkError(f"There is no '{path}' in {place}.")
-        if p.is_file() and (p.suffix.lower() in NEVER_OPEN or os.access(p, os.X_OK) and self.platform != "win32"
-                            and p.suffix.lower() not in IMAGES | {".pdf", ".txt", ".md", ".docx", ".odt", ".xlsx", ".csv"}):
-            raise WorkError(f"Lanterna doesn't open {p.suffix or 'program'} files: they could run a program. "
-                            "Show it with pc_show instead.")
+        if p.is_file() and (p.suffix.lower() in NEVER_OPEN or p.suffix.lower() not in SAFE_OPEN):
+            raise WorkError(f"Lanterna doesn't open {p.suffix or 'program'} files: they could run a program or a "
+                            "system tool. Show it with pc_show instead, and the user opens it themselves.")
         if self.platform == "win32":
             if not self._startfile:
                 raise WorkError("Can't open files here.")

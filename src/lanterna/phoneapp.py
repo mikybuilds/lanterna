@@ -82,7 +82,7 @@ LOG = {"app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phon
        "app_removed": "Phone removed from the app"}
 
 # what the app on the phone says, translated on this computer (served as strings.json)
-STRINGS = ["Reconnecting…", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
+STRINGS = ["Reconnecting…", "And {n} more.", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
            "Lanterna is still answering in this chat.", "The chat changed on the computer. Here it is as it is now.",
            "Something went wrong on the computer. Try again.", "The answer stopped here.", "Retry",
            "Lanterna", "Type the code from your computer", "Lanterna on the computer: Connectors → Lanterna app on the phone → Turn on.",
@@ -169,24 +169,90 @@ def _hash(token: str) -> str:
 _NONCE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 
 
-def ping_proof(token_hash: str, nonce: str) -> str:
+def ping_proof(token_hash: str, nonce: str, host: str = "") -> str:
     """What only this computer and the phone can work out: the phone keeps the token, Lanterna its hash. The phone
     checks it before it sends its token anywhere, so a stranger's tunnel address (posted to the ntfy topic, say)
-    that answers like Lanterna never gets it."""
-    return hmac.new(token_hash.encode(), ("lanterna-ping:" + nonce).encode(), hashlib.sha256).hexdigest()
+    that answers like Lanterna never gets it. host: the address the proof is for (1.1.12b30, audit A4): a stranger
+    who passes the phone's question on to the real computer gets a proof for the computer's address, not theirs."""
+    msg = "lanterna-ping:" + nonce + ("|" + host.lower() if host else "")
+    return hmac.new(token_hash.encode(), msg.encode(), hashlib.sha256).hexdigest()
 
 
 def ping_answer(app, query: str) -> dict:
-    """/api/ping. With ?n=<nonce>: one proof per paired phone (each phone finds its own)."""
-    from urllib.parse import parse_qs
+    """/api/ping. With ?n=<nonce>: one proof per paired phone (each phone finds its own). "bound": the same, for
+    this computer's own tunnel address only (what phone apps since 1.1.12b30 check); "proofs": for older ones."""
+    from urllib.parse import parse_qs, urlsplit
     nonce = (parse_qs(query).get("n") or [""])[0]
     out: dict = {"lanterna": 1}
     if _NONCE.match(nonce):
+        tunnel = getattr(app, "tunnel", None)
+        host = urlsplit(tunnel.url).netloc if tunnel is not None and tunnel.url else ""
         try:
-            out["proofs"] = [ping_proof(d["hash"], nonce) for d in app.devices()]
+            devices = app.devices()
         except _Unavailable:
-            out["proofs"] = []
+            devices = []
+        out["proofs"] = [ping_proof(d["hash"], nonce) for d in devices]
+        out["bound"] = [ping_proof(d["hash"], nonce, host) for d in devices] if host else []
     return out
+
+
+# what a card on the phone shows besides its title: the same facts as the window's card (audit A5), so a Confirm on
+# the phone is never blind. Plain strings: the phone draws them as text.
+_FACT_KEYS = ("name", "place", "path", "folder", "cmd", "command", "id", "publisher", "source", "version", "server",
+              "tool", "url", "to")
+
+
+def card_facts(d: dict) -> dict:
+    facts = []
+    for k in _FACT_KEYS:
+        v = d.get(k)
+        if isinstance(v, (str, int, float)) and str(v).strip() and str(v) not in facts:
+            facts.append(str(v)[:300])
+    files = d.get("files")
+    shown_files = []
+    if isinstance(files, list):
+        for f in files[:12]:
+            name = f.get("name") or f.get("path") if isinstance(f, dict) else f
+            if isinstance(name, str):
+                shown_files.append(name[:160])
+    out: dict = {"facts": facts[:8]}
+    if shown_files:
+        out["files"] = shown_files
+        out["count"] = int(d.get("count") or len(files))
+    prev = d.get("preview")
+    if isinstance(prev, str) and prev:
+        out["preview"] = prev[:900]
+        out["more"] = bool(d.get("cut")) or len(prev) > 900 or (d.get("cut") is None and int(d.get("chars") or 0) > len(prev))
+    if d.get("why"):
+        out["why"] = [str(w) for w in d["why"]][:4]
+    return out
+
+
+class _Bounded(ThreadingHTTPServer):
+    """At most SLOTS requests at once (1.1.12b30, audit A13): wrong tokens and pairing codes wait a moment on
+    purpose, so many of them at once would otherwise hold a thread each without end. More are closed at once."""
+    daemon_threads = True
+    SLOTS = 48
+
+    def __init__(self, *a, **k):
+        self._slots = threading.BoundedSemaphore(self.SLOTS)
+        super().__init__(*a, **k)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:                                   # the thread never started: give the place back
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 def find_cloudflared(which: Callable[..., str | None] = shutil.which, env: dict | None = None) -> str:
@@ -443,8 +509,7 @@ class PhoneApp:
                 phone._vault["set"](TOPIC_VAULT, "lanterna-app-" + secrets.token_hex(16))
             self.error = ""
             if not self.srv:
-                self.srv = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-                self.srv.daemon_threads = True
+                self.srv = _Bounded(("127.0.0.1", 0), self._handler())
                 threading.Thread(target=self.srv.serve_forever, daemon=True, name="phone-app").start()
             if not self.tunnel or self.tunnel.state in ("off", "error"):
                 self._end_left_behind()
@@ -813,8 +878,9 @@ class PhoneApp:
 
     def _card(self, c: dict) -> dict:
         from .app import action_title
+        d = c.get("details") or {}
         return {"id": c["id"], "state": c.get("state", "pending"),
-                "title": action_title(c["kind"], c.get("details") or {}, "", self.s.lang)}
+                "title": action_title(c["kind"], d, "", self.s.lang), **card_facts(d)}
 
     def strings(self) -> dict:
         return words()
@@ -864,10 +930,19 @@ class PhoneApp:
 
             def do_POST(self):
                 parts = self.path.split("?")[0].strip("/").split("/")
-                n = int(self.headers.get("Content-Length") or 0)
+                try:                                        # a length below 0 would read to the end, unlimited
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = -1
+                if n < 0:
+                    return self._json(400, {})
                 if n > MAX_BODY:
                     auth = self.headers.get("Authorization") or ""
-                    if n > MAX_FILES_BODY or not app.device_for(auth[7:].strip() if auth.startswith("Bearer ") else ""):
+                    try:
+                        big_ok = n <= MAX_FILES_BODY and app.device_for(auth[7:].strip() if auth.startswith("Bearer ") else "")
+                    except _Unavailable:
+                        return self._json(503, {"error": "busy"})
+                    if not big_ok:
                         return self._json(413, {})
                 try:
                     args = json.loads(self.rfile.read(n) or b"{}")

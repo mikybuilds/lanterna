@@ -32,7 +32,13 @@ SEARCH_FILES = 3000                # files looked at by one search
 SEARCH_BYTES = 2 * 1024 * 1024     # bigger files: only their names are searched
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".idea", ".vs"}
 NEVER_WRITE = {".exe", ".dll", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf",
-               ".wsh", ".hta", ".lnk", ".scr", ".msi", ".msp", ".pif", ".reg", ".cpl", ".jar", ".url", ".sys"}
+               ".wsh", ".hta", ".lnk", ".scr", ".msi", ".msp", ".pif", ".reg", ".cpl", ".jar", ".url", ".sys",
+               # they open a system tool or run code when opened (1.1.12b30, audit A9)
+               ".msc", ".library-ms", ".search-ms", ".searchconnector-ms", ".appref-ms", ".theme", ".themepack",
+               ".deskthemepack", ".settingcontent-ms", ".chm", ".mst", ".wsc", ".sct", ".ws", ".xll", ".jnlp",
+               ".gadget", ".diagcab", ".cab", ".website", ".ade", ".adp", ".mde", ".mda", ".ps1xml", ".psc1",
+               ".psd1", ".mof", ".inf", ".scf", ".application", ".msix", ".appx", ".appinstaller", ".iqy", ".slk",
+               ".pyw", ".desktop", ".command"}
 # files that are not plain text: writing text into them (or after their end) would break them
 NOT_TEXT = {".docx", ".doc", ".dotx", ".rtf", ".xlsx", ".xlsm", ".xls", ".pptx", ".ppt", ".odt", ".ods", ".odp",
             ".pdf", ".epub", ".pages", ".numbers", ".key", ".zip", ".7z", ".rar", ".gz", ".tar", ".png", ".jpg",
@@ -153,6 +159,10 @@ AUTO_KINDS = {"write_new", "write_append", "write_replace", "mkdir", "move",
               "fix_rename", "fix_setting", "fix_aside", "fix_cache", "fix_dns", "fix_proxy", "fix_printer",
               "fix_sound", "fix_unmute"}
 AUTO_MAX_MIN = 120
+# In the "semi" mode these still show a card: an installer runs someone else's code, nothing to undo (1.1.12b30, audit
+# A10). They go without a card only where the user let Lanterna act on its own in that chat, or in "full".
+SEMI_ASKS = {"app_install", "app_upgrade"}
+KEEP_DONE = 24 * 3600          # answered cards stay this long (their state on screen), then they leave memory
 # The mode the user chose for changes on this computer (Settings → Computer): "ask" = a card for every change
 # (unless they let Lanterna act on its own in a chat for a while), "semi" = the changes above happen without a card,
 # "full" = no cards at all. Cards that are the user's own choice (letting Lanterna act on its own) always show.
@@ -193,7 +203,7 @@ class Actions:
         mode = self.mode()
         if kind in AUTO_KINDS and self.auto_left(tid):
             return "chat"
-        if mode == "full" or mode == "semi" and kind in AUTO_KINDS:
+        if mode == "full" or mode == "semi" and kind in AUTO_KINDS and kind not in SEMI_ASKS:
             return "mode"
         return ""
 
@@ -210,10 +220,16 @@ class Actions:
 
     def propose(self, kind: str, details: dict, run: Callable[[], str]) -> Action:
         a = Action(uuid.uuid4().hex[:12], kind, details, run, getattr(self._local, "tid", 0))
+        now = time.time()
         with self._lock:
+            for k, old in list(self.items.items()):     # answered or long expired: no need to keep them (audit A12)
+                if old.state not in ("pending", "running") and now - old.created > KEEP_DONE or \
+                        old.state == "pending" and now - old.created > old.ttl + KEEP_DONE:
+                    del self.items[k]
             self.items[a.id] = a
         extra = {}
-        why = self.runs_alone(kind, a.tid) if self.on_auto else ""
+        # details["ask"]: this one always waits for a card (e.g. a lot to the Recycle Bin)
+        why = self.runs_alone(kind, a.tid) if self.on_auto and not details.get("ask") else ""
         if why and getattr(self._local, "sink", None) is not None:     # only inside a reply, never on Undo
             a.details["auto"] = True
             a.details["auto_by"] = why

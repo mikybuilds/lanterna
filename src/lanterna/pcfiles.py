@@ -172,6 +172,8 @@ def known_folders() -> dict[str, Path]:
 
 
 # ---------------------------------------------------------------- Recycle Bin / Trash
+TRASH_ASK_BYTES = 2 * 1024 ** 3       # more than this, or this many items, always shows a card (audit A3)
+TRASH_ASK_COUNT = 100
 def _trash_windows(paths: list[Path]) -> None:
     from ctypes import wintypes
 
@@ -181,12 +183,35 @@ def _trash_windows(paths: list[Path]) -> None:
                     ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
 
     FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x4, 0x10, 0x40, 0x400
+    # without it Windows deletes for good, silently, what can't go to the Recycle Bin (too big for it, a drive
+    # without one): with it Windows asks first, and "No" leaves the file where it was (audit A3)
+    FOF_WANTNUKEWARNING = 0x4000
     for p in paths:
+        if not has_recycle_bin(p):
+            raise WorkError(f"'{p.name}' is on a drive without a Recycle Bin (a USB stick or a network folder): "
+                            "it would be deleted for good, so Lanterna leaves it. The user can delete it themselves.")
         op = SHFILEOPSTRUCTW(None, FO_DELETE, str(p) + "\0", None,
-                             FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI, False, None, None)
+                             FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING,
+                             False, None, None)
         rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
         if rc or op.fAnyOperationsAborted or p.exists():
             raise WorkError(f"Windows couldn't move '{p.name}' to the Recycle Bin (code {rc}).")
+
+
+def has_recycle_bin(p: Path) -> bool:
+    """Windows: the drive keeps a Recycle Bin (a fixed disk). USB sticks, network shares and CDs don't."""
+    if sys.platform != "win32":
+        return True
+    try:
+        if str(p).startswith(("\\\\", "//")):           # \\server\share
+            return False
+        root = Path(p).resolve().anchor
+        if not root or root.startswith("\\\\"):            # a mapped drive letter resolved to its share
+            return False
+        kind = ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(root))
+        return kind == 3                                  # DRIVE_FIXED (2 removable, 4 network, 5 CD, 6 RAM disk)
+    except (OSError, AttributeError, ValueError):
+        return True                                       # can't tell: Windows' own warning still asks
 
 
 def _trash_linux(paths: list[Path]) -> None:
@@ -982,6 +1007,8 @@ class Places:
         rels = [self.rel(place, p) for p in files]
         details = {"place": self.key(place), "count": len(rels), "files": rels[:60], "size": sum(_size_of(p) for p in files),
                    "reason": str(reason or "")[:200]}
+        if details["size"] > TRASH_ASK_BYTES or len(rels) > TRASH_ASK_COUNT:
+            details["ask"] = True                       # a lot at once: a card even when changes may go alone
 
         def run() -> str:
             ps = [self.path(place, r) for r in rels]

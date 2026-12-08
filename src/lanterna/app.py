@@ -268,6 +268,10 @@ class Api:
         self._learned: dict[int, tuple[threading.Event, list[dict]]] = {}  # facts the side model added after an answer
         self._lock = threading.Lock()
         self._alerts: list[dict] = []       # reminders that fired, waiting for the UI
+        # chats whose new answer is being set up (files read, the old answer taken back) but not registered yet:
+        # the window, Chrome's side panel and the phone call send() on their own threads (audit A7)
+        self._send_lock = threading.Lock()
+        self._starting: set[int] = set()
         broken = self._broken_note()
         if broken:                                          # the chats file was damaged and set aside (Store)
             self._alerts.append({"kind": "broken", "tid": 0, "text": t(
@@ -1516,6 +1520,10 @@ class Api:
         return tid, (self.store.pins(tid) if tid and self.store.thread(tid) else None)
 
     def save_pin_notes(self, tid, notes: str = "") -> dict:
+        with self.store.pins_lock:
+            return self._save_pin_notes_locked(tid, notes=notes)
+
+    def _save_pin_notes_locked(self, tid, notes: str = "") -> dict:
         from .store import MAX_NOTES
         tid, d = self._pins_of(tid)
         if d is None:
@@ -1527,6 +1535,10 @@ class Api:
         return {"ok": True, **self.store.set_pins(tid, d)}
 
     def save_pin_file(self, tid, name: str = "", text: str = "", old: str = "") -> dict:
+        with self.store.pins_lock:
+            return self._save_pin_file_locked(tid, name=name, text=text, old=old)
+
+    def _save_pin_file_locked(self, tid, name: str = "", text: str = "", old: str = "") -> dict:
         """Saves a pinned file: a new one (old = ""), or the one called `old` (a new name renames it)."""
         from .store import MAX_PIN_FILES, MAX_PIN_TEXT, pin_name
         tid, d = self._pins_of(tid)
@@ -1551,6 +1563,10 @@ class Api:
         return {"ok": True, **self.store.set_pins(tid, d)}
 
     def delete_pin_file(self, tid, name: str = "") -> dict:
+        with self.store.pins_lock:
+            return self._delete_pin_file_locked(tid, name=name)
+
+    def _delete_pin_file_locked(self, tid, name: str = "") -> dict:
         tid, d = self._pins_of(tid)
         if d is None:
             return {"ok": False, "error": "no_chat"}
@@ -2643,13 +2659,22 @@ class Api:
              auto: bool = False) -> dict:
         """again: answer the last question again (Retry) — it replaces the old answer instead of piling up.
         where="panel": asked in Chrome's side panel (the browser tools are on offer, about the tab in front)."""
-        text = (text or "").strip()
         tid = int(tid)
         self._prune_streams()
-        if not auto and self.running(tid):
-            # an answer is still being written in this chat (a second tap, the phone and the window at once): a
-            # second one would mix up the chat
-            return {"ok": False, "error": "busy", "stream": self.running(tid)}
+        with self._send_lock:
+            # an answer is still being written in this chat, or about to be (a second tap, the phone and the window
+            # at once): a second one would mix up the chat, and two "Answer again" would take back two answers
+            if tid in self._starting or not auto and self.running(tid):
+                return {"ok": False, "error": "busy", "stream": self.running(tid)}
+            self._starting.add(tid)
+        try:
+            return self._send(tid, text, files, again, where, auto)
+        finally:
+            with self._send_lock:
+                self._starting.discard(tid)
+
+    def _send(self, tid: int, text: str, files: list[dict] | None, again: bool, where: str, auto: bool) -> dict:
+        text = (text or "").strip()
         if again and self.store.thread(tid):
             old = self._undo_last(tid)
             if not text and not files:

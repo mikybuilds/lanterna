@@ -189,7 +189,7 @@ def test_the_phone_works_out_the_same_proof():
 def test_the_phone_wants_the_proof_only_from_a_new_address():
     src = PHONE.read_text(encoding="utf-8")
     assert "const check = !pairing && !!S.token && base !== S.base && base !== location.origin" in src
-    assert "j.proofs.includes(await proof(nonce))" in src
+    assert "j.bound.includes(await proof(nonce, new URL(base).host))" in src     # bound to the address (b30)
     assert "await pingSoon(linkTunnel, true)" in src and "await pingSoon(url, true)" in src   # pairing sends no token
 
 

@@ -280,3 +280,8 @@ main.kb .compose { padding-bottom: 8px; }
   max-width: calc(100% - 32px);
 }
 @media (prefers-reduced-motion: reduce) { .sheet .panel { animation: none; } main.settle { transition: none; } }
+
+/* a card's facts (1.1.12b30): who, which files, the command, the start of the text */
+.card .fact { font-size: 13px; color: var(--muted, #9a9a9a); margin: 2px 0; overflow-wrap: anywhere; }
+.card .prev { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; font: 12px/1.45 ui-monospace, monospace;
+  background: rgba(127,127,127,.08); border-radius: 8px; padding: 8px; margin: 6px 0; }

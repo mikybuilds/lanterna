@@ -135,6 +135,9 @@ class Store:
     def __init__(self, path: Path | None = None):
         self.path = path or data_dir() / "lanterna.db"
         self._lock = threading.Lock()
+        # a chat's notes and pinned files are read, changed and written back by the model's tools, the window and the
+        # phone: one at a time, so one change never overwrites another (1.1.12b30)
+        self.pins_lock = threading.RLock()
         self.recovered = ""                  # the damaged file's new name when Lanterna had to start a new one
         try:
             self._open()

@@ -387,6 +387,18 @@ class Connector:
         return self.status()
 
 
+PREVIEW_BODY = 1400
+
+
+def card_preview(msg: EmailMessage) -> dict:
+    """What the card shows: the subject as it will really be sent (one line, cut), then the start of the body by
+    itself, and whether the body goes on: a long subject can never push the body out of sight (audit A6)."""
+    body = msg.get_content() if msg.get_content_maintype() == "text" else ""
+    body = body.replace("\r\n", "\n").rstrip("\n")
+    shown = body[:PREVIEW_BODY]
+    return {"preview": f"{msg['Subject'] or ''}\n\n{shown}", "chars": len(body), "cut": len(body) > len(shown)}
+
+
 def _message(conn: Connector, to: str, subject: str, body: str, cc: str = "") -> EmailMessage:
     addrs = [a for _, a in email.utils.getaddresses([to, cc]) if a]
     if not addrs or not all(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a) for a in addrs):
@@ -469,7 +481,7 @@ def mail_tools(conn: Connector, actions) -> list:
     def mail_draft(to: str, subject: str, body: str, cc: str = "") -> str:
         msg = _message(conn, to, subject, body, cc)
         box = conn.box()
-        actions.propose("mail_draft", {"name": to, "preview": f"{subject}\n\n{body}"[:1500], "chars": len(body or "")},
+        actions.propose("mail_draft", {"name": to + (f", {cc}" if cc else ""), **card_preview(msg)},
                         lambda: box.draft(msg))
         return WAITING
 
@@ -477,8 +489,8 @@ def mail_tools(conn: Connector, actions) -> list:
     def mail_send(to: str, subject: str, body: str, cc: str = "") -> str:
         msg = _message(conn, to, subject, body, cc)
         box = conn.box()
-        actions.propose("mail_send", {"name": to + (f", {cc}" if cc else ""), "preview": f"{subject}\n\n{body}"[:1500],
-                                      "chars": len(body or "")}, lambda: box.send(msg))
+        actions.propose("mail_send", {"name": to + (f", {cc}" if cc else ""), **card_preview(msg)},
+                        lambda: box.send(msg))
         return WAITING
 
     grp = "mail"

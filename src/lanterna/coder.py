@@ -82,11 +82,22 @@ _NEVER = [
     (r"\b(net\s+user|net\s+localgroup)\b", "it changes Windows accounts"),
 ]
 # always a card, even in "full" (the user's choice): what sends code out, what deletes, what reaches outside
-_PUBLISH = re.compile(r"\bgit\s+(-c\s+\S+\s+)*push\b|\bgh\s+(release|repo\s+create|pr\s+(create|merge)|gist\s+create)\b|"
+_PUBLISH = re.compile(r"\bgit\b[^;&|\n]*?\spush\b|\bgit\b[^;&|\n]*?\s(config\b[^;&|\n]*\balias\.|-c\s+alias\.)|\bgh\s+(release|repo\s+create|pr\s+(create|merge)|gist\s+create)\b|"
                       r"\b(npm|pnpm|yarn|bun)\s+publish\b|\btwine\s+upload\b|\bcargo\s+publish\b|\bpoetry\s+publish\b|"
                       r"\buv\s+publish\b|\bvercel\b|\bnetlify\s+deploy\b|\bfirebase\s+deploy\b|\bwrangler\s+(deploy|publish|pages)\b|"
                       r"\b(fly|flyctl)\s+deploy\b|\bdocker\s+push\b|\bsurge\b|\bgh-pages\b|\bheroku\b|\brailway\s+up\b|"
-                      r"\bdotnet\s+nuget\s+push\b|\bgcloud\b.*\bdeploy\b|\baz\b.*\bdeploy\b|\bscp\b|\brsync\b.*:", re.I)
+                      r"\bdotnet\s+nuget\s+push\b|\bgcloud\b.*\bdeploy\b|\baz\b.*\bdeploy\b|\bscp\b|\brsync\b.*:|"
+                      # sending files or data out: uploads, posts (1.1.12b30, audit A2)
+                      r"\bcurl\b[^;&|\n]*\s(-[a-zA-Z]*[FTd]\b|--(data|data-\w+|form|upload-file|json)\b)|"
+                      r"\bwget\b[^;&|\n]*--post-(file|data)\b|\b(invoke-webrequest|invoke-restmethod|iwr|irm)\b[^;&|\n]*"
+                      r"\s-(method\s+(post|put|patch)|infile|body)\b|\b(ftp|sftp|tftp|nc|ncat|netcat)\b", re.I)
+# code given on the command line itself (python -c, node -e, powershell -command…): it can do anything at all, so it
+# always asks; a script file in the project is something the user can see and Undo covers (1.1.12b30, audit A2)
+_INLINE = re.compile(r"\b(python[\d.]*|py|pythonw)\s+(-\w*\s+)*-c\b|\b(node|bun)\s+(-\w+\s+)*(-e|-p|--eval|--print)\b|"
+                     r"\bdeno\s+eval\b|\b(powershell|pwsh)(\.exe)?\b[^;&|\n]*\s-(c|command|e|ec|encodedcommand)\b|"
+                     r"\b(bash|sh|zsh|dash)\s+(-\w+\s+)*-c\b|\bcmd(\.exe)?\s+/[ck]\b|\b(iex|invoke-expression)\b|"
+                     r"\[(system\.)?(io|net|diagnostics)\.|\b(ruby|perl)\s+(-\w+\s+)*-e\b|\bphp\s+(-\w+\s+)*-r\b|"
+                     r"\bstart-process\b|\bwscript\b|\bcscript\b|\bmshta\b|\brundll32\b", re.I)
 _DELETE = re.compile(r"(^|[\s;&|(])(rm|rmdir|rd|del|erase|unlink|shred|ri|remove-item|clear-content)(\s|$)|"
                      r"\bgit\s+(rm|clean)\b|\bgit\s+reset\s+--hard\b|\bgit\s+(checkout|restore)\s+(--\s+)?\.(\s|$)|"
                      r"\bgit\s+branch\s+-D\b|\bgit\s+stash\s+(drop|clear)\b|\brimraf\b|\bshutil\.rmtree\b|"
@@ -109,7 +120,7 @@ _PREFIX2 = {"git", "npm", "npx", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "ca
 
 def judge(cmd: str, root: Path) -> dict:
     """What a command does, before it runs: {never: why or "", always: [reasons], prefix}. "always" reasons:
-    "publish", "delete", "outside" (they ask even in the "full" mode)."""
+    "publish", "delete", "outside", "inline" (they ask even in the "full" mode)."""
     text = " ".join(str(cmd or "").split())
     low = text.lower()
     for rx, why in _NEVER:
@@ -123,6 +134,12 @@ def judge(cmd: str, root: Path) -> dict:
         always.append("delete")
     if _OUTSIDE_WORDS.search(text) or _VARS.search(text) or _leaves(text, root):
         always.append("outside")
+    if _INLINE.search(plain):
+        always.append("inline")
+    for word in re.split(r"""[\s'"`;|&<>()=,]+""", text):          # cat .env, type .env, curl -F f=@.env …
+        if word and secret_file(word.lstrip("@").rstrip(".,")):
+            return {"never": "it reads a file with keys or passwords, which Lanterna never opens or sends to a model",
+                    "always": [], "prefix": "", "kinds": []}
     kinds = prefixes(text)
     return {"never": "", "always": always, "prefix": " · ".join(kinds), "kinds": kinds}
 

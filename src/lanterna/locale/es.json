@@ -2216,5 +2216,6 @@
  "No backup for more than 10 days: check the backups folder in Settings → Chats → Backups.": "Más de 10 días sin copia: revisa la carpeta en Ajustes → Chats → Copias de seguridad.",
  "And {n} more.": "Y {n} más.",
  "Open the chat": "Abrir el chat",
- "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": "Últimamente no respondió a tiempo, así que durante {t} Lanterna pregunta a los otros. Su límite no está agotado."
+ "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": "Últimamente no respondió a tiempo, así que durante {t} Lanterna pregunta a los otros. Su límite no está agotado.",
+ "It runs code written right in the command, which can do anything.": "Ejecuta código escrito directamente en el comando, que puede hacer cualquier cosa."
 }

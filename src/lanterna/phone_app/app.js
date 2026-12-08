@@ -87,17 +87,18 @@ async function ping(base, pairing = false) {
     if (!r.ok) return false;
     const j = await r.json();
     if (j.lanterna !== 1) return false;
-    return !check || (Array.isArray(j.proofs) && j.proofs.includes(await proof(nonce)));
+    // the proof must be for this very address: one passed on from the real computer is for another (b30)
+    return !check || (Array.isArray(j.bound) && j.bound.includes(await proof(nonce, new URL(base).host)));
   } catch { return false; }
 }
 
 const hex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, "0")).join("");
 
-async function proof(nonce) {
+async function proof(nonce, host = "") {
   const enc = new TextEncoder();
   const hash = hex(await crypto.subtle.digest("SHA-256", enc.encode(S.token)));
   const key = await crypto.subtle.importKey("raw", enc.encode(hash), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return hex(await crypto.subtle.sign("HMAC", key, enc.encode("lanterna-ping:" + nonce)));
+  return hex(await crypto.subtle.sign("HMAC", key, enc.encode("lanterna-ping:" + nonce + (host ? "|" + host.toLowerCase() : ""))));
 }
 
 // a tunnel just made can take a few seconds before its name is known everywhere
@@ -875,7 +876,11 @@ async function stop() {
 function addCard(c) {
   const msgs = $("#msgs");
   if (!msgs || $(`[data-card="${CSS.escape(c.id)}"]`)) return;
-  msgs.insertAdjacentHTML("beforeend", `<div class="card" data-card="${esc(c.id)}"><p>${esc(c.title)}</p>
+  // the same facts as the computer's card: who gets it, which files, the command, the text (all as plain text)
+  const facts = (c.facts || []).map(x => `<div class="fact">${esc(x)}</div>`).join("");
+  const files = (c.files || []).length ? `<div class="fact">${esc((c.files || []).join(", "))}${c.count > c.files.length ? " " + esc(t("And {n} more.", { n: c.count - c.files.length })) : ""}</div>` : "";
+  const prev = c.preview ? `<pre class="prev">${esc(c.preview)}${c.more ? "\n…" : ""}</pre>` : "";
+  msgs.insertAdjacentHTML("beforeend", `<div class="card" data-card="${esc(c.id)}"><p>${esc(c.title)}</p>${facts}${files}${prev}
     <div class="row end"><button class="btn ghost small" data-no>${esc(t("Cancel"))}</button>
     <button class="btn primary small" data-yes>${esc(t("Confirm"))}</button></div></div>`);
   const el = msgs.lastElementChild;
