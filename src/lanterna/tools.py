@@ -350,16 +350,25 @@ def public_ip(host: str) -> str:
     return str(next((ip for ip in ips if ip.version == 4), ips[0]))     # IPv4 first: many networks have no IPv6
 
 
+def ascii_host(url: str) -> str:
+    """The host as it goes on the wire, by today's rules (IDNA 2008, like browsers and httpx: straße.de stays
+    xn--strae-oqa.de, not strasse.de: fourth audit D13)."""
+    try:
+        return httpx.URL(url).raw_host.decode("ascii")
+    except (httpx.InvalidURL, UnicodeError, ValueError):
+        host = urllib.parse.urlsplit(url).hostname or ""
+        try:
+            return host.encode("idna").decode("ascii")
+        except UnicodeError:
+            return host
+
+
 def pinned(url: str, ip: str) -> tuple[str, dict, dict]:
     """The request goes to the address that was checked, not to whatever the name points at a moment later (DNS
     rebinding: the second audit saw a blind GET reach a home router). The page still gets its own name (Host) and
     the https certificate is still checked for that name (sni_hostname). Returns (url, headers, extensions)."""
     parts = urllib.parse.urlsplit(url)
-    host = parts.hostname or ""
-    try:                                                # пример.укр → xn--e1afmkfd.xn--j1amh (headers are ASCII: C5)
-        host = host.encode("idna").decode("ascii")
-    except UnicodeError:
-        host = httpx.URL(url).raw_host.decode("ascii")
+    host = ascii_host(url)                              # пример.укр → xn--e1afmkfd.xn--j1amh (headers are ASCII: C5)
     where = f"[{ip}]" if ":" in ip else ip
     netloc = where + (f":{parts.port}" if parts.port else "")
     head = {"Host": host + (f":{parts.port}" if parts.port else "")}
@@ -408,7 +417,7 @@ def read_page(url: str, http: httpx.Client | None = None, check_host: Callable[[
                 return "Error: only http(s) links can be opened."
             target, head, ext = url, {}, {}
             if check_host is _public_host and not _proxied(url):
-                ip = public_ip(parts.hostname)
+                ip = public_ip(ascii_host(url))
                 if not ip:
                     return "Error: this address is not on the public internet."
                 target, head, ext = pinned(url, ip)            # connect to the very address that was checked

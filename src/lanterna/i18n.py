@@ -2739,3 +2739,8 @@ _T.update({
 _T.update({
     "Lanterna doesn't know this command well, so it asks every time.": {"uk": "Lanterna не знає цієї команди достатньо добре, тому питає щоразу.", "it": "Lanterna non conosce abbastanza bene questo comando, quindi chiede ogni volta."},
 })
+
+# 1.1.12b33: a file Lanterna just wrote asks before it runs
+_T.update({
+    "It runs a file Lanterna has just written, which you haven't seen yet.": {"uk": "Вона запускає щойно написаний Lanterna файл, який ще ніхто не переглядав.", "it": "Esegue un file che Lanterna ha appena scritto e che non hai ancora visto."},
+})

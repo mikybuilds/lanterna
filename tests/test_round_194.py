@@ -219,8 +219,8 @@ def test_phone_cards_show_the_script_the_typed_text_and_the_form():
 def test_the_end_of_a_long_command_is_on_the_card():
     cmd = "npm test && echo " + "x" * 290 + " && git -c core.fsmonitor=evil status"
     f = phoneapp.card_facts({"cmd": cmd})
-    assert f["facts"][0].endswith("git -c core.fsmonitor=evil status") and " … " in f["facts"][0]
-    assert len(f["facts"][0]) <= phoneapp.FACT_MAX
+    assert f["preview"] == cmd and f["more"] is False       # 1.1.12b33 (D8): the whole command
+    assert phoneapp._cut(cmd, 300).endswith("git -c core.fsmonitor=evil status")
 
 
 # ---------------------------------------------------------------- C9: the side panel's early question

@@ -611,6 +611,7 @@ const STR = {
   "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": { uk: "Останнім часом вона не відповідала вчасно, тож {t} Lanterna питає інші. Її ліміт не вичерпано.", it: "Di recente non ha risposto in tempo, quindi per {t} Lanterna chiede agli altri. Il suo limite non è esaurito." },
   "It runs code written right in the command, which can do anything.": { uk: "Вона виконує код, написаний прямо в команді, а він може зробити що завгодно.", it: "Esegue codice scritto direttamente nel comando, che può fare qualsiasi cosa." },
   "Lanterna doesn't know this command well, so it asks every time.": { uk: "Lanterna не знає цієї команди достатньо добре, тому питає щоразу.", it: "Lanterna non conosce abbastanza bene questo comando, quindi chiede ogni volta." },
+  "It runs a file Lanterna has just written, which you haven't seen yet.": { uk: "Вона запускає щойно написаний Lanterna файл, який ще ніхто не переглядав.", it: "Esegue un file che Lanterna ha appena scritto e che non hai ancora visto." },
 };
 let LANG = "en";
 let S = null;          // backend state (declared before t(), which reads its strings)
@@ -5264,7 +5265,8 @@ function diffHtml(d) {
 }
 const CODE_WHY = { publish: "It sends code out of this computer (push, publishing, deploying).", delete: "It deletes files.",
   outside: "It reaches outside the project's folder.", inline: "It runs code written right in the command, which can do anything.",
-  unknown: "Lanterna doesn't know this command well, so it asks every time." };
+  unknown: "Lanterna doesn't know this command well, so it asks every time.",
+  fresh: "It runs a file Lanterna has just written, which you haven't seen yet." };
 function codeCardExtra(k, d) {
   if (k === "code_run") {
     return `<pre class="cc-prev cc-cmd">${esc(d.cmd || "")}</pre>

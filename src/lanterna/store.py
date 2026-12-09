@@ -136,8 +136,8 @@ class Store:
     def __init__(self, path: Path | None = None):
         self.path = path or data_dir() / "lanterna.db"
         self._lock = threading.Lock()
-        self._readers = threading.local()
-        self._all_readers: list[sqlite3.Connection] = []
+        self._read_db: sqlite3.Connection | None = None
+        self._read_lock = threading.Lock()
         # a chat's notes and pinned files are read, changed and written back by the model's tools, the window and the
         # phone: one at a time, so one change never overwrites another (1.1.12b30)
         self.pins_lock = threading.RLock()
@@ -221,7 +221,7 @@ class Store:
         Without the log (a network folder, a test in memory) the main connection, under the lock."""
         if str(self.path) == ":memory:" or str(self.path).startswith(("\\", "//")):
             return self._db
-        r = getattr(self._readers, "db", None)
+        r = self._read_db
         if r is None:
             try:
                 with self._lock:
@@ -232,8 +232,7 @@ class Store:
                                     timeout=10)
                 r.row_factory = sqlite3.Row
                 r.create_function("lc", 1, lambda s: (s or "").lower(), deterministic=True)
-                self._readers.db = r
-                self._all_readers.append(r)
+                self._read_db = r
             except (sqlite3.Error, ValueError, OSError):
                 return self._db
         return r
@@ -526,7 +525,8 @@ class Store:
             return []
         like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         reader = self._reader()
-        with (self._lock if reader is self._db else contextlib.nullcontext()):
+        # one reading connection for every thread (pywebview starts a thread per call: fourth audit D6)
+        with (self._lock if reader is self._db else self._read_lock):
             rows = reader.execute(
                 "SELECT t.id, t.title, t.updated, (SELECT COUNT(*) FROM messages m WHERE m.thread=t.id AND lc(m.content) LIKE ? ESCAPE '\\') AS hits,"
                 " (SELECT m.content FROM messages m WHERE m.thread=t.id AND lc(m.content) LIKE ? ESCAPE '\\' ORDER BY m.id LIMIT 1) AS first"
@@ -929,9 +929,9 @@ class Store:
         return out
 
     def close(self) -> None:
-        for r in self._all_readers:
+        if self._read_db is not None:
             try:
-                r.close()
+                self._read_db.close()
             except sqlite3.Error:
                 pass
         self._db.close()

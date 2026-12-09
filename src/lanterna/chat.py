@@ -34,8 +34,8 @@ OWN_TOOLS = frozenset(("calculate", "date_calc", "currency", "convert_units", "w
 
 def keeps_state(name: str, arguments: str) -> bool:
     """A call that writes what stays with the user: memory, the chat's notes, a pinned file (third audit C7)."""
-    if name in ("remember", "forget", "chat_notes"):
-        return True
+    if name in ("remember", "forget", "chat_notes", "helper_save", "write_later", "add_task"):
+        return True                                     # lasting instructions too (fourth audit D9)
     if name == "pinned_file":
         try:
             return str(json.loads(arguments or "{}").get("action", "")) != "read"

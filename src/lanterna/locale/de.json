@@ -2209,5 +2209,6 @@
  "Open the chat": "Chat öffnen",
  "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": "Sie hat zuletzt nicht rechtzeitig geantwortet, daher fragt Lanterna {t} lang die anderen. Ihr Limit ist nicht aufgebraucht.",
  "It runs code written right in the command, which can do anything.": "Er führt Code aus, der direkt im Befehl steht und alles tun kann.",
- "Lanterna doesn't know this command well, so it asks every time.": "Lanterna kennt diesen Befehl nicht gut genug und fragt deshalb jedes Mal."
+ "Lanterna doesn't know this command well, so it asks every time.": "Lanterna kennt diesen Befehl nicht gut genug und fragt deshalb jedes Mal.",
+ "It runs a file Lanterna has just written, which you haven't seen yet.": "Er startet eine Datei, die Lanterna gerade geschrieben hat und die du noch nicht gesehen hast."
 }

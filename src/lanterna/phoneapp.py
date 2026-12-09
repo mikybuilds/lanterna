@@ -85,7 +85,8 @@ LOG = {"app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phon
 STRINGS = ["Reconnecting…", "And {n} more.", "It sends code out of this computer (push, publishing, deploying).",
            "It deletes files.", "It reaches outside the project's folder.",
            "It runs code written right in the command, which can do anything.",
-           "Lanterna doesn't know this command well, so it asks every time.", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
+           "Lanterna doesn't know this command well, so it asks every time.",
+           "It runs a file Lanterna has just written, which you haven't seen yet.", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
            "Lanterna is still answering in this chat.", "The chat changed on the computer. Here it is as it is now.",
            "Something went wrong on the computer. Try again.", "The answer stopped here.", "Retry",
            "Lanterna", "Type the code from your computer", "Lanterna on the computer: Connectors → Lanterna app on the phone → Turn on.",
@@ -205,6 +206,7 @@ _FACT_KEYS = ("name", "place", "site", "target", "keys", "path", "folder", "cmd"
               "server", "tool", "url", "to")
 FACT_MAX = 300
 PREVIEW_MAX = 900
+CMD_PREVIEW_MAX = 2000                  # coder.CMD_MAX: a command is shown whole
 
 
 def _cut(v: str, room: int) -> str:
@@ -233,7 +235,13 @@ def card_facts(d: dict) -> dict:
         out["files"] = shown_files
         out["count"] = int(d.get("count") or len(files))
     prev = d.get("preview")
-    if not (isinstance(prev, str) and prev):
+    long_cmd = next((str(d[k]) for k in ("cmd", "command") if isinstance(d.get(k), str) and len(d[k]) > FACT_MAX), "")
+    if long_cmd and not (isinstance(prev, str) and prev):
+        # the whole command, not a cut one: what is confirmed is everything that runs (fourth audit D8)
+        out["facts"] = [f for f in out["facts"] if f != _cut(long_cmd, FACT_MAX)]
+        out["preview"] = long_cmd[:CMD_PREVIEW_MAX]
+        out["more"] = len(long_cmd) > CMD_PREVIEW_MAX
+    elif not (isinstance(prev, str) and prev):
         # a script for Chrome or text to type: what will happen is the text itself (third audit C8)
         prev = next((d[k] for k in ("code", "text") if isinstance(d.get(k), str) and d[k]), None)
         if prev is not None:
@@ -255,7 +263,8 @@ def card_facts(d: dict) -> dict:
 WHY = {"publish": "It sends code out of this computer (push, publishing, deploying).", "delete": "It deletes files.",
        "outside": "It reaches outside the project's folder.",
        "inline": "It runs code written right in the command, which can do anything.",
-       "unknown": "Lanterna doesn't know this command well, so it asks every time."}
+       "unknown": "Lanterna doesn't know this command well, so it asks every time.",
+       "fresh": "It runs a file Lanterna has just written, which you haven't seen yet."}
 
 
 def card_text(title: str, d: dict, tr) -> str:

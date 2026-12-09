@@ -3778,6 +3778,8 @@ class Api:
         except Exception as e:                              # noqa: BLE001  no keys, no internet: next time
             bugreport.remember_error(type(e).__name__, str(e))
             return ""
+        if not reply and not model:                         # no model answered (limits, no internet): still new (D10)
+            return ""
         self._mail_seen()                                   # a model saw the new letters: they are not new any more
         d = agent.parse(reply, allowed)
         if not d:
