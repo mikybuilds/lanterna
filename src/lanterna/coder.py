@@ -22,6 +22,7 @@ CLAUDE.md) go to the model as the project's own conventions, never as permission
 """
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import fnmatch
 import itertools
@@ -1106,10 +1107,10 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
         if kind == "example":
             continue
         for pw in re.findall(r"(?i)(?<![\w.])(?:(?:password|pwd)\s*=|requirepass['\"]?\s*[=,\s]\s*['\"]?)\s*"
-                             r"([^;'\"\s<>(){}]{4,}?)(?=,\s*\w+\s*=|[;'\"\s<>(){}]|$)", s) + \
+                             r"([^;'\"\s<>(){}]{4,}?)(?=,\s*\w+\s*=|[;'\"\s<>){}]|$)", s) + \
                 re.findall(r"(?i)(?<![\w.])(?:AccountKey|SharedAccessKey|SharedAccessSignature|ClientSecret|"
                            r"SharedSecret)\s*=\s*([^;'\"\s]{8,})", s) + \
-                [v for n, v in re.findall(r"\(\s*['\"](\w+)['\"]\s*,\s*(?:\w+\s*=\s*[^,()'\"]+,\s*)*(?:default\s*=\s*)?['\"]([^'\"]{8,})['\"]", s)
+                [v for n, v in re.findall(r"\(\s*['\"](\w+)['\"]\s*,\s*(?:\w+\s*=\s*[^,()'\"\s][^,()'\"]*,\s*)*(?:default\s*=\s*)?['\"]([^'\"]{8,})['\"]", s)
                  if _SECRET_KEY.search(n) and not _LABEL.search(n) and not n.lower().startswith(_PUBLIC_VARS)
                  and not re.search(r"publishable|public", n, re.I) and (" " not in v or re.search(r"pass|secret", n, re.I))]:
             # env('SECRET_KEY', default='django-insecure-…'), not env('CACHE_KEY_PREFIX', default=…) (eleventh K4)
@@ -1157,8 +1158,20 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
     return sorted(vals, key=len, reverse=True)
 
 
+_PEM_BODY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\r|\\n|[\r\n \t\"'|]|(?:Proc-Type|DEK-Info):[^\n\\]*)*"
+                       r"[A-Za-z0-9+/]{40,}")
+_PEM_LINE = re.compile(r"[ \t\"'|]*[A-Za-z0-9+/=]+[ \t\"',]*\r?")
+
+
+def _line_end(text: str, i: int) -> int:
+    """Where the line at i ends (its \n, or the end of the text)."""
+    j = text.find("\n", i)
+    return len(text) if j < 0 else j
+
 _STAND_LOCK = threading.Lock()
-_STAND_N = itertools.count(random.randrange(100, 1000) * 100 + 1)   # and from one start to the next (twelfth L4)                           # numbers go on across chats: an old stand-in never means another
+# numbers go on across chats and start elsewhere at each start of Lanterna: an old stand-in never means another
+# value (twelfth L4)
+_STAND_N = itertools.count(random.randrange(100, 1000) * 100 + 1)
 STAND_MAX = 2000
 _STAND = re.compile(r"\[hidden(?: \d+)?: (?:a value from [^\]\n]{1,80}|a key|a line of a private key)\]")
 
@@ -1194,9 +1207,23 @@ def hide_secrets(out: str, root: Path | None, keep: dict[str, str] | None = None
                 tail = r"(?![\d])" if v[-1].isdigit() else ""
                 out = re.sub(lead + re.escape(v) + tail, lambda m, w=what: stand(m.group(0), w), out)
     from . import sensitive
-    keys = [f for f in sensitive.find(out) if f.kind == "key" and not (
-        out.startswith("-----BEGIN", f.start) and not re.search(r"[A-Za-z0-9+/]{40,}", out[f.start:f.end]))]
-    # (code that names a key's first or last line is no key: only a block with a key's body is, J3, eleventh K7)
+    keys = []
+    for f in sensitive.find(out):
+        if f.kind != "key":
+            continue
+        if out.startswith("-----BEGIN", f.start):       # code that names a key's first line is no key: only a block
+            m = _PEM_BODY.match(out, f.start)           # whose body comes right after it is (J3, K7, thirteenth M2)
+            if not m:
+                continue
+            if "-----END" not in out[f.start:f.end]:    # no END line: the key ends with its body, not at the end of
+                end = _line_end(out, m.end())           # the text (grep and command output go on to other files)
+                while end < len(out):
+                    nxt = _line_end(out, end + 1)
+                    if not _PEM_LINE.fullmatch(out[end + 1:nxt]):
+                        break
+                    end = nxt
+                f = dataclasses.replace(f, end=end)
+        keys.append(f)
     if keep is None:
         return sensitive.mask(out, keys) if keys else out
     for f in sorted(keys, key=lambda f: f.start, reverse=True):
@@ -1603,6 +1630,7 @@ class Coder:
         self.allowed: dict[int, set[str]] = {}               # chat → kinds of commands the user let go on ("semi")
         self.seen: dict[int, set[str]] = {}                  # chat → files the model read (a whole rewrite needs it)
         self.jobs: dict[str, Job] = {}
+        self.shown: dict[int, set[str]] = {}            # chat → files whose lines code_grep showed (M3)
         self.stand: dict[str, str] = {}                  # real secret value → its numbered stand-in (J1)
         self.fresh: dict[tuple, set[str]] = {}          # files written or changed in each answer (tid, turn)
 
@@ -1730,7 +1758,7 @@ class Coder:
         start = self.path(path)
         files = [start] if start.is_file() else self._walk(start)
         context = max(0, min(5, int(context or 0)))
-        out, hits = [], 0
+        out, hits, shown = [], 0, set()
         for f in files:
             rel = self.rel(f)
             if glob and not (fnmatch.fnmatch(rel, glob) or fnmatch.fnmatch(f.name, glob)):
@@ -1749,13 +1777,16 @@ class Coder:
                     hits += 1
                     if hits > GREP_MAX:
                         out.append(f"… more matches (only {GREP_MAX} shown: narrow the search)")
-                        return "\n".join(out)
+                        self.shown.setdefault(self.tid(), set()).update(shown)
+                        return self._hide("\n".join(out))     # (hidden here too: it wasn't, thirteenth check)
+                    shown.add(rel)
                     lo, hi = max(0, i - context), min(len(lines), i + context + 1)
                     for j in range(lo, hi):
                         mark = ":" if j == i else "-"
                         out.append(f"{rel}{mark}{j + 1}{mark}{lines[j].rstrip()[:LINE_MAX]}")
                     if context:
                         out.append("--")
+        self.shown.setdefault(self.tid(), set()).update(shown)
         return self._hide("\n".join(out)) or "No matches."
 
     # -- changing files
@@ -1786,7 +1817,7 @@ class Coder:
             raise CodeError("old and new are the same: nothing to change.")
         raw = _read_text(p)
         text = raw.replace("\r\n", "\n")
-        read = rel in self.seen.get(self.tid(), set())   # (an old stand-in from before a restart: twelfth L4)
+        read = rel in self.seen.get(self.tid(), set()) | self.shown.get(self.tid(), set())   # (twelfth L4, M3)
         old, new = self._unhide(old, text, read), self._unhide(new, text, read)   # back to the real values (J1)
         old_n, new_n = str(old).replace("\r\n", "\n"), str(new).replace("\r\n", "\n")
         if not old_n:
