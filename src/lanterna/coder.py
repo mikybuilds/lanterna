@@ -1086,6 +1086,16 @@ def _plain_password(pw: str) -> bool:
     return pw.lower() in _PLAIN_WORDS or (len(pw) < 8 and bool(re.fullmatch(r"[a-z]+", pw)))
 
 
+def _code_value(v: str) -> bool:
+    """password = get_secret(DB_NAME), os.environ.get(…), getpass(), $(cat /run/secrets/x), (none): code, not a
+    password; Str0ngP4ss(2024) and Pa55w0rd(x) are passwords (a name with a digit and a capital; fifteenth O3)."""
+    m = re.match(r"([A-Za-z_][\w.]*)\(", v)
+    if m and not re.search(r"\)\w", v):                 # Pw(1)(2)x9: code never has a word right after a )
+        name = m.group(1)
+        return "." in name or not (re.search(r"\d", name) and re.search(r"[A-Z]", name))
+    return v.startswith(("$(", "`")) or bool(re.fullmatch(r"\(\w*\)", v))
+
+
 def _values_of(text: str, kind: str = "key") -> list[str]:
     """Secret values only (fourth audit D7): those of a key whose name says secret, ones that look random, and the
     password in an address (postgres://user:pass@host). APP_NAME=shop or API_URL=http://localhost:5173 stay.
@@ -1106,10 +1116,10 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
                 vals.add(pw)
         if kind == "example":
             continue
-        for pw in [v[:-1] if v.endswith(")") and v.count(")") > v.count("(") else v for v in re.findall(
+        for pw in [v for v in (v[:-1] if v.endswith(")") and v.count(")") > v.count("(") else v for v in re.findall(
                 r"(?i)(?<![\w.])(?:(?:password|pwd) ?=|requirepass['\"]? ?[=, ] ?['\"]?) ?"
-                r"(?![A-Za-z_][\w.]*\((?:\)|[\"']|\w+ ?[=,]))([^;'\"\s<>{}]{4,}?)(?=, ?\w+ ?=|[;'\"\s<>{}]|$)",
-                re.sub(r"\s+", " ", s))] + \
+                r"([^;'\"\s<>{}]{4,}?)(?=, ?\w+ ?=|[;'\"\s<>{}]|$)",
+                re.sub(r"\s+", " ", s))) if not _code_value(v)] + \
                 re.findall(r"(?i)(?<![\w.])(?:AccountKey|SharedAccessKey|SharedAccessSignature|ClientSecret|"
                            r"SharedSecret)\s*=\s*([^;'\"\s]{8,})", s) + \
                 [v for n, v in re.findall(r"\(\s*['\"](\w+)['\"]\s*,\s*(?:\w+\s*=\s*[^,()'\"\s][^,()'\"]*,\s*)*(?:default\s*=\s*)?['\"]([^'\"]{8,})['\"]", s)
@@ -1164,10 +1174,12 @@ _PEM_HEAD = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 _RUN40 = re.compile(r"[A-Za-z0-9+/]{40,}")
 # a key's body line: any short prefix (grep's file:5:, cat -n, a diff's -, a log's time, quotes, indent), a base64 run,
 # then only line-end stuff (\n escapes, quotes, commas, +, brackets); a long line is never one (fourteenth N1)
-_BODY_LONG = re.compile(r"(.{0,160}?)(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{40,}={0,2})(?:\\[rn])*[\"',+ \t)\]\\]*")
-_BODY_LAST = re.compile(r"(.{0,160}?)(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{1,39}={0,2})(?:\\[rn])*[\"',+ \t)\]\\]*")
+# (fifteenth O4: a long log prefix, PHP's ' . "\n" ., cat -A's $, a Docker JSON log line's \n","stream":…)
+_TAIL = r"(?:\\n\",\"stream\":\"\w{1,10}\"[^\n]{0,120}|(?:\\[rn]|[\"',+ \t)\]\\.;$])*)"
+_BODY_LONG = re.compile(r"(.{0,300}?)(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{40,}={0,2})" + _TAIL)
+_BODY_LAST = re.compile(r"(.{0,300}?)(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{1,39}={0,2})" + _TAIL)
 _BODY_MAX = 400
-_PUNCT = re.compile(r"[\s\"'`,+()\[\];]*")
+_PUNCT = re.compile(r"[\s\"'`,+().\[\];]*")
 
 
 def _line_end(text: str, i: int) -> int:
@@ -1181,10 +1193,15 @@ def _pem_spans(out: str) -> list[tuple[int, int, str]]:
     and line numbers stay; a key written on one line (JSON's \\n, a list) as one piece. Code that only names a key's
     first line (startswith("-----BEGIN …")) is no key (J3, K7, M2), a key in grep or command output is (N1)."""
     spans: list[tuple[int, int, str]] = []
-    for h in _PEM_HEAD.finditer(out):
-        line_end = _line_end(out, h.end())
-        end_at = out.find("-----END", h.end(), line_end)
-        seg_end = end_at if end_at >= 0 else line_end
+    heads = list(_PEM_HEAD.finditer(out))
+    line_end = -1
+    for i, h in enumerate(heads):
+        if h.start() > line_end:                        # many headers on one line: its end is found once (O1)
+            line_end = _line_end(out, h.end())
+        nxt = heads[i + 1].start() if i + 1 < len(heads) else len(out)
+        cap = min(line_end, nxt)                        # this header's part of the line ends at the next header
+        end_at = out.find("-----END", h.end(), cap)
+        seg_end = end_at if end_at >= 0 else cap
         seg = out[h.end():seg_end]
         if _RUN40.search(seg) and len(re.findall(r"[A-Za-z0-9+/]", seg)) >= 100:   # the whole key on this line:
             # JSON "…\nMIIE…\n…", a repr list (a key has hundreds of these; "\n" + someLongVariableName + "\n" not)
@@ -1192,13 +1209,17 @@ def _pem_spans(out: str) -> list[tuple[int, int, str]]:
                 seg_end = h.end() + len(seg.rstrip("\r \t\"',+)]\\"))
             spans.append((h.end(), seg_end, "a private key"))
             continue
-        if seg.lstrip().startswith(("'", '"', "`")) and not seg.startswith(("\\n", "\\r")):
-            continue                                    # "-----BEGIN …-----" as a string in code: no key follows
-        pos, found, skipped, here, gap = line_end + 1, False, 0, [], 0
+        if nxt < line_end:
+            continue                                    # the line's last header looks at the lines below
+        # "-----BEGIN …-----" as a closed string: code that names a key's first line, unless string pieces of the
+        # same shape follow ("MIIE…" under it, a JSON array, a YAML list; fifteenth O2) or END comes right after
+        quoted = seg.lstrip().startswith(("'", '"', "`")) and not seg.startswith(("\\n", "\\r"))
+        pos, found, skipped, here, gap, same, ended = line_end + 1, False, 0, [], 0, 0, False
         while pos <= len(out) and len(here) < 400:
             e = _line_end(out, pos)
             body = out[pos:e].rstrip("\r")
             if "-----END" in body or "-----BEGIN" in body:
+                ended = "-----END" in body
                 break
             if gap < 3 and _PUNCT.fullmatch(body):     # a line of only quotes, + or brackets between the pieces
                 gap += 1
@@ -1208,12 +1229,16 @@ def _pem_spans(out: str) -> list[tuple[int, int, str]]:
             m = _BODY_LONG.fullmatch(body) if len(body) <= _BODY_MAX else None
             if m:
                 here.append((pos + m.start(2), pos + m.end(2), "a line of a private key"))
-                found, lead = True, re.sub(r"\d", "", m.group(1))
+                shape = re.sub(r"\d", "", m.group(1))
+                if not found:
+                    found, lead = True, shape
+                same += shape == lead
             elif found:                                 # the last, shorter line of the body: right before END, or
                 m = _BODY_LAST.fullmatch(body) if len(body) <= _BODY_MAX else None   # with the body's own prefix
                 nxt = out[e + 1:_line_end(out, e + 1)] if e < len(out) else ""      # when the key is cut off
                 if m and ("-----END" in nxt or len(m.group(2)) >= 4 and re.sub(r"\d", "", m.group(1)) == lead):
                     here.append((pos + m.start(2), pos + m.end(2), "a line of a private key"))
+                    ended = "-----END" in nxt
                 break
             elif skipped < 3 and (re.search(r"Proc-Type:|DEK-Info:|Comment:", body) or
                                   re.fullmatch(r"\s*\d*\s*|\S{1,200}?[:-]\d+[:-]\s*", body)):
@@ -1221,6 +1246,9 @@ def _pem_spans(out: str) -> list[tuple[int, int, str]]:
             else:
                 break
             pos = e + 1
+        if found and quoted and same < 2:               # one line between: a key only with END right after and the
+            head = re.sub(r"\d", "", out[out.rfind("\n", 0, h.start()) + 1:h.start()])   # header's own prefix
+            found = ended and head == lead              # (const HEAD = "…", SAMPLE = "…", FOOT = "…" is code)
         if found:
             spans.extend(here)
     return spans
