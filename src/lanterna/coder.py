@@ -188,7 +188,10 @@ def judge(cmd: str, root: Path) -> dict:
     if not always and not known(text):                  # third audit C1: only known commands go on by themselves
         always.append("unknown")
     if reads_secret(text, root):                        # cat .env, curl -F f=@.env, git show HEAD:.env …
-        return {"never": "it reads a file with keys or passwords, which Lanterna never opens or sends to a model",
+        star = re.search(r"(^|\s)[\w./\\-]*\*(\s|$)", text)
+        return {"never": "it reads a file with keys or passwords, which Lanterna never opens or sends to a model" +
+                         ("; here «*» takes in a key file: name the files or folders instead, or use «.» where the "
+                          "tool skips ignored files (git add .)" if star else ""),
                 "always": [], "prefix": "", "kinds": []}
     kinds = prefixes(text)
     return {"never": "", "always": always, "prefix": " · ".join(kinds), "kinds": kinds}
@@ -229,10 +232,11 @@ def _segments(text: str) -> list[str]:
 
 
 def _words(seg: str) -> list[str]:
-    words = re.findall(r"\"[^\"]*\"|'[^']*'|\S+", seg.strip())
+    # NAME="a b" is one word (sixth check F7)
+    words = re.findall(r"(?:[A-Za-z_]\w*=)?(?:\"[^\"]*\"|'[^']*')\S*|\S+", seg.strip())
     if words and words[0] == "&":
         words = words[1:]
-    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", words[0]):
+    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0], re.S):
         words = words[1:]
     return words
 
@@ -522,8 +526,8 @@ _PIP_LIKE = {"pip", "pip3", "uv", "poetry", "pipenv", "conda"}
 # (by subcommand: "git switch -c x" makes a branch, "git rebase -x cmd" runs cmd: fifth check E1)
 _PACK = r"--upload-pack(=.*)?|--receive-pack(=.*)?|--exec(=.*)?"
 _GIT_RUNS = {k: re.compile(v) for k, v in {
-    "rebase": r"-x|--exec(=.*)?", "clone": _PACK + r"|-u|-c|--config(=.*)?|--template(=.*)?",
-    "fetch": _PACK, "pull": _PACK + r"|-x|--exec(=.*)?", "push": _PACK, "ls-remote": _PACK, "archive": _PACK + r"|--remote(=.*)?",
+    "rebase": r"-[iqvnfkmr]*x.*|--exec(=.*)?", "clone": _PACK + r"|-[lsqvn]*[uc].*|--config(=.*)?|--template(=.*)?",
+    "fetch": _PACK, "pull": _PACK + r"|-x.*|--exec(=.*)?", "push": _PACK, "ls-remote": _PACK, "archive": _PACK + r"|--remote(=.*)?",
     "submodule": r"--reference(=.*)?", "grep": r"-O.*|--open-files-in-pager(=.*)?",
     "diff": r"--ext-diff|--textconv", "log": r"--ext-diff|--textconv", "show": r"--ext-diff|--textconv",
     "blame": r"--textconv", "cat-file": r"--textconv|--filters", "am": r"--exec(=.*)?",
@@ -541,7 +545,10 @@ _PKG_FLAGS_DENY = ("--script-shell", "--node-options", "--userconfig", "--global
 _SAFE_VARS = {"node_env", "port", "debug", "ci", "force_color", "no_color", "pythonunbuffered", "pythondontwritebytecode",
               "rust_backtrace", "rust_log", "log_level", "tz", "lang", "lc_all", "goos", "goarch", "cgo_enabled",
               "browser", "vite_port", "env", "app_env", "flask_env", "flask_debug", "django_settings_module",
-              "pytest_addopts", "npm_config_yes", "home_page", "generate_sourcemap"}
+              "npm_config_yes", "home_page", "generate_sourcemap", "rails_env", "rack_env", "next_telemetry_disabled",
+              "nuxt_telemetry_disabled", "astro_telemetry_disabled", "gatsby_telemetry_disabled", "do_not_track",
+              "mix_env", "node_no_warnings", "pip_disable_pip_version_check", "pythonwarnings", "pythonutf8",
+              "pythonioencoding", "vitest_pool", "jest_workers", "skip_preflight_check", "fast_refresh", "wds_socket_port"}
 
 
 _PUBLIC_VARS = ("vite_", "react_app_", "next_public_", "public_", "nuxt_public_", "expo_public_", "gatsby_",
@@ -558,6 +565,12 @@ def safe_var(name: str, value: str) -> bool:
         return True
     if n == "host":
         return value in ("localhost", "127.0.0.1", "::1")
+    if n == "flask_app":                                # app.py, app:create_app(), package.module
+        return bool(re.fullmatch(r"[\w./-]+?(\.py)?(:[\w.]+(\(\))?)?", value)) and rel
+    if n == "django_settings_module":
+        return bool(re.fullmatch(r"[A-Za-z_][\w.]*", value))
+    if n == "pytest_addopts":                           # -q, -x, -k name … but no plugins (-p) or other folders
+        return not re.search(r"(^|\s)(-p|--rootdir|--confcutdir|-c|--config-file|--basetemp)\b", value) and rel
     if n == "node_options":
         return bool(re.fullmatch(r"(--max-old-space-size=\d+|--no-warnings|--enable-source-maps|--trace-warnings)"
                                  r"(\s+(--max-old-space-size=\d+|--no-warnings|--enable-source-maps|--trace-warnings))*",
@@ -585,6 +598,10 @@ def _saved_as(ws: list[str]) -> set[str]:
             out.add(nxt.replace("\\", "/").removeprefix("./").lower())
         elif re.match(r"--output(-document)?=", w):
             out.add(w.split("=", 1)[1].replace("\\", "/").removeprefix("./").lower())
+        elif w in (">", ">>", "1>") and nxt:            # curl … > x.py (sixth check F2)
+            out.add(nxt.replace("\\", "/").removeprefix("./").lower())
+        elif re.match(r"1?>>?[^>&]", w):
+            out.add(w.lstrip("1>").replace("\\", "/").removeprefix("./").lower())
         elif w in ("-O", "--remote-name") or (low[0].lower() == "wget" and not w.startswith("-") and "://" in w):
             urls = [x for x in low if "://" in x]
             if urls:
@@ -643,16 +660,21 @@ def known(text: str) -> bool:
     got: set[str] = set()
     for seg in _segments(text):
         for var in re.findall(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=", " " + seg.strip().lstrip("&").strip()):
-            pre = re.match(r"\s*&?\s*((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)", seg).group(1)
-            m = re.search(r"(?:^|\s)" + re.escape(var) + r"=(\S*)", pre)
+            val = r"(?:\"[^\"]*\"|'[^']*'|\S*)"
+            pre = re.match(r"\s*&?\s*((?:[A-Za-z_][A-Za-z0-9_]*=" + val + r"\s+)*)", seg).group(1)
+            m = re.search(r"(?:^|\s)" + re.escape(var) + r"=(" + val + ")", pre)
             if m and not safe_var(var, m.group(1).strip("'\"")):
                 return False                            # GIT_EXTERNAL_DIFF=calc git diff (fourth audit D2)
         ws = _words(seg)
         first = _program(ws[0]) if ws else ""
+        if first == "set" and len(ws) == 2 and "=" in ws[1] and safe_var(*ws[1].strip("'\"").split("=", 1)):
+            continue                                    # cmd: set NODE_ENV=production && npm run build (sixth F7)
         if first in ("curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"):
             got |= _saved_as(ws)
-        elif got and ws and any(w.strip("'\"").replace("\\", "/").removeprefix("./").lower() in got for w in ws):
-            return False                                # downloaded and run in one go (D3; fifth check E4)
+        elif got and ws and (any(w.strip("'\"").replace("\\", "/").removeprefix("./").lower() in got for w in ws)
+                             or (first in _RUNNERS | {"pytest", "py.test"} and
+                                 any(g.rsplit("/", 1)[-1] in _RUNNER_FILES | {"conftest.py"} for g in got))):
+            return False                                # downloaded and run in one go (D3; fifth E4; sixth F2)
         # a redirect and its target (> out.txt, < in.txt) are not a program or an argument to judge here
         clean, skip = [], False
         for w in _words(seg):
@@ -846,7 +868,9 @@ _PLAIN_WORDS = {"file", "files", "database", "redis", "cookie", "cookies", "gith
                 "single", "daily", "debug", "info", "public", "private", "s3", "sendmail", "mailgun", "ses", "lax",
                 "strict", "none", "bcrypt", "argon", "argon2id", "localhost", "smtp.gmail.com", "sync", "deferred",
                 "web", "api", "session", "token", "jwt", "basic", "bearer", "oauth", "app", "admin", "root", "user",
-                "test", "testing", "staging", "production", "development", "true", "false", "yes", "no", "on", "off"}
+                "test", "testing", "staging", "production", "development", "true", "false", "yes", "no", "on", "off",
+                "password", "secret", "changeme", "sail", "laravel_session", "sessionid", "csrftoken", "example",
+                "default", "guest", "redis", "mongo", "mongodb", "rabbitmq", "minio", "minioadmin", "docker"}
 
 
 def _random_like(v: str) -> bool:
@@ -854,7 +878,8 @@ def _random_like(v: str) -> bool:
     of hosts or a URL without a password (fifth check E2)."""
     if len(v) < 16 or " " in v or re.match(r"https?://(localhost|127\.|0\.0\.0\.0|\[::1\])", v, re.I):
         return False
-    if re.fullmatch(r"[\w.-]+(:\d+)?(,[\w.-]+(:\d+)?)*", v) and re.search(r"\.|,", v) and \
+    host = r"(\[[0-9a-fA-F:]+\]|[\w.-]+)(:\d+)?"
+    if re.fullmatch(host + "(," + host + ")*", v) and re.search(r"\.|,", v) and \
             not re.search(r"[A-Z].*\d|\d.*[A-Z]", v):
         return False                                    # hosts, IPs, lists of them, a-project-id-1234
     if re.match(r"[a-z][\w+.-]*://", v, re.I) and not re.search(r"://[^/@\s]+:[^/@\s]+@", v):
@@ -887,8 +912,15 @@ def _values_of(text: str) -> list[str]:
             if len(v) < 4 or v.lower() in ("true", "false", "null", "none", "localhost", "development", "production"):
                 continue
             public = k.lower().startswith(_PUBLIC_VARS) if k else False
-            named = k and _SECRET_KEY.search(k) and not public and len(v) >= 8 and v.lower() not in _PLAIN_WORDS \
-                and not re.fullmatch(r"\d+|https?://[^@\s]+|[\w.-]+\.[a-z]{2,}(:\d+)?|[\w./\\-]+\.(log|sqlite3?|db|json)", v, re.I)
+            pw = bool(k) and bool(re.search(r"pass|pwd|secret|pin\b|_pin|salt|private", k, re.I))
+            label = bool(k) and bool(re.search(r"(_cookie|_cookie_name|_name|_driver|_store|_provider|_lifetime|_ttl|"
+                                               r"_expire[sd]?|_timeout|_path|_domain|_samesite|_secure|_header)$", k, re.I))
+            # (fifth E2 made this too loose, sixth F1: 4–7 characters count unless one plain word; a password that
+            # looks like a number or a domain is still a password)
+            named = k and _SECRET_KEY.search(k) and not public and not (label and not pw) \
+                and v.lower() not in _PLAIN_WORDS and (len(v) >= 8 or not re.fullmatch(r"[a-z]+", v)) \
+                and (pw or not re.fullmatch(r"\d+|https?://[^@\s]+|[\w.-]+\.[a-z]{2,}(:\d+)?|[\w./\\-]+\.(log|sqlite3?|db|json)",
+                                            v, re.I))
             if named or _random_like(v):
                 vals.add(v)
                 m2 = re.fullmatch(r"(base64|hex|b64):(.{12,})", v)
@@ -903,8 +935,13 @@ def hide_secrets(out: str, root: Path | None) -> str:
         return out
     if root is not None:
         for v, name in secret_values(root):
-            if v in out:                                # whole values only, not inside other words (fifth check E2)
-                out = re.sub(r"(?<![\w-])" + re.escape(v) + r"(?![\w-])", f"[hidden: a value from {name}]", out)
+            if v not in out:
+                continue
+            if re.fullmatch(r"[A-Za-z_]+", v):          # a word: whole only, so «password» stays in «PasswordReset»
+                out = re.sub(r"(?:(?<![\w-])|(?<=\s-p))" + re.escape(v) + r"(?![\w-])",
+                             f"[hidden: a value from {name}]", out)
+            else:                                       # digits or symbols: anywhere, as in -pS3cret99 (sixth F1)
+                out = out.replace(v, f"[hidden: a value from {name}]")
     from . import sensitive
     keys = [f for f in sensitive.find(out) if f.kind == "key"]
     return sensitive.mask(out, keys) if keys else out
@@ -920,6 +957,10 @@ _RUNNERS = {"npm", "pnpm", "yarn", "bun", "make", "composer", "pip", "pip3", "uv
 
 _ONLY_LOOKS = {"--version", "-v", "-V", "--help", "-h", "help", "version", "ls", "list", "outdated", "audit", "why",
                "view", "info", "show", "tree", "doctor", "config", "search"}
+
+
+_LOOK_FLAGS = {"--version", "-v", "-V", "--help", "-h"}
+_TARGETS = {"make", "just", "task", "rake", "gradle", "gradlew", "nox", "tox", "cmake", "mvn"}
 
 
 def runs_fresh(cmd: str, fresh: set[str]) -> set[str]:
@@ -940,8 +981,10 @@ def runs_fresh(cmd: str, fresh: set[str]) -> set[str]:
             continue
         first = _program(ws[0])
         rest = [w.strip("'\"") for w in ws[1:]]
-        if runners and first in _RUNNERS and not (rest and all(w in _ONLY_LOOKS or w.startswith("-") for w in rest)
-                                                  and any(w in _ONLY_LOOKS for w in rest)):
+        looks = _LOOK_FLAGS if first in _TARGETS else _ONLY_LOOKS - {"version"} if first in ("yarn", "pnpm") \
+            else _ONLY_LOOKS                            # make help runs the new Makefile's help: (sixth check F5)
+        if runners and first in _RUNNERS and not (rest and all(w in looks or w.startswith("-") for w in rest)
+                                                  and any(w in looks for w in rest)):
             out |= runners
         if first in _INTERP and "-m" in rest:
             continue                                    # python -m pytest …: a module, like pytest itself
@@ -1012,11 +1055,7 @@ def _escapes(text: str, at: int, ups: int) -> bool:
 
 def prefix(text: str) -> str:
     """The kind of command an OK in the "semi" mode lets go on: "npm run", "git status", "python"."""
-    words = re.findall(r"\"[^\"]*\"|'[^']*'|\S+", text.strip())
-    if words and words[0] == "&":                       # PowerShell: & "C:\...\node.exe" app.js
-        words = words[1:]
-    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", words[0]):     # FOO=1 npm test
-        words = words[1:]
+    words = _words(text)                                # FOO=1 npm test, & "C:\...\node.exe" app.js
     if not words:
         return ""
     first = re.sub(r"\.(exe|cmd|bat|ps1)$", "", words[0].strip("&'\"").lower())
@@ -1527,15 +1566,16 @@ class Coder:
         if not j["always"]:
             if mode == "full" or mode == "semi" and j["kinds"] and set(j["kinds"]) <= self.allowed.get(tid, set()):
                 return
+        only_fresh = not set(j["always"]) - {"fresh"}  # the fresh card is the card for its kind too (sixth F6)
         a = self.ask("code_run", {"cmd": cmd, "why": j["always"], "prefix": j["prefix"], "mode": mode,
                                   "background": background, "folder": str(self._root()),
-                                  "goes_on": mode == "semi" and not j["always"] and bool(j["kinds"])})
+                                  "goes_on": mode == "semi" and only_fresh and bool(j["kinds"])})
         if a == "unattended":
             raise CodeError("Nobody can confirm a command now: don't run it, say what you would run.")
         if a != "allow":
             raise CodeError("The user said no to this command" + (" (stopped)" if a == "stopped" else "") +
                             ". Don't run it or anything that does the same; ask what they want instead.")
-        if mode == "semi" and not j["always"] and j["kinds"]:
+        if mode == "semi" and only_fresh and j["kinds"]:
             self.allowed.setdefault(tid, set()).update(j["kinds"])
 
     def run(self, command: str, timeout: int = RUN_TIMEOUT, background: bool = False) -> str:
@@ -1545,7 +1585,7 @@ class Coder:
         root = self._root()
         j = judge(cmd, root)
         key = (self.tid(), self.turn())
-        for k in [k for k in self.fresh if k[0] == key[0] and k != key]:
+        for k in [k for k in list(self.fresh) if k[0] == key[0] and k != key]:
             self.fresh.pop(k, None)                     # only this answer's files count
         ran = runs_fresh(cmd, self.fresh.get(key, set())) if not j["never"] else set()
         if ran:

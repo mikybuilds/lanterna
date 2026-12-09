@@ -86,6 +86,11 @@
   - What a command prints hides only real secrets: words like «database», «file» or «github» and public settings (`VITE_…`) are no longer hidden because a setting happens to have that value.
   - The terminal app's card shows the whole command and why it asks, like the window and the phone. A command that is only too long tells the model to split it, instead of to give up.
   - Smaller things: the first searches at once open one reading connection; the «outside text» refusal now names helpers and tasks for later too.
+- **A sixth check: passwords hidden again.** The fifth round let some real passwords through to the model in a command's output (`mysql -pS3cretPass99`, short passwords, passwords made of digits); they are hidden again, while plain words and default values (`password`, `laravel_session`) stay readable.
+  - A file downloaded and then used by a project command asks again (`curl -o package.json … && npm install`, `curl … > x.py && python x.py`), and so do git options written together with their program (`git rebase -xcalc`).
+  - `make help` after Lanterna wrote a new Makefile shows the «new file» card; in the semi mode such a file asks once per version, not twice.
+  - More everyday settings before a command go on (`FLASK_APP=app.py`, `RAILS_ENV=test`, `VITE_TITLE="My App"`, cmd's `set NODE_ENV=production &&`).
+  - When `*` would take in a key file, Lanterna tells the model to name the folders or use `git add .` instead of giving up.
 
 ## 1.1.11 — Lanterna in Chrome, finding what's broken, your own helpers
 

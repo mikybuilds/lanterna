@@ -167,11 +167,11 @@ def test_only_secret_values_are_hidden(tmp_path):
     root.mkdir()
     (root / ".env").write_text("API_KEY=sk-live-1234567890abcdef\nAPP_NAME=shopfront\nDB_USER=postgres\n"
                                "API_URL=http://localhost:5173\nDATABASE_URL=postgres://app:s3cretpw@db:5432/x\nPORT=3000\n"
-                               "SESSION_SECRET=short1234\n", encoding="utf-8")   # (8+ characters: fifth check E2)
+                               "SESSION_SECRET=short1\n", encoding="utf-8")   # (short ones too: sixth check F1)
     out = coder.hide_secrets("> shopfront@1.0.0 dev\nLocal: http://localhost:5173/ as postgres on 3000\n"
-                             "key sk-live-1234567890abcdef pw s3cretpw s short1234", root.resolve())
+                             "key sk-live-1234567890abcdef pw s3cretpw s short1", root.resolve())
     assert "shopfront@1.0.0" in out and "http://localhost:5173/" in out and "postgres on 3000" in out
-    assert "sk-live" not in out and "s3cretpw" not in out and "short1234" not in out
+    assert "sk-live" not in out and "s3cretpw" not in out and "short1" not in out
 
 
 # ---------------------------------------------------------------- D8 / D15: the whole command
