@@ -89,8 +89,12 @@
 - **A sixth check: passwords hidden again.** The fifth round let some real passwords through to the model in a command's output (`mysql -pS3cretPass99`, short passwords, passwords made of digits); they are hidden again, while plain words and default values (`password`, `laravel_session`) stay readable.
   - A file downloaded and then used by a project command asks again (`curl -o package.json … && npm install`, `curl … > x.py && python x.py`), and so do git options written together with their program (`git rebase -xcalc`).
   - `make help` after Lanterna wrote a new Makefile shows the «new file» card; in the semi mode such a file asks once per version, not twice.
-  - More everyday settings before a command go on (`FLASK_APP=app.py`, `RAILS_ENV=test`, `VITE_TITLE="My App"`, cmd's `set NODE_ENV=production &&`).
+  - More everyday settings before a command go on (`FLASK_APP=app.py`, `RAILS_ENV=test`, `VITE_TITLE="My App"`).
   - When `*` would take in a key file, Lanterna tells the model to name the folders or use `git add .` instead of giving up.
+- **A seventh check: output readable again.** Hiding passwords no longer scrambles a project's ordinary output: ports, versions, addresses like `/api/v1`, process numbers and settings that only describe a password (its timeout, its name) stay as they are, while the passwords themselves stay hidden.
+  - A downloaded `conftest.py` or `pyproject.toml` also asks under `python -m pytest` and `python -m pip`; a download that is only read (`jq . items.json`) goes on.
+  - cmd's `set NAME=value` asks again: Lanterna runs commands in PowerShell, where it sets nothing.
+  - The hint for a refused `*` suggests `git add .` only for git, and naming the folders otherwise.
 
 ## 1.1.11 — Lanterna in Chrome, finding what's broken, your own helpers
 

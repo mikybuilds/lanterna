@@ -190,8 +190,10 @@ def judge(cmd: str, root: Path) -> dict:
     if reads_secret(text, root):                        # cat .env, curl -F f=@.env, git show HEAD:.env …
         star = re.search(r"(^|\s)[\w./\\-]*\*(\s|$)", text)
         return {"never": "it reads a file with keys or passwords, which Lanterna never opens or sends to a model" +
-                         ("; here «*» takes in a key file: name the files or folders instead, or use «.» where the "
-                          "tool skips ignored files (git add .)" if star else ""),
+                         ("; here «*» takes in a key file: " + ("use «git add .», which skips ignored files"
+                                                                 if re.match(r"\s*git\s+add\b", text)
+                                                                 else "name the files or folders instead (src tests)")
+                          if star else ""),
                 "always": [], "prefix": "", "kinds": []}
     kinds = prefixes(text)
     return {"never": "", "always": always, "prefix": " · ".join(kinds), "kinds": kinds}
@@ -589,6 +591,25 @@ def ps_env_ok(seg: str) -> bool:
     return bool(m) and safe_var(m.group(1), m.group(2).strip("'\""))
 
 
+def _runs_downloaded(ws: list[str], first: str, got: set[str]) -> bool:
+    """The command runs a file just downloaded: as the program, as an interpreter's script, or as a project file
+    under a project command (python -m pytest with a new conftest.py). Reading it (jq . x.json, node parse.js
+    x.json) runs nothing (seventh check G2, G3)."""
+    norm = [w.strip("'\"").replace("\\", "/").removeprefix("./").lower() for w in ws]
+    if norm[0] in got:
+        return True
+    args = norm[1:]
+    if first in _INTERP and "-m" in args[:-1]:
+        first, args = args[args.index("-m") + 1], args[args.index("-m") + 2:]
+    elif first in _INTERP | _SHELLS | {"source", "."}:
+        script = next((a for a in args if not a.startswith("-")), "")
+        if script in got:
+            return True
+    return first in _RUNNERS | {"pytest", "py.test"} and \
+        any(g.rsplit("/", 1)[-1] in _RUNNER_FILES | {"conftest.py", "noxfile.py", "tox.ini", "pytest.ini", "setup.cfg"}
+            for g in got)
+
+
 def _saved_as(ws: list[str]) -> set[str]:
     """The files a download writes (-o x, --output x, -OutFile x, -O: the address's last part)."""
     out, low = set(), [w.strip("'\"") for w in ws]
@@ -601,7 +622,7 @@ def _saved_as(ws: list[str]) -> set[str]:
         elif w in (">", ">>", "1>") and nxt:            # curl … > x.py (sixth check F2)
             out.add(nxt.replace("\\", "/").removeprefix("./").lower())
         elif re.match(r"1?>>?[^>&]", w):
-            out.add(w.lstrip("1>").replace("\\", "/").removeprefix("./").lower())
+            out.add(re.sub(r"^1?>>?", "", w).replace("\\", "/").removeprefix("./").lower())
         elif w in ("-O", "--remote-name") or (low[0].lower() == "wget" and not w.startswith("-") and "://" in w):
             urls = [x for x in low if "://" in x]
             if urls:
@@ -667,14 +688,10 @@ def known(text: str) -> bool:
                 return False                            # GIT_EXTERNAL_DIFF=calc git diff (fourth audit D2)
         ws = _words(seg)
         first = _program(ws[0]) if ws else ""
-        if first == "set" and len(ws) == 2 and "=" in ws[1] and safe_var(*ws[1].strip("'\"").split("=", 1)):
-            continue                                    # cmd: set NODE_ENV=production && npm run build (sixth F7)
         if first in ("curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"):
             got |= _saved_as(ws)
-        elif got and ws and (any(w.strip("'\"").replace("\\", "/").removeprefix("./").lower() in got for w in ws)
-                             or (first in _RUNNERS | {"pytest", "py.test"} and
-                                 any(g.rsplit("/", 1)[-1] in _RUNNER_FILES | {"conftest.py"} for g in got))):
-            return False                                # downloaded and run in one go (D3; fifth E4; sixth F2)
+        elif got and ws and _runs_downloaded(ws, first, got):
+            return False                                # downloaded and run in one go (D3; fifth E4; sixth F2, G2)
         # a redirect and its target (> out.txt, < in.txt) are not a program or an argument to judge here
         clean, skip = [], False
         for w in _words(seg):
@@ -913,14 +930,17 @@ def _values_of(text: str) -> list[str]:
                 continue
             public = k.lower().startswith(_PUBLIC_VARS) if k else False
             pw = bool(k) and bool(re.search(r"pass|pwd|secret|pin\b|_pin|salt|private", k, re.I))
-            label = bool(k) and bool(re.search(r"(_cookie|_cookie_name|_name|_driver|_store|_provider|_lifetime|_ttl|"
-                                               r"_expire[sd]?|_timeout|_path|_domain|_samesite|_secure|_header)$", k, re.I))
+            label = bool(k) and bool(re.search(
+                r"(_cookie|_cookie_name|_name|_driver|_store|_provider|_lifetime|_ttl|_expire[sd]?|_timeout|_path|_domain|"
+                r"_samesite|_secure|_header|_rounds|_iterations|_length|_min|_max|_version|_prefix|_count|_size|_enabled|"
+                r"_algorithm|_algo|_mode|_type|_scheme|_format|_port|_host|_url|_endpoint|_region|_arn)$", k, re.I))
             # (fifth E2 made this too loose, sixth F1: 4–7 characters count unless one plain word; a password that
-            # looks like a number or a domain is still a password)
-            named = k and _SECRET_KEY.search(k) and not public and not (label and not pw) \
+            # looks like a number or a domain is still a password; seventh G1: what only describes a secret is none)
+            shape = r"\d+|v?\d+(\.\d+)+|/[\w/.-]*|[\w-]+[:_]|https?://[^@\s]+|[\w.-]+\.[a-z]{2,}(:\d+)?|" \
+                    r"[\w./\\-]+\.(log|sqlite3?|db|json)"
+            named = k and _SECRET_KEY.search(k) and not public and not label \
                 and v.lower() not in _PLAIN_WORDS and (len(v) >= 8 or not re.fullmatch(r"[a-z]+", v)) \
-                and (pw or not re.fullmatch(r"\d+|https?://[^@\s]+|[\w.-]+\.[a-z]{2,}(:\d+)?|[\w./\\-]+\.(log|sqlite3?|db|json)",
-                                            v, re.I))
+                and (pw or not re.fullmatch(shape, v, re.I))
             if named or _random_like(v):
                 vals.add(v)
                 m2 = re.fullmatch(r"(base64|hex|b64):(.{12,})", v)
@@ -940,8 +960,10 @@ def hide_secrets(out: str, root: Path | None) -> str:
             if re.fullmatch(r"[A-Za-z_]+", v):          # a word: whole only, so «password» stays in «PasswordReset»
                 out = re.sub(r"(?:(?<![\w-])|(?<=\s-p))" + re.escape(v) + r"(?![\w-])",
                              f"[hidden: a value from {name}]", out)
-            else:                                       # digits or symbols: anywhere, as in -pS3cret99 (sixth F1)
-                out = out.replace(v, f"[hidden: a value from {name}]")
+            else:                                       # digits or symbols: anywhere, as in -pS3cret99 (sixth F1),
+                lead = r"(?<![\d.])" if v[0].isdigit() else ""   # but 1234 not inside pid 51234 (seventh G1)
+                tail = r"(?![\d])" if v[-1].isdigit() else ""
+                out = re.sub(lead + re.escape(v) + tail, lambda m: f"[hidden: a value from {name}]", out)
     from . import sensitive
     keys = [f for f in sensitive.find(out) if f.kind == "key"]
     return sensitive.mask(out, keys) if keys else out
