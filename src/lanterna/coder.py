@@ -151,7 +151,7 @@ _OUTSIDE_WORDS = re.compile(r"\b(reg(\.exe)?\s+(add|import|copy)|set-itempropert
                             # 1.1.12b33 (fourth audit D5)
                             r"(?<![\w:/\\.%@-])[a-z]:(?![\\/]|\d)|(^|\s)[\\/](?=\s|$|[;&|])|"
                             r"(^|[;&|]\s*)(cd|pushd|set-location|sl|chdir)\s*(-|~)?\s*($|[;&|])|"
-                            r"\bpip3?\b[^;&|\n]*\s--(user|prefix|root)\b|--location[=\s]+global\b|\s--prefix[=\s]", re.I)
+                            r"\bpip3?\b[^;&|\n]*\s--(user|prefix|root)\b|--location[=\s]+global\b", re.I)
 _ABS = re.compile(r"""(?<![\w./\\-])(?:[a-zA-Z]:[\\/][^\s'"`;|&<>)]*|\\\\[^\s'"`;|&<>)]+|~[\\/]?[^\s'"`;|&<>)]*|"""
                   r"""/(?:home|root|etc|usr|var|opt|bin|sbin|boot|dev|proc|sys|mnt|media|srv|tmp|Users|Library|"""
                   r"""System|Applications|Volumes|run|snap|lib|lib64|nix|private|cygdrive|lost\+found)\b[^\s'"`;|&<>)]*|"""
@@ -168,7 +168,8 @@ def judge(cmd: str, root: Path) -> dict:
     "publish", "delete", "outside", "inline" (they ask even in the "full" mode)."""
     if len(str(cmd or "")) > CMD_MAX:                   # fourth audit D8/D15: checked and shown whole, or not at all
         return {"never": f"it is longer than {CMD_MAX} characters, too long to check and show whole: split it into "
-                         "shorter commands or put it in a script file", "always": [], "prefix": "", "kinds": []}
+                         "shorter commands or put it in a script file", "always": [], "prefix": "", "kinds": [],
+                "retry": True}
     text = " ".join(str(cmd or "").split())
     low = text.lower()
     for rx, why in _NEVER:
@@ -221,8 +222,10 @@ _SECRET_SAMPLES = (".env", ".env.local", ".env.production", "id_rsa", "id_ed2551
 
 def _segments(text: str) -> list[str]:
     """The commands chained in it (&& || ; | and new lines outside quotes)."""
-    blank = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: re.sub(r"[;&|\n]", "\0", m.group(0)), text)
-    return [x.replace("\0", "") for x in re.split(r"&&|\|\||;|\||\n", blank)]
+    keep = {";": "\x01", "&": "\x02", "|": "\x03", "\n": "\x04"}
+    back = {v: k for k, v in keep.items()}
+    blank = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: re.sub(r"[;&|\n]", lambda c: keep[c.group(0)], m.group(0)), text)
+    return [re.sub("[\x01-\x04]", lambda c: back[c.group(0)], x) for x in re.split(r"&&|\|\||;|\||\n", blank)]
 
 
 def _words(seg: str) -> list[str]:
@@ -243,6 +246,9 @@ def _program(word: str) -> str:
 def plain(text: str) -> bool:
     """True: programs with arguments only. False: variables, $(…), backticks, (…), {…}, [Type]::, dot-sourcing, a
     shell or Start-Process anywhere, an interpreter given code instead of a script file."""
+    # $env:NODE_ENV="production"; npm run build: a harmless setting as a step of its own (fifth check E6)
+    text = ";".join(seg for seg in re.split(r"(?<=[\"'\w])\s*;\s*(?=\S)", text) if not ps_env_ok(seg)) \
+        if "$env:" in text.lower() else text
     no_single = re.sub(r"'[^']*'", "''", text)
     if re.search(r"\$[\w({:?@$!]|`", no_single):     # PowerShell runs $(…) and reads $x even inside "…"
         return False
@@ -427,9 +433,9 @@ def _known_seg(words: list[str]) -> bool:
             return True
         if rest[0].startswith("-") or rest[0].lower() not in _GIT_SUB:
             return False                                # git -c …, git -C …, git send-pack …
-        if any(_GIT_RUNS.fullmatch(w) for w in rest[1:]) or (rest[0] == "clone" and any(
-                w in ("-u", "-c", "--config", "--template") or w.startswith(("--config=", "--template=")) for w in rest)):
-            return False                                # options that run another program (fourth audit D2)
+        runs = _GIT_RUNS.get(rest[0].lower())
+        if runs is not None and any(runs.fullmatch(w) for w in rest[1:]):
+            return False                                # options that run another program (fourth audit D2, E1)
         if rest[0] == "bisect" and "run" in rest[1:2] or rest[0] == "submodule" and "foreach" in rest:
             return False
         if rest[0] == "config":
@@ -493,7 +499,7 @@ def _known_seg(words: list[str]) -> bool:
             return False
     if first == "deno" and any(re.match(r"(https?|npm|jsr):", w, re.I) for w in rest):
         return False                                    # deno run -A with an address (fourth audit D3)
-    if first == "go" and sub in ("run", "install", "get", "tool") and any(
+    if first == "go" and sub in ("run", "install", "tool") and any(
             "@" in w or re.match(r"[a-z0-9-]+(\.[a-z0-9-]+)+/", w, re.I) for w in rest[1:]):
         return False                                    # go run github.com/x/tool@latest
     if first in ("pip", "pip3") or (first == "uv" and sub == "pip") or (first in _INTERP and "-m" in rest and "pip" in rest):
@@ -513,8 +519,15 @@ def _known_seg(words: list[str]) -> bool:
 
 _PIP_LIKE = {"pip", "pip3", "uv", "poetry", "pipenv", "conda"}
 # git options that run another program, and the settings that are only about the user or the branch
-_GIT_RUNS = re.compile(r"-x|--exec(=.*)?|--upload-pack(=.*)?|--receive-pack(=.*)?|-O.*|--open-files-in-pager(=.*)?|"
-                       r"--ext-diff|--extcmd(=.*)?|--tool(=.*)?|-c|--config-env(=.*)?|--exec-path(=.*)?")
+# (by subcommand: "git switch -c x" makes a branch, "git rebase -x cmd" runs cmd: fifth check E1)
+_PACK = r"--upload-pack(=.*)?|--receive-pack(=.*)?|--exec(=.*)?"
+_GIT_RUNS = {k: re.compile(v) for k, v in {
+    "rebase": r"-x|--exec(=.*)?", "clone": _PACK + r"|-u|-c|--config(=.*)?|--template(=.*)?",
+    "fetch": _PACK, "pull": _PACK + r"|-x|--exec(=.*)?", "push": _PACK, "ls-remote": _PACK, "archive": _PACK + r"|--remote(=.*)?",
+    "submodule": r"--reference(=.*)?", "grep": r"-O.*|--open-files-in-pager(=.*)?",
+    "diff": r"--ext-diff|--textconv", "log": r"--ext-diff|--textconv", "show": r"--ext-diff|--textconv",
+    "blame": r"--textconv", "cat-file": r"--textconv|--filters", "am": r"--exec(=.*)?",
+}.items()}
 # the well-known project starters (npm create vite, bun create next-app …)
 _CREATE_OK = {"vite", "react-app", "next-app", "astro", "svelte", "vue", "nuxt", "nuxt-app", "t3-app", "expo-app",
               "tauri-app", "remix", "solid", "qwik", "electron-app", "react-router", "hono", "cloudflare", "docusaurus",
@@ -522,13 +535,61 @@ _CREATE_OK = {"vite", "react-app", "next-app", "astro", "svelte", "vue", "nuxt",
 _GIT_CONFIG_OK = {"user.name", "user.email", "init.defaultbranch", "pull.rebase", "pull.ff", "push.default",
                   "push.autosetupremote", "color.ui", "merge.ff", "fetch.prune", "rebase.autostash", "commit.gpgsign",
                   "core.autocrlf", "core.ignorecase"}
-_PKG_FLAGS_DENY = ("--script-shell", "--node-options", "--userconfig", "--globalconfig", "--prefix", "--registry",
+_PKG_FLAGS_DENY = ("--script-shell", "--node-options", "--userconfig", "--globalconfig", "--registry",
                    "--shell", "--call", "-c")
 # a VAR=value before a command: only ones that change nothing about what runs
 _SAFE_VARS = {"node_env", "port", "debug", "ci", "force_color", "no_color", "pythonunbuffered", "pythondontwritebytecode",
               "rust_backtrace", "rust_log", "log_level", "tz", "lang", "lc_all", "goos", "goarch", "cgo_enabled",
               "browser", "vite_port", "env", "app_env", "flask_env", "flask_debug", "django_settings_module",
               "pytest_addopts", "npm_config_yes", "home_page", "generate_sourcemap"}
+
+
+_PUBLIC_VARS = ("vite_", "react_app_", "next_public_", "public_", "nuxt_public_", "expo_public_", "gatsby_",
+                "storybook_")
+
+
+def safe_var(name: str, value: str) -> bool:
+    """A variable set just for one command that changes nothing about which program runs (fifth check E6)."""
+    n = name.lower()
+    rel = not re.match(r"([a-z]:|[\\/~])", value, re.I) and ".." not in value and "$" not in value
+    if n in _SAFE_VARS or n.startswith(_PUBLIC_VARS):
+        return True
+    if n in ("pythonpath", "cargo_target_dir", "node_path", "gopath", "tmpdir", "tmp", "temp") and rel:
+        return True
+    if n == "host":
+        return value in ("localhost", "127.0.0.1", "::1")
+    if n == "node_options":
+        return bool(re.fullmatch(r"(--max-old-space-size=\d+|--no-warnings|--enable-source-maps|--trace-warnings)"
+                                 r"(\s+(--max-old-space-size=\d+|--no-warnings|--enable-source-maps|--trace-warnings))*",
+                                 value))
+    if n == "database_url":
+        return bool(re.fullmatch(r"sqlite:/{2,3}[\w./-]+", value)) and ".." not in value
+    return False
+
+
+_PS_ENV = re.compile(r"\$env:([A-Za-z_]\w*)\s*=\s*(\"[^\"$`]*\"|'[^']*'|[^\s;$`\"']+)\s*", re.I)
+
+
+def ps_env_ok(seg: str) -> bool:
+    """PowerShell's way: $env:NODE_ENV="production" as a step of its own, with a harmless name and value."""
+    m = _PS_ENV.fullmatch(seg.strip())
+    return bool(m) and safe_var(m.group(1), m.group(2).strip("'\""))
+
+
+def _saved_as(ws: list[str]) -> set[str]:
+    """The files a download writes (-o x, --output x, -OutFile x, -O: the address's last part)."""
+    out, low = set(), [w.strip("'\"") for w in ws]
+    for i, w in enumerate(low):
+        nxt = low[i + 1] if i + 1 < len(low) else ""
+        if (w == "-o" or w.lower() in ("--output", "-outfile", "--output-document")) and nxt:
+            out.add(nxt.replace("\\", "/").removeprefix("./").lower())
+        elif re.match(r"--output(-document)?=", w):
+            out.add(w.split("=", 1)[1].replace("\\", "/").removeprefix("./").lower())
+        elif w in ("-O", "--remote-name") or (low[0].lower() == "wget" and not w.startswith("-") and "://" in w):
+            urls = [x for x in low if "://" in x]
+            if urls:
+                out.add(urls[-1].split("?")[0].rstrip("/").rsplit("/", 1)[-1].lower())
+    return {x for x in out if x}
 
 
 def _sed_ok(rest: list[str]) -> bool:
@@ -549,32 +610,49 @@ def _sed_ok(rest: list[str]) -> bool:
         elif not scripts:
             scripts.append(w)
         i += 1
-    safe = re.compile(r"((\d+|\$|/[^/]*/)(,(\d+|\$|/[^/]*/))?)?\s*([pdq=]|s(.)(?:(?!\6).|\\\6)*\6(?:(?!\6).|\\\6)*\6[gIip0-9]*)")
-    return all(all(safe.fullmatch(part.strip()) for part in sc.split(";") if part.strip()) for sc in scripts)
+    addr = r"((\d+|\$|/[^/]*/)(,(\d+|\$|/[^/]*/|\+\d+))?!?)?\s*"
+    cmd = r"([pdqnNPD=hHgGxl]|[aic]\\?\s.*|[aic]\\$|s(.)(?:(?!\6).|\\\6)*\6(?:(?!\6).|\\\6)*\6[gIipm0-9]*|y(.).*\7.*\7)"
+    one = re.compile(addr + cmd)
+    group = re.compile(addr + r"\{(.*)\}")
+
+    def ok(sc: str) -> bool:
+        for part in re.split(r";|\n", sc):
+            part = part.strip()
+            if not part:
+                continue
+            g = group.fullmatch(part)
+            if g:
+                if not ok(g.group(5)):
+                    return False
+            elif not one.fullmatch(part):
+                return False
+        return True
+    return all(ok(sc) for sc in scripts)
 
 
 def _awk_ok(rest: list[str]) -> bool:
     """awk that only picks and prints fields: no system(), pipes, getline or writing to files."""
     if any(w.startswith("-f") or w.startswith("--file") for w in rest):
         return False
-    return not any(re.search(r"system|getline|\||>|close|fflush|ENVIRON|@|\bprintf?\s*\(?[^;}]*>", w) for w in rest)
+    # a comparison ($3 > 100) is fine: only print/printf into a file or a program, and pipes into getline (fifth E8)
+    return not any(re.search(r"system|getline|\|&|close|fflush|ENVIRON|@|\bprintf?\b[^;}]*[>|]", w) for w in rest)
 
 
 def known(text: str) -> bool:
     """Every program chained in the command is an everyday development command, used in its usual way."""
-    downloads = False
+    got: set[str] = set()
     for seg in _segments(text):
         for var in re.findall(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=", " " + seg.strip().lstrip("&").strip()):
             pre = re.match(r"\s*&?\s*((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)", seg).group(1)
-            if var + "=" in pre and var.lower() not in _SAFE_VARS:
+            m = re.search(r"(?:^|\s)" + re.escape(var) + r"=(\S*)", pre)
+            if m and not safe_var(var, m.group(1).strip("'\"")):
                 return False                            # GIT_EXTERNAL_DIFF=calc git diff (fourth audit D2)
         ws = _words(seg)
         first = _program(ws[0]) if ws else ""
         if first in ("curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"):
-            downloads = True
-        elif downloads and ws and (first in _INTERP or first in _SHELLS or ws[0].startswith(("./", ".\\"))
-                                   or first in ("chmod", "npm", "pnpm", "yarn", "bun", "make")):
-            return False                                # downloaded and run in one go (fourth audit D3)
+            got |= _saved_as(ws)
+        elif got and ws and any(w.strip("'\"").replace("\\", "/").removeprefix("./").lower() in got for w in ws):
+            return False                                # downloaded and run in one go (D3; fifth check E4)
         # a redirect and its target (> out.txt, < in.txt) are not a program or an argument to judge here
         clean, skip = [], False
         for w in _words(seg):
@@ -587,7 +665,7 @@ def known(text: str) -> bool:
             if re.match(r"\d?>>?\S", w) or w.startswith("<"):
                 continue                                # >out.txt, 2>nul
             clean.append(w)
-        if not _known_seg(clean):
+        if not _known_seg(clean) and not ps_env_ok(seg):
             return False
     return True
 
@@ -602,10 +680,30 @@ def _secret_word(w: str, root: Path | None = None) -> bool:
     for part in parts:
         if not part:
             continue
-        if any(c in part for c in "*?[") and any(fnmatch.fnmatch(x, part.rsplit("/", 1)[-1].rsplit("\\", 1)[-1])
-                                                  for x in _SECRET_SAMPLES):
-            return True
+        if any(c in part for c in "*?["):
+            if _glob_hits_key(part, root):
+                return True
+            continue
         if secret_file(part):
+            return True
+    return False
+
+
+def _glob_hits_key(part: str, root: Path | None) -> bool:
+    """src/* is no key file unless one of the project's key files is there; .env* and *.pem always are (fifth E3)."""
+    norm = part.replace("\\", "/").removeprefix("./")
+    name = norm.rsplit("/", 1)[-1]
+    literal = re.sub(r"[*?\[\]]", "", name)
+    if literal and any(fnmatch.fnmatch(x, name) for x in _SECRET_SAMPLES):
+        return True                                     # .env*, *.pem, id_*: about key files by their name
+    if root is None:
+        return not literal and "/" not in norm          # "*" alone, with no project to look in: careful
+    for k in key_files(root):
+        try:
+            rel = k.relative_to(root).as_posix()
+        except ValueError:
+            continue
+        if fnmatch.fnmatch(rel, norm) or ("/" not in norm and "/" not in rel and fnmatch.fnmatch(rel, name)):
             return True
     return False
 
@@ -743,10 +841,26 @@ _SECRET_KEY = re.compile(r"key|token|secret|pass|pwd|auth|credential|private|dsn
                          r"cert|bearer|access|refresh|webhook|api", re.I)
 
 
+_PLAIN_WORDS = {"file", "files", "database", "redis", "cookie", "cookies", "github", "google", "local", "sync", "smtp",
+                "mysql", "postgres", "postgresql", "sqlite", "null", "stack", "log", "array", "memcached", "dynamodb",
+                "single", "daily", "debug", "info", "public", "private", "s3", "sendmail", "mailgun", "ses", "lax",
+                "strict", "none", "bcrypt", "argon", "argon2id", "localhost", "smtp.gmail.com", "sync", "deferred",
+                "web", "api", "session", "token", "jwt", "basic", "bearer", "oauth", "app", "admin", "root", "user",
+                "test", "testing", "staging", "production", "development", "true", "false", "yes", "no", "on", "off"}
+
+
 def _random_like(v: str) -> bool:
-    """A value that looks like a key: long, no spaces, letters mixed with digits or symbols."""
+    """A value that looks like a key: long, no spaces, letters mixed with digits or symbols. Not an address, a list
+    of hosts or a URL without a password (fifth check E2)."""
     if len(v) < 16 or " " in v or re.match(r"https?://(localhost|127\.|0\.0\.0\.0|\[::1\])", v, re.I):
         return False
+    if re.fullmatch(r"[\w.-]+(:\d+)?(,[\w.-]+(:\d+)?)*", v) and re.search(r"\.|,", v) and \
+            not re.search(r"[A-Z].*\d|\d.*[A-Z]", v):
+        return False                                    # hosts, IPs, lists of them, a-project-id-1234
+    if re.match(r"[a-z][\w+.-]*://", v, re.I) and not re.search(r"://[^/@\s]+:[^/@\s]+@", v):
+        return False                                    # an address without a password
+    if re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)+", v):
+        return False                                    # recipe-book-1234
     kinds = sum(bool(re.search(rx, v)) for rx in (r"[a-z]", r"[A-Z]", r"\d", r"[^\w]"))
     return kinds >= 3 or (kinds >= 2 and len(v) >= 24 and bool(re.search(r"\d", v)))
 
@@ -768,12 +882,18 @@ def _values_of(text: str) -> list[str]:
         for k, v in pairs:
             v = v.strip()
             for pw in re.findall(r"://[^/\s:@]+:([^@\s/]{4,})@", v):
-                vals.add(pw)
+                if pw.lower() not in _PLAIN_WORDS:      # postgres:postgres is a default, and a common word
+                    vals.add(pw)
             if len(v) < 4 or v.lower() in ("true", "false", "null", "none", "localhost", "development", "production"):
                 continue
-            if (k and _SECRET_KEY.search(k) and not re.fullmatch(r"\d{1,6}|https?://(localhost|127\.0\.0\.1)\S*", v)) \
-                    or _random_like(v):
+            public = k.lower().startswith(_PUBLIC_VARS) if k else False
+            named = k and _SECRET_KEY.search(k) and not public and len(v) >= 8 and v.lower() not in _PLAIN_WORDS \
+                and not re.fullmatch(r"\d+|https?://[^@\s]+|[\w.-]+\.[a-z]{2,}(:\d+)?|[\w./\\-]+\.(log|sqlite3?|db|json)", v, re.I)
+            if named or _random_like(v):
                 vals.add(v)
+                m2 = re.fullmatch(r"(base64|hex|b64):(.{12,})", v)
+                if m2:
+                    vals.add(m2.group(2))               # Laravel's APP_KEY is also printed without "base64:"
     return sorted(vals, key=len, reverse=True)
 
 
@@ -783,8 +903,8 @@ def hide_secrets(out: str, root: Path | None) -> str:
         return out
     if root is not None:
         for v, name in secret_values(root):
-            if v in out:
-                out = out.replace(v, f"[hidden: a value from {name}]")
+            if v in out:                                # whole values only, not inside other words (fifth check E2)
+                out = re.sub(r"(?<![\w-])" + re.escape(v) + r"(?![\w-])", f"[hidden: a value from {name}]", out)
     from . import sensitive
     keys = [f for f in sensitive.find(out) if f.kind == "key"]
     return sensitive.mask(out, keys) if keys else out
@@ -798,27 +918,40 @@ _RUNNERS = {"npm", "pnpm", "yarn", "bun", "make", "composer", "pip", "pip3", "uv
             "cmake", "cargo", "deno", "just", "task", "nox", "tox", "rake", "bundle", "hatch", "pdm"}
 
 
-def runs_fresh(cmd: str, fresh: set[str]) -> bool:
-    """The command runs a file written or changed in this answer: a script by name (python x.py, ./x.sh, node x.js),
-    or a project command after its package.json / Makefile … changed. Tests the coder wrote still run (pytest)."""
+_ONLY_LOOKS = {"--version", "-v", "-V", "--help", "-h", "help", "version", "ls", "list", "outdated", "audit", "why",
+               "view", "info", "show", "tree", "doctor", "config", "search"}
+
+
+def runs_fresh(cmd: str, fresh: set[str]) -> set[str]:
+    """The files written or changed in this answer that the command runs: a script by name (python x.py, ./x.sh,
+    go run main.go), or package.json / Makefile … under a project command. Tests the coder wrote still run (pytest,
+    python -m pytest), and a look (npm --version, npm ls) runs nothing."""
+    out: set[str] = set()
     if not fresh:
-        return False
-    names = {f.lower() for f in fresh} | {f.rsplit("/", 1)[-1].lower() for f in fresh}
-    runner_changed = any(f.rsplit("/", 1)[-1].lower() in _RUNNER_FILES for f in fresh)
+        return out
+    by_name: dict[str, str] = {}
+    for f in fresh:
+        by_name[f.lower()] = f
+        by_name.setdefault(f.rsplit("/", 1)[-1].lower(), f)
+    runners = {f for f in fresh if f.rsplit("/", 1)[-1].lower() in _RUNNER_FILES}
     for seg in _segments(cmd):
         ws = _words(seg)
         if not ws:
             continue
         first = _program(ws[0])
-        if runner_changed and first in _RUNNERS:
-            return True
-        cands = [ws[0]] + (ws[1:] if first in _INTERP | _SHELLS else [])
+        rest = [w.strip("'\"") for w in ws[1:]]
+        if runners and first in _RUNNERS and not (rest and all(w in _ONLY_LOOKS or w.startswith("-") for w in rest)
+                                                  and any(w in _ONLY_LOOKS for w in rest)):
+            out |= runners
+        if first in _INTERP and "-m" in rest:
+            continue                                    # python -m pytest …: a module, like pytest itself
+        cands = [ws[0]] + (ws[1:] if first in _INTERP | _SHELLS or (first == "go" and rest[:1] == ["run"]) else [])
         for w in cands:
             w = w.strip("&'\"").replace("\\", "/").lower()
             w = w[2:] if w.startswith("./") else w
-            if w in names and not w.startswith("-"):
-                return True
-    return False
+            if w in by_name and not w.startswith("-"):
+                out.add(by_name[w])
+    return out
 
 
 def prefixes(text: str) -> list[str]:
@@ -1386,6 +1519,8 @@ class Coder:
     # -- commands
     def _may_run(self, cmd: str, j: dict, background: bool) -> None:
         tid, mode = self.tid(), self.mode()
+        if j.get("retry"):                              # too long: shorter pieces are fine (fifth check E11)
+            raise CodeError(f"Not run: {j['never']}.")
         if j["never"]:
             raise CodeError(f"Lanterna never runs this command: {j['never']}. Don't try another way to do it; tell "
                             "the user to do it themselves if it is really needed.")
@@ -1409,12 +1544,18 @@ class Coder:
             raise CodeError("No command.")
         root = self._root()
         j = judge(cmd, root)
-        if not j["never"] and runs_fresh(cmd, self.fresh.get((self.tid(), self.turn()), set())):
+        key = (self.tid(), self.turn())
+        for k in [k for k in self.fresh if k[0] == key[0] and k != key]:
+            self.fresh.pop(k, None)                     # only this answer's files count
+        ran = runs_fresh(cmd, self.fresh.get(key, set())) if not j["never"] else set()
+        if ran:
             j = {**j, "always": [*j["always"], "fresh"]}   # code nobody has seen yet runs (fourth audit D3)
         live = [x for x in self.jobs.values() if x.alive()]
         if background and len(live) >= BG_MAX:
             raise CodeError(f"{len(live)} commands already run in the background: stop one first (code_stop).")
         self._may_run(cmd, j, background)
+        if ran:                                         # seen and allowed: the same version runs on (fifth check E5)
+            self.fresh.get(key, set()).difference_update(ran)
         if background:
             self.logs.mkdir(parents=True, exist_ok=True)
             self._prune_jobs()

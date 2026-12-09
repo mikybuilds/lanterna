@@ -4300,6 +4300,15 @@ def card_text(kind: str, d: dict, lang: str) -> str:
         if d.get("admin"):
             lines.append(t("Windows may ask for administrator rights." if d.get("source") == "winget"
                            else "The system will ask for your password.", lang))
+    elif kind == "code_run":                         # the same as the window's card (fifth check E10)
+        from .phoneapp import WHY
+        lines.append("$ " + str(d.get("cmd", "")))
+        lines += ["⚠ " + t(WHY.get(str(w), str(w)), lang) for w in d.get("why") or []]
+        if d.get("background"):
+            lines.append(t("It keeps running in the background (a server or a watcher).", lang))
+        if d.get("goes_on"):
+            lines.append(t("After your OK, commands like «{p}» go on in this chat without asking.", lang, p=d.get("prefix", "")))
+        lines.append(t("What a command changes can't be undone by Lanterna.", lang))
     elif kind == "sys_startup":
         lines.append(d.get("command", "")[:160])
         lines.append(t("It can be turned back on the same way.", lang))

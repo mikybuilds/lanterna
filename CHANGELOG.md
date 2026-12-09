@@ -80,6 +80,12 @@
   - **Only secret values are hidden** in what a command prints: keys, tokens, passwords and values that look random. The app's name, the user name of the database and `http://localhost:5173` stay readable, so the model can say where the site runs.
   - **A card shows the whole command,** on the computer, the phone and in Telegram; a command longer than 2000 characters is refused (split it or put it in a script).
   - Smaller things: text from outside can't save a helper or a later task either; new mail stays new when no model could answer; chat search keeps one reading connection instead of one per search; `node -v` and `git branch -d` no longer ask; addresses in other alphabets go out by today's rules (straße.de).
+- **A fifth check: fewer cards for nothing.** The fourth round of fixes made code mode ask about some ordinary commands too; now they go on again, and the checks above stay:
+  - `git switch -c`, `git cherry-pick -x` and other git commands whose letters only look like the risky ones; `git add src/*` and other `*` patterns (a pattern is refused only when it really takes in a key file, like `cat .env*`); checking the local server before the tests (`curl http://localhost:3000 && npm test`); `PYTHONPATH=. pytest`, `VITE_…=…`, `HOST=127.0.0.1` and PowerShell's `$env:NODE_ENV="production";` before a command; `npm --prefix frontend`; more sed and awk forms; `go get`.
+  - A script Lanterna just wrote asks once per version: running it again without a change doesn't ask again, and tests and `--version` never do.
+  - What a command prints hides only real secrets: words like «database», «file» or «github» and public settings (`VITE_…`) are no longer hidden because a setting happens to have that value.
+  - The terminal app's card shows the whole command and why it asks, like the window and the phone. A command that is only too long tells the model to split it, instead of to give up.
+  - Smaller things: the first searches at once open one reading connection; the «outside text» refusal now names helpers and tasks for later too.
 
 ## 1.1.11 — Lanterna in Chrome, finding what's broken, your own helpers
 

@@ -222,7 +222,11 @@ class Store:
         if str(self.path) == ":memory:" or str(self.path).startswith(("\\", "//")):
             return self._db
         r = self._read_db
-        if r is None:
+        if r is not None:
+            return r
+        with self._read_lock:                           # the first searches at once open one, not one each (E12)
+            if self._read_db is not None:
+                return self._read_db
             try:
                 with self._lock:
                     mode = self._db.execute("PRAGMA journal_mode").fetchone()[0]
