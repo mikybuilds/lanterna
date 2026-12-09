@@ -3494,7 +3494,8 @@ class _ChatScreen(Screen):
         self.app.call_from_thread(self._set_model, res.get("current") or "")
 
     def _set_model(self, label: str) -> None:
-        self.query_one("#model", Label).update(label)
+        for w in self.query("#model").results(Label):     # the screen may be gone by now: closing the app while the
+            w.update(label)                                 # model list loads crashed it (NoMatches, macOS CI b38)
 
     # threads -----------------------------------------------------------------
     def _fill_threads(self, threads: list[dict] | None = None) -> None:

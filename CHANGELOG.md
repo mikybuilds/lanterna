@@ -101,6 +101,13 @@
 - **A ninth check: settings files and git, finished.** The coder now also hides a settings file's passwords when it reads or searches the file itself, not only in a command's output, and it never writes the «hidden» stand-in back into a file. Settings files hide only their real secrets: Django's `os.getenv(…)`, Spring's addresses and titles, .NET versions and timeouts, compose image names and `.env.example` placeholders stay readable; `web.config` keys are hidden too.
   - The `.env` check for `git add .` also catches PowerShell's `git add .; git commit …`, works for a project inside a repository's subfolder and for Cyrillic folder names, and no longer blocks a repository whose `.npmrc` or `.env` is already in git.
   - Downloading data and reading it goes on for more kinds of files (fonts, pictures, video, `.jsonl`, `.parquet`, `.xlsx`, model weights other than pickles) and for answers from your own local server; running any script after code came down asks.
+- **A tenth check: editing files with hidden values in them.** A hidden value in what the coder reads now has a numbered stand-in, like «[hidden 2: a value from .env]». When the coder writes that stand-in back in a change, Lanterna puts the real value in its place, so rewriting a file that holds a Firebase key or a test token no longer replaces the key with dots and breaks the app, and the model still never sees the value. A stand-in Lanterna can't put back is never written.
+  - The answer after a change and the hint after a change that didn't fit no longer show the hidden values.
+  - Code that only checks for a private key's first line (`startswith("-----BEGIN …")`) is read and searched whole again; a real private key in a file is hidden line by line, so the line numbers stay right.
+  - Azure connection-string keys (`AccountKey=`, `SharedAccessKey=`), `--requirepass`, Django's `default='django-insecure-…'`, Teams and Mattermost webhook addresses and `local.settings.json` are hidden too; a password before `,ssl=True` no longer takes the rest with it.
+  - The `.env` check for git: `git add -u`, `git add -A src` and `git add . -- ':!.env'` are no longer refused, `git add -A` from a project in a subfolder checks the whole repository, and a repository with submodules is checked too.
+  - `http://localhost:80@example.com` no longer counts as an address on this computer.
+  - The terminal app no longer crashes when it is closed while the list of models is still loading.
 
 ## 1.1.11 — Lanterna in Chrome, finding what's broken, your own helpers
 

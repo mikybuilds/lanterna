@@ -123,6 +123,8 @@ def find(text: str) -> list[Found]:
         add(Found("key", m.start(), m.end(), head + "…", head + DOT))
     for m in _KEY_VALUE.finditer(text):
         v = m.group(1).rstrip(_END)
+        if text[m.end(1):m.end(1) + 1] in ("(", "["):  # token = base64.b64encode(…): code, not a key (tenth check)
+            continue
         if len(v) >= 16 and re.search(r"\d", v) and re.search(r"[A-Za-z]", v):
             add(Found("key", m.start(1), m.start(1) + len(v), v[:3] + "…", DOT))
     for m in _IBAN.finditer(text):

@@ -121,9 +121,9 @@ def test_values_from_key_files_are_hidden_in_what_a_command_prints(tmp_path):
 
 def test_run_and_background_output_go_through_the_filter():
     src = (ROOT / "coder.py").read_text(encoding="utf-8")
-    assert "out = hide_secrets(out, root)" in src
-    assert "first = hide_secrets(job.new_output(), root)" in src
-    assert "new = hide_secrets(j.new_output(), j.cwd)" in src
+    assert "out = self._hide(out, root)" in src                    # (numbered stand-ins since round 201)
+    assert "first = self._hide(job.new_output(), root)" in src
+    assert "new = self._hide(j.new_output(), j.cwd)" in src
 
 
 # ---------------------------------------------------------------- C4: Chrome's read-only run of const/let
