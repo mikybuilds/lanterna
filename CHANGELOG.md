@@ -109,6 +109,7 @@
   - `http://localhost:80@example.com` no longer counts as an address on this computer.
   - The terminal app no longer crashes when it is closed while the list of models is still loading.
 - **An eleventh check: the stand-ins, polished.** Dots in ordinary code (a password field's `••••••••`, a masked card number) are written again; only Lanterna's own masks are refused, and the refusal says to read the file again when it changed. A database password with a comma in it is hidden whole. `git add -p`, `-i` and `-n` are no longer refused, `git --no-pager add .` is checked like `git add .`, and git's answers are read the same in every language. Only secret settings' defaults are hidden (not `CACHE_KEY_PREFIX` or `TOKEN_EXPIRY`). Code that names a private key's first and last line reads whole. A stand-in in a command is refused with a way out (use the environment variable), and stand-in numbers never repeat.
+- **A twelfth check: two steps back from the eleventh.** CSS `[hidden]`, `querySelectorAll('[hidden]')` and PyTorch's `[hidden, cell]` are ordinary code again: written and run without a refusal. A private key inside a service-account JSON file, an indented YAML block or a Python string is hidden again. A stand-in left from before Lanterna started again, or from a file not read in this chat, is refused instead of being filled with another value. `config("SECRET_KEY", cast=str, default=…)` is hidden; `AUTH_USER_MODEL` isn't.
 
 ## 1.1.11 — Lanterna in Chrome, finding what's broken, your own helpers
 

@@ -10,7 +10,7 @@ from lanterna import phoneapp
 from test_round_178 import URL, _on, pa  # noqa: F401  (the fixture)
 
 
-def _wait(cond, s=3.0):
+def _wait(cond, s=10.0):
     end = time.time() + s
     while time.time() < end:
         if cond():
@@ -21,8 +21,8 @@ def _wait(cond, s=3.0):
 
 def test_an_address_ntfy_didnt_take_is_said_again(pa, monkeypatch):  # noqa: F811
     api, cf, nt = pa
-    monkeypatch.setattr(phoneapp, "RETRY_S", (0.05, 0.05, 0.05))
-    down = {"n": 4}                       # the first four posts find the server away
+    monkeypatch.setattr(phoneapp, "RETRY_S", (0.05,) * 5)   # enough tries even if all four misses hit one topic
+    down = {"n": 4}                       # the first four posts find the server away (b40 Windows CI: they did)
 
     def handle(r):
         if down["n"] > 0:

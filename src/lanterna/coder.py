@@ -25,6 +25,7 @@ from __future__ import annotations
 import difflib
 import fnmatch
 import itertools
+import random
 import json
 import os
 import re
@@ -605,7 +606,8 @@ def ps_env_ok(seg: str) -> bool:
 # what Lanterna puts in place of a hidden value: its stand-ins (also a changed one, eleventh K5) and the masks of
 # sensitive.mask (a key's head and four dots, a private key); a password field's ••••••••, a card's «•••• 4242» or
 # «PIN: ••••» are ordinary text (K1)
-_MASKED = re.compile(r"(?i)\[hidden\b[^\]\n]{0,100}\]|\[private key ••••\]|(?<![•\w])[A-Za-z][\w-]{1,11}••••(?!•)")
+_MASKED = re.compile(r"(?i)\[hidden(?:\s*\d+\s*(?::[^\]\n]{0,100})?|\s*:[^\]\n]{1,100})\]|\[private key ••••\]|"
+                     r"(?<![•\w])[A-Za-z][\w-]{1,11}••••(?![•\w])")   # not CSS [hidden], [hidden, cell] (twelfth L1)
 
 
 def _no_placeholder(text: str, before: str = "") -> None:
@@ -1054,7 +1056,7 @@ _PLAIN_WORDS = {"file", "files", "database", "redis", "cookie", "cookies", "gith
 # a description of a secret, not the secret: SESSION_TIMEOUT, spring…cookie.name, ApiVersion, SessionTimeout
 _LABEL = re.compile(
     r"([_.-](cookie|cookie[_.-]name|name|driver|store|provider|lifetime|ttl|expire[sd]?|timeout|path|domain|"
-    r"samesite|same[_.-]site|secure|header|rounds|iterations|length|min|max|version|prefix|count|size|enabled|expiry|"
+    r"samesite|same[_.-]site|secure|header|rounds|iterations|length|min|max|version|prefix|count|size|enabled|expiry|model|"
     r"algorithm|algo|mode|type|scheme|format|port|host|url|uri|endpoint|region|arn|scopes?|"
     r"http[_.-]only|issuer[_.-]uri|redirect[_.-]uri|title|description|image|location)|"
     r"(?<=[a-z])(Version|Timeout|Name|Url|Uri|Path|Port|Host|Title|Description|Lifetime|Expiration|Scheme|Type|Mode|"
@@ -1107,7 +1109,7 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
                              r"([^;'\"\s<>(){}]{4,}?)(?=,\s*\w+\s*=|[;'\"\s<>(){}]|$)", s) + \
                 re.findall(r"(?i)(?<![\w.])(?:AccountKey|SharedAccessKey|SharedAccessSignature|ClientSecret|"
                            r"SharedSecret)\s*=\s*([^;'\"\s]{8,})", s) + \
-                [v for n, v in re.findall(r"\(\s*['\"](\w+)['\"]\s*,\s*(?:default\s*=\s*)?['\"]([^'\"]{8,})['\"]", s)
+                [v for n, v in re.findall(r"\(\s*['\"](\w+)['\"]\s*,\s*(?:\w+\s*=\s*[^,()'\"]+,\s*)*(?:default\s*=\s*)?['\"]([^'\"]{8,})['\"]", s)
                  if _SECRET_KEY.search(n) and not _LABEL.search(n) and not n.lower().startswith(_PUBLIC_VARS)
                  and not re.search(r"publishable|public", n, re.I) and (" " not in v or re.search(r"pass|secret", n, re.I))]:
             # env('SECRET_KEY', default='django-insecure-…'), not env('CACHE_KEY_PREFIX', default=…) (eleventh K4)
@@ -1156,7 +1158,7 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
 
 
 _STAND_LOCK = threading.Lock()
-_STAND_N = itertools.count(1)                           # numbers go on across chats: an old stand-in never means another
+_STAND_N = itertools.count(random.randrange(100, 1000) * 100 + 1)   # and from one start to the next (twelfth L4)                           # numbers go on across chats: an old stand-in never means another
 STAND_MAX = 2000
 _STAND = re.compile(r"\[hidden(?: \d+)?: (?:a value from [^\]\n]{1,80}|a key|a line of a private key)\]")
 
@@ -1193,7 +1195,7 @@ def hide_secrets(out: str, root: Path | None, keep: dict[str, str] | None = None
                 out = re.sub(lead + re.escape(v) + tail, lambda m, w=what: stand(m.group(0), w), out)
     from . import sensitive
     keys = [f for f in sensitive.find(out) if f.kind == "key" and not (
-        out.startswith("-----BEGIN", f.start) and not re.search(r"(?m)^[A-Za-z0-9+/=]{40,}\r?$", out[f.start:f.end]))]
+        out.startswith("-----BEGIN", f.start) and not re.search(r"[A-Za-z0-9+/]{40,}", out[f.start:f.end]))]
     # (code that names a key's first or last line is no key: only a block with a key's body is, J3, eleventh K7)
     if keep is None:
         return sensitive.mask(out, keys) if keys else out
@@ -1672,11 +1674,13 @@ class Coder:
     def _hide(self, text: str, root: Path | None = None) -> str:
         return hide_secrets(text, root or self._root(), self.stand)
 
-    def _unhide(self, text: str, before: str = "") -> str:
+    def _unhide(self, text: str, before: str = "", read: bool = True) -> str:
         """The model's text with the stand-ins it copied turned back into the real values, only those the file
         already has: a key goes back where it was, never into a new file or a new place it could be sent from."""
         text = str(text)
-        for real, token in self.stand.items():
+        with _STAND_LOCK:                               # another chat may add to it meanwhile (twelfth L6)
+            pairs = list(self.stand.items()) if read else []
+        for real, token in pairs:
             if token in text and real in before:
                 text = text.replace(token, real)
         _no_placeholder(text, before)
@@ -1782,7 +1786,8 @@ class Coder:
             raise CodeError("old and new are the same: nothing to change.")
         raw = _read_text(p)
         text = raw.replace("\r\n", "\n")
-        old, new = self._unhide(old, text), self._unhide(new, text)   # stand-ins back to the real values (J1)
+        read = rel in self.seen.get(self.tid(), set())   # (an old stand-in from before a restart: twelfth L4)
+        old, new = self._unhide(old, text, read), self._unhide(new, text, read)   # back to the real values (J1)
         old_n, new_n = str(old).replace("\r\n", "\n"), str(new).replace("\r\n", "\n")
         if not old_n:
             raise CodeError("old is empty. Give the exact text to replace (read the file first).")
