@@ -44,7 +44,7 @@ def test_a_rewrite_from_what_was_read_keeps_the_real_keys(tmp_path):
     (tmp_path / "t.py").write_text(f'TOKEN = "{JWT}"\nSECRET = "Abc123Xyz789Def456"\nTTL = 1\n', encoding="utf-8")
     c = _coder(tmp_path)
     seen = c.read("t.py")
-    assert JWT not in seen and "Abc123Xyz789Def456" not in seen and "[hidden 1:" in seen
+    assert JWT not in seen and "Abc123Xyz789Def456" not in seen and "[hidden " in seen
     body = "\n".join(line.split("\t", 1)[1] for line in seen.split("\n")[1:] if "\t" in line)
     c.write("t.py", body.replace("TTL = 1", "TTL = 2"))
     text = (tmp_path / "t.py").read_text(encoding="utf-8")

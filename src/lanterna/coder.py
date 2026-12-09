@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import difflib
 import fnmatch
+import itertools
 import json
 import os
 import re
@@ -172,6 +173,10 @@ def judge(cmd: str, root: Path) -> dict:
                 "retry": True}
     text = " ".join(str(cmd or "").split())
     low = text.lower()
+    if _MASKED.search(text):                            # echo "[hidden 2: …]" >> config.py (eleventh K5)
+        return {"never": "it has a stand-in for a hidden value ([hidden …]) in it: in a command that is only text, "
+                         "never the value. Use the environment variable instead ($NAME, $env:NAME, os.environ), or "
+                         "change the file with code_edit", "always": [], "prefix": "", "kinds": [], "retry": True}
     for rx, why in _NEVER:
         if re.search(rx, low, re.I):
             return {"never": why, "always": [], "prefix": "", "kinds": []}
@@ -597,14 +602,23 @@ def ps_env_ok(seg: str) -> bool:
     return bool(m) and safe_var(m.group(1), m.group(2).strip("'\""))
 
 
+# what Lanterna puts in place of a hidden value: its stand-ins (also a changed one, eleventh K5) and the masks of
+# sensitive.mask (a key's head and four dots, a private key); a password field's ••••••••, a card's «•••• 4242» or
+# «PIN: ••••» are ordinary text (K1)
+_MASKED = re.compile(r"(?i)\[hidden\b[^\]\n]{0,100}\]|\[private key ••••\]|(?<![•\w])[A-Za-z][\w-]{1,11}••••(?!•)")
+
+
 def _no_placeholder(text: str, before: str = "") -> None:
-    """A stand-in that couldn't be turned back (from another session, or a masked ••••) is never written into a file
-    in place of the real value (tenth check J1, J7)."""
-    if _STAND.search(text) or ("••••" in text and "••••" not in before):
-        raise CodeError("This text has a stand-in for a hidden value that Lanterna can't put back here ([hidden …] or "
-                        "••••): a hidden value goes back only into the file it came from. Use code_edit on the other "
-                        "lines only (old may be part of a line); to use the value elsewhere, read it from the "
-                        "environment (os.environ, process.env); if the value itself must change, tell the user.")
+    """A stand-in that couldn't be turned back (another session's, or a masked key) is never written into a file in
+    place of the real value (tenth check J1, J7); one the file already has (a test about stand-ins) may stay."""
+    new = [m.group(0) for m in _MASKED.finditer(text) if m.group(0) not in before]
+    if new:
+        raise CodeError(f"This text has {new[0]!r}, a stand-in for a hidden value that Lanterna can't put back here. "
+                        "A hidden value goes back only into the file it was read from, with the stand-in from this "
+                        "chat's latest code_read of it: if the file changed since (or Lanterna started again), read it "
+                        "again and use the new stand-ins. Otherwise use code_edit on the other lines only (old may be "
+                        "part of a line); to use the value elsewhere, read it from the environment (os.environ, "
+                        "process.env); if the value itself must change, tell the user.")
 
 
 _DATA = re.compile(r"\.(json|jsonl|ndjson|geojson|csv|tsv|txt|html?|xml|md|ya?ml|log|svg|png|jpe?g|gif|webp|avif|bmp|"
@@ -929,6 +943,8 @@ def key_files(root: Path, configs: bool = False, _cache: dict = {}) -> list[Path
 
 
 _LOOSE: dict[str, tuple[float, float, list[str]]] = {}
+_TOPS: dict[str, tuple[float, str]] = {}
+_GIT_ENV = {**os.environ, "LC_ALL": "C", "LANGUAGE": "C", "GIT_TERMINAL_PROMPT": "0"}
 
 
 def _git_add_scope(ws: list[str]) -> str:
@@ -937,14 +953,14 @@ def _git_add_scope(ws: list[str]) -> str:
     if not ws or _program(ws[0]) != "git":
         return ""
     i = 1
-    while i < len(ws) and ws[i] in ("-C", "-c"):        # git -C . add .
-        i += 2
+    while i < len(ws) and ws[i].startswith("-"):        # git -C . add ., git --no-pager add . (eleventh check)
+        i += 2 if ws[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path") else 1
     if i >= len(ws) or ws[i] != "add":
         return ""
     args = ws[i + 1:]
     flags = [a for a in args if a.startswith("-") and a != "--"]
     specs = [a for a in args if not a.startswith("-")]
-    if any(f in ("-u", "--update") or re.fullmatch(r"-[a-zA-Z]*u[a-zA-Z]*", f) for f in flags) or \
+    if any(f in ("-u", "--update", "--dry-run") or re.fullmatch(r"-[a-zA-Z]*[un][a-zA-Z]*", f) for f in flags) or \
             any(s.startswith((":!", ":^", ":(exclude")) for s in specs):
         return ""                                       # tracked files only, or the user leaves files out (J9)
     every = (".", "./", ".\\", "*", ":/", ":/.")
@@ -953,7 +969,7 @@ def _git_add_scope(ws: list[str]) -> str:
     if any(s in (":/", ":/.") for s in specs) or (not specs and any(f in ("-A", "--all", "--no-ignore-removal")
                                                                     for f in flags)):
         return "repo"                                   # from a subfolder, -A takes in the whole repository
-    return "folder" if specs or flags else ""
+    return "folder" if specs else ""                # git add -p / -i / -v: no new files (eleventh K3)
 
 
 def unignored_keys(root: Path | None, whole_repo: bool = False) -> list[str]:
@@ -962,14 +978,19 @@ def unignored_keys(root: Path | None, whole_repo: bool = False) -> list[str]:
     if root is None:
         return []
     if whole_repo:                                  # git add -A in apps/web takes in packages/api/.env too (J9)
-        try:
-            top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True,
-                                 encoding="utf-8", errors="replace", timeout=10,
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
-            if top:
-                root = Path(top)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        hit = _TOPS.get(str(root))
+        if hit and time.time() - hit[0] < 60:           # (asked once a minute: eleventh K9)
+            top = hit[1]
+        else:
+            try:
+                top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True,
+                                     encoding="utf-8", errors="replace", timeout=10, env=_GIT_ENV,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                top = ""
+            _TOPS[str(root)] = (time.time(), top)
+        if top:
+            root = Path(top)
     try:                                            # renewed as soon as .gitignore changes
         stamp = (root / ".gitignore").stat().st_mtime
     except OSError:
@@ -991,15 +1012,16 @@ def unignored_keys(root: Path | None, whole_repo: bool = False) -> list[str]:
         try:                                        # (a project in a repo's subfolder works too: ninth check I4)
             return subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(root), *args],
                                   input="\0".join(rels), capture_output=True, encoding="utf-8", errors="replace",
-                                  timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                  timeout=10, env=_GIT_ENV, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError):
             return None
     r = git("check-ignore", "-z", "--stdin")       # бекенд/.env comes back as it is (I8)
-    if r is not None and r.returncode == 128 and "submodule" in (r.stderr or ""):
-        mods = git("ls-files", "-s", "-z")              # a submodule's own files are its own repo's business (J5)
+    if r is not None and r.returncode == 128:
+        mods = git("ls-files", "-s", "-z")              # a submodule's own files are its own repo's business (J5),
         subs = [x.split("\t", 1)[1] for x in (mods.stdout.split("\0") if mods else []) if x.startswith("160000")]
-        rels = [x for x in rels if not any(x == m or x.startswith(m + "/") for m in subs)]
-        r = git("check-ignore", "-z", "--stdin")
+        if subs:                                        # whatever language git speaks (eleventh K10)
+            rels = [x for x in rels if not any(x == m or x.startswith(m + "/") for m in subs)]
+            r = git("check-ignore", "-z", "--stdin") if rels else None
     if r is None or r.returncode not in (0, 1):
         _LOOSE[str(root)] = (time.time(), stamp, [])
         return []                                   # not a git folder, or no git
@@ -1032,7 +1054,7 @@ _PLAIN_WORDS = {"file", "files", "database", "redis", "cookie", "cookies", "gith
 # a description of a secret, not the secret: SESSION_TIMEOUT, spring…cookie.name, ApiVersion, SessionTimeout
 _LABEL = re.compile(
     r"([_.-](cookie|cookie[_.-]name|name|driver|store|provider|lifetime|ttl|expire[sd]?|timeout|path|domain|"
-    r"samesite|same[_.-]site|secure|header|rounds|iterations|length|min|max|version|prefix|count|size|enabled|"
+    r"samesite|same[_.-]site|secure|header|rounds|iterations|length|min|max|version|prefix|count|size|enabled|expiry|"
     r"algorithm|algo|mode|type|scheme|format|port|host|url|uri|endpoint|region|arn|scopes?|"
     r"http[_.-]only|issuer[_.-]uri|redirect[_.-]uri|title|description|image|location)|"
     r"(?<=[a-z])(Version|Timeout|Name|Url|Uri|Path|Port|Host|Title|Description|Lifetime|Expiration|Scheme|Type|Mode|"
@@ -1081,11 +1103,14 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
                 vals.add(pw)
         if kind == "example":
             continue
-        for pw in re.findall(r"(?i)(?<![\w.])(?:(?:password|pwd)\s*=|requirepass['\"]?\s*[=,\s]\s*['\"]?)\s*([^;,'\"\s<>(){}]{4,})", s) + \
+        for pw in re.findall(r"(?i)(?<![\w.])(?:(?:password|pwd)\s*=|requirepass['\"]?\s*[=,\s]\s*['\"]?)\s*"
+                             r"([^;'\"\s<>(){}]{4,}?)(?=,\s*\w+\s*=|[;'\"\s<>(){}]|$)", s) + \
                 re.findall(r"(?i)(?<![\w.])(?:AccountKey|SharedAccessKey|SharedAccessSignature|ClientSecret|"
                            r"SharedSecret)\s*=\s*([^;'\"\s]{8,})", s) + \
-                re.findall(r"(?i)\bdefault\s*=\s*['\"]([^'\"]{12,})['\"]", s if re.search(
-                    r"(?i)(secret|key|token|pass)\w*['\"]?\s*[,)]", s) else ""):   # env('SECRET_KEY', default='…')
+                [v for n, v in re.findall(r"\(\s*['\"](\w+)['\"]\s*,\s*(?:default\s*=\s*)?['\"]([^'\"]{8,})['\"]", s)
+                 if _SECRET_KEY.search(n) and not _LABEL.search(n) and not n.lower().startswith(_PUBLIC_VARS)
+                 and not re.search(r"publishable|public", n, re.I) and (" " not in v or re.search(r"pass|secret", n, re.I))]:
+            # env('SECRET_KEY', default='django-insecure-…'), not env('CACHE_KEY_PREFIX', default=…) (eleventh K4)
             if not _plain_password(pw):                 # Server=db;User Id=sa;Password=x; (appsettings.json)
                 vals.add(pw)
         pairs = re.findall(r"\"([^\"]+)\"\s*:\s*\"([^\"]*)\"", s)          # JSON
@@ -1130,6 +1155,9 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
     return sorted(vals, key=len, reverse=True)
 
 
+_STAND_LOCK = threading.Lock()
+_STAND_N = itertools.count(1)                           # numbers go on across chats: an old stand-in never means another
+STAND_MAX = 2000
 _STAND = re.compile(r"\[hidden(?: \d+)?: (?:a value from [^\]\n]{1,80}|a key|a line of a private key)\]")
 
 
@@ -1144,9 +1172,12 @@ def hide_secrets(out: str, root: Path | None, keep: dict[str, str] | None = None
     def stand(real: str, what: str) -> str:
         if keep is None:
             return f"[hidden: {what}]"
-        if real not in keep:
-            keep[real] = f"[hidden {len(keep) + 1}: {what}]"
-        return keep[real]
+        with _STAND_LOCK:                               # one number per value, never twice (eleventh K8)
+            if real not in keep:
+                while len(keep) >= STAND_MAX:           # (a dev server's log can bring a new token every request)
+                    keep.pop(next(iter(keep)))
+                keep[real] = f"[hidden {next(_STAND_N)}: {what}]"
+            return keep[real]
 
     if root is not None:
         for v, name in secret_values(root):
@@ -1162,7 +1193,8 @@ def hide_secrets(out: str, root: Path | None, keep: dict[str, str] | None = None
                 out = re.sub(lead + re.escape(v) + tail, lambda m, w=what: stand(m.group(0), w), out)
     from . import sensitive
     keys = [f for f in sensitive.find(out) if f.kind == "key" and not (
-        out.startswith("-----BEGIN", f.start) and "-----END" not in out[f.start:f.end])]   # code that checks a header
+        out.startswith("-----BEGIN", f.start) and not re.search(r"(?m)^[A-Za-z0-9+/=]{40,}\r?$", out[f.start:f.end]))]
+    # (code that names a key's first or last line is no key: only a block with a key's body is, J3, eleventh K7)
     if keep is None:
         return sensitive.mask(out, keys) if keys else out
     for f in sorted(keys, key=lambda f: f.start, reverse=True):
