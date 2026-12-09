@@ -610,6 +610,7 @@ const STR = {
   "Open the chat": { uk: "Відкрити чат", it: "Apri la chat" },
   "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": { uk: "Останнім часом вона не відповідала вчасно, тож {t} Lanterna питає інші. Її ліміт не вичерпано.", it: "Di recente non ha risposto in tempo, quindi per {t} Lanterna chiede agli altri. Il suo limite non è esaurito." },
   "It runs code written right in the command, which can do anything.": { uk: "Вона виконує код, написаний прямо в команді, а він може зробити що завгодно.", it: "Esegue codice scritto direttamente nel comando, che può fare qualsiasi cosa." },
+  "Lanterna doesn't know this command well, so it asks every time.": { uk: "Lanterna не знає цієї команди достатньо добре, тому питає щоразу.", it: "Lanterna non conosce abbastanza bene questo comando, quindi chiede ogni volta." },
 };
 let LANG = "en";
 let S = null;          // backend state (declared before t(), which reads its strings)
@@ -1782,6 +1783,22 @@ function renderQuick() {
 const MODES = [["ask", "Ask first"], ["semi", "Semi-automatic"], ["full", "Automatic"]];
 const SYNC_ERR = { drive_full: "Your Google Drive is full, so Lanterna can't save its copy there. Free some space in Drive: Lanterna tries again by itself.", drive_busy: "Google Drive asked to wait a little. Lanterna tries again by itself in a few minutes." };   // sync stays signed in
 let panelState = {};
+// "Ask Lanterna" in the page's menu (sidepanel.js) arrives as soon as this page loads, often before Lanterna
+// knows its extension's id: the listener starts at once and keeps early questions until then (third audit C9)
+let panelAsks = [];
+window.addEventListener("message", e => {
+  if (!e.data || e.data.lanterna !== "ask" || !e.data.ask) return;
+  panelAsks.push({ origin: e.origin, ask: e.data.ask, at: Date.now() });
+  flushPanelAsks();
+});
+function flushPanelAsks() {
+  // only Lanterna's own extension (its id is fixed by the manifest's key), not any other one (second audit B8)
+  const own = panelState && panelState.id ? "chrome-extension://" + panelState.id : "";
+  if (!own || !$("#p-tab")) return;
+  const now = Date.now(), keep = panelAsks;
+  panelAsks = [];
+  for (const m of keep) if (m.origin === own && now - m.at < 30000) panelAsk(m.ask);
+}
 let recDialog = false;                                 // the "name this shortcut" dialog is open
 function renderPanel() {
   renderMain();
@@ -1804,11 +1821,6 @@ function renderPanel() {
       else toast(t("Do the steps in the tab, then press Stop recording."));
     } finally { b.disabled = false; paintPanel(); }
   };
-  window.addEventListener("message", e => {               // "Ask Lanterna" in the page's menu (sidepanel.js)
-    // only Lanterna's own extension (its id is fixed by the manifest's key), not any other one (second audit B8)
-    const own = panelState && panelState.id ? "chrome-extension://" + panelState.id : "";
-    if (own && e.origin === own && e.data && e.data.lanterna === "ask" && e.data.ask) panelAsk(e.data.ask);
-  });
   paintPanel();
   setInterval(paintPanel, 3000);
 }
@@ -1819,6 +1831,7 @@ async function paintPanel() {
   panelState = st;
   const chip = $("#p-tab");
   if (!chip) return;
+  if (panelAsks.length) flushPanelAsks();
   const tab = st.tab || {};
   chip.querySelector("span").textContent = tab.title || tab.url || t("No tab");
   chip.title = tab.url || "";
@@ -5250,7 +5263,8 @@ function diffHtml(d) {
   }).join("\n");
 }
 const CODE_WHY = { publish: "It sends code out of this computer (push, publishing, deploying).", delete: "It deletes files.",
-  outside: "It reaches outside the project's folder.", inline: "It runs code written right in the command, which can do anything." };
+  outside: "It reaches outside the project's folder.", inline: "It runs code written right in the command, which can do anything.",
+  unknown: "Lanterna doesn't know this command well, so it asks every time." };
 function codeCardExtra(k, d) {
   if (k === "code_run") {
     return `<pre class="cc-prev cc-cmd">${esc(d.cmd || "")}</pre>

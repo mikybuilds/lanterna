@@ -401,7 +401,20 @@ def card_preview(msg: EmailMessage) -> dict:
 
 
 # blank lines and lines of invisible characters (spaces, braille blanks, Hangul fillers, zero-width marks)
-_BLANK_LINE = re.compile(r"^[\s\u00a0\u115f\u1160\u180e\u200b-\u200f\u2028\u2029\u202f\u205f-\u2064\u2800\u3000\u3164\ufeff\uffa0]*$")
+_BLANK_EXTRA = set("ᅟᅠ⠀ㅤﾠ឴឵")   # letters that draw nothing (Hangul fillers, Braille blank)
+
+
+def _blank(line: str) -> bool:
+    """Nothing visible on the line: spaces of any kind, format marks (soft hyphen, zero-width, direction marks),
+    lone combining marks and variation selectors, and fillers that draw nothing (third audit C11)."""
+    import unicodedata
+    for ch in line:
+        if ch.isspace() or ch in _BLANK_EXTRA:
+            continue
+        if unicodedata.category(ch) in ("Zs", "Zl", "Zp", "Cf", "Mn", "Me", "Cc"):
+            continue
+        return False
+    return True
 
 
 def _squeeze(body: str) -> str:
@@ -409,7 +422,7 @@ def _squeeze(body: str) -> str:
     down out of sight still shows on the card (second audit A6). What is sent stays as it was."""
     out, run = [], 0
     for line in body.split("\n") + ["x"]:
-        if _BLANK_LINE.match(line):
+        if _blank(line):
             run += 1
             continue
         if run > 2:

@@ -3808,9 +3808,14 @@ class Api:
         if top > s.agent_mail_seen and not s.agent_mail_seen:   # the very first check: only where the mailbox is
             s.agent_mail_seen = top
             s.save()
-        else:                                    # the rest only once a model has looked at them (second audit B6):
-            self._mail_top = top                 # a check without internet doesn't lose them
-        return new
+            return []
+        # the model sees at most agent.MAIL_MAX letters: the oldest ones first, and only those count as seen, so
+        # the rest come next time instead of being marked seen unshown (third audit C15)
+        from .agent import MAIL_MAX
+        new = sorted(new, key=uid)[:MAIL_MAX]
+        # the rest only once a model has looked at them (second audit B6): a check without internet doesn't lose them
+        self._mail_top = max((uid(m) for m in new), default=0)
+        return new[::-1]                         # newest first, as the list shows them
 
     def _mail_seen(self) -> None:
         top, self._mail_top = getattr(self, "_mail_top", 0), 0

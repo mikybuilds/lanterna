@@ -228,17 +228,35 @@ def has_recycle_bin(p: Path) -> bool:
 
 def _trash_linux(paths: list[Path]) -> None:
     gio = shutil.which("gio")
+    if not gio:                                         # every item first: nothing moves if one can't (third audit C12)
+        files = _trash_home() / "files"
+        files.mkdir(parents=True, exist_ok=True)
+        for p in paths:
+            if os.stat(p).st_dev != os.stat(files).st_dev:
+                raise WorkError(f"'{p.name}' is on another disk; the Trash can't take it, so Lanterna leaves it. "
+                                "The user can delete it themselves.")
+    done: list[Path] = []
     for p in paths:
-        if gio:
-            r = subprocess.run([gio, "trash", "--", str(p)], capture_output=True, text=True, timeout=60)
-            if r.returncode == 0 and not p.exists():
-                continue
-        _trash_freedesktop(p)
+        try:
+            if gio:
+                r = subprocess.run([gio, "trash", "--", str(p)], capture_output=True, text=True, timeout=60)
+                if r.returncode == 0 and not p.exists():
+                    done.append(p)
+                    continue
+            _trash_freedesktop(p)
+            done.append(p)
+        except (OSError, WorkError, subprocess.SubprocessError) as e:
+            raise TrashStopped(f"The Trash couldn't take '{p.name}' ({e})"
+                               + (f"; {len(done)} other item(s) went there before it." if done else "."), done) from e
+
+
+def _trash_home() -> Path:
+    return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "Trash"
 
 
 def _trash_freedesktop(p: Path) -> None:
     """The Trash of the freedesktop.org spec, in the home folder's own disk only."""
-    base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "Trash"
+    base = _trash_home()
     files, info = base / "files", base / "info"
     files.mkdir(parents=True, exist_ok=True)
     info.mkdir(parents=True, exist_ok=True)

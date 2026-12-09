@@ -10,7 +10,8 @@ How much it asks first (Settings → Computer → Code, like the PC modes):
 - "semi": files change without a card (Undo puts them back); a command asks once, and after the user's OK the
   same kind of command ("npm …", "git …") goes on by itself in that chat;
 - "full": nothing asks, except what always asks (the user's choice): sending code out (git push, publishing,
-  deploying), deleting files, and anything outside the project's folder. A few commands are never run at all
+  deploying), deleting files, anything outside the project's folder, code given in the command itself, and any
+  command that isn't an everyday development command (see known(): 1.1.12b32). A few commands are never run at all
   (formatting a disk, switching the computer off, changing how Windows starts).
 
 Before a file changes, its old text is kept (Lanterna's own folder, code-undo): «Undo» under the answer puts back
@@ -54,7 +55,9 @@ SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", ".my
 NOTES = ("LANTERNA.md", "AGENTS.md", "CLAUDE.md")
 NOTES_MAX = 6000
 _SECRET_NAME = re.compile(r"(^|/)(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)|"
-                          r".*credentials.*\.json|.*secret.*\.json|\.npmrc|\.pypirc|\.netrc|service[-_]?account.*\.json)$",
+                          r".*credentials.*\.json|.*secret.*\.json|\.npmrc|\.pypirc|\.netrc|service[-_]?account.*\.json|"
+                          r"\.aws/credentials|\.git-credentials|\.docker/config\.json|secrets?\.ya?ml|\.envrc|"
+                          r"wp-config\.php|local\.properties|\.htpasswd|.*\.kdbx)$",
                           re.I)
 _SAFE_ENV = re.compile(r"\.env\.(example|sample|template|dist)$", re.I)
 
@@ -88,30 +91,63 @@ _PUBLISH = re.compile(r"\bgit\b[^;&|\n]*?\spush\b|\bgit\b[^;&|\n]*?\s(config\b[^
                       r"\b(fly|flyctl)\s+deploy\b|\bdocker\s+push\b|\bsurge\b|\bgh-pages\b|\bheroku\b|\brailway\s+up\b|"
                       r"\bdotnet\s+nuget\s+push\b|\bgcloud\b.*\bdeploy\b|\baz\b.*\bdeploy\b|\bscp\b|\brsync\b.*:|"
                       # sending files or data out: uploads, posts (1.1.12b30, audit A2)
-                      r"\bcurl\b[^;&|\n]*\s(-[a-zA-Z]*[FTd]\b|--(data|data-\w+|form|upload-file|json)\b)|"
+                      r"\bcurl\b[^;&|\n]*\s((?-i:-[a-zA-Z]*[FTd])\b|--(data|data-\w+|form|upload-file|json)\b)|"
                       r"\bwget\b[^;&|\n]*--post-(file|data)\b|\b(invoke-webrequest|invoke-restmethod|iwr|irm)\b[^;&|\n]*"
                       r"\s-(method\s+(post|put|patch)|infile|body)\b|\b(ftp|sftp|tftp|nc|ncat|netcat)\b|"
-                      r"\bgh\s+api\b[^;&|\n]*\s(-X|--method)\s*=?\s*(post|put|patch|delete)\b|\bgh\s+api\b[^;&|\n]*\s(-f|-F|--field|--raw-field|--input)\b", re.I)
+                      r"\bgh\s+api\b[^;&|\n]*\s(-X|--method)\s*=?\s*(post|put|patch|delete)\b|\bgh\s+api\b[^;&|\n]*\s(-f|-F|--field|--raw-field|--input)\b|"
+                      # 1.1.12b32 (third audit C1): attached short options, config files, shortened PowerShell names…
+                      r"\bcurl\b[^;&|\n]*\s(?-i:-[a-zA-Z]*[FTdK])|\bcurl\b[^;&|\n]*\s--(config|upload|data|form)\S*|"
+                      r"\bwget\b[^;&|\n]*--(body-\w+|method)\b|\b(invoke-webrequest|invoke-restmethod|iwr|irm)\b[^;&|\n]*"
+                      r"\s-(me\w*\s*:?\s*(post|put|patch|delete)|inf\w*|bo\w*)\b|\bsend-mailmessage\b|\bstart-bitstransfer\b|"
+                      r"\bbitsadmin\b|\bgit\s+(send-pack|http-push|send-email|request-pull)\b|"
+                      r"\bgh\s+(issue|pr|release|gist|repo)\s+(create|comment|edit|upload|fork)\b|\bssh\b|\brclone\b|"
+                      r"\baws\s+s3\b|\bgsutil\b|\baz\s+storage\b|\bnpm\s+unpublish\b|"
+                      # serving the folder to the network: other computers could read it (.env included)
+                      r"-m\s+http\.server\b(?![^;&|\n]*--bind\s+(127\.0\.0\.1|localhost))|"
+                      r"(--host|--bind|-b|-h|-S|--listen)[=\s]+(0\.0\.0\.0|::|\[::\])|runserver\s+0\.0\.0\.0|"
+                      r"\bvite\b[^;&|\n]*\s--host(\s|$)", re.I)
 # code given on the command line itself (python -c, node -e, powershell -command…): it can do anything at all, so it
 # always asks; a script file in the project is something the user can see and Undo covers (1.1.12b30, audit A2)
 _INLINE = re.compile(r"\b(python[\d.]*|py|pythonw)\s+(-\w*\s+)*-c\b|\b(node|bun)\s+(-\w+\s+)*(-e|-p|--eval|--print)\b|"
                      r"\bdeno\s+eval\b|\b(powershell|pwsh)(\.exe)?\b[^;&|\n]*\s-(c|command|e|ec|encodedcommand)\b|"
                      r"\b(bash|sh|zsh|dash)\s+(-\w+\s+)*-c\b|\bcmd(\.exe)?\s+/[ck]\b|\b(iex|invoke-expression)\b|"
                      r"\[(system\.)?(io|net|diagnostics)\.|\b(ruby|perl)\s+(-\w+\s+)*-e\b|\bphp\s+(-\w+\s+)*-r\b|"
-                     r"\bstart-process\b|\bwscript\b|\bcscript\b|\bmshta\b|\brundll32\b", re.I)
-_DELETE = re.compile(r"(^|[\s;&|(])(rm|rmdir|rd|del|erase|unlink|shred|ri|remove-item|clear-content)(\s|$)|"
-                     r"\bgit\s+(rm|clean)\b|\bgit\s+reset\s+--hard\b|\bgit\s+(checkout|restore)\s+(--\s+)?\.(\s|$)|"
+                     r"\bstart-process\b|\bwscript\b|\bcscript\b|\bmshta\b|\brundll32\b|"
+                     # 1.1.12b32 (third audit C1)
+                     r"\bgit\b(\s+-\S+)*\s+(-c\s|--config-env\b|--upload-pack\b|--exec\b)|core\.(fsmonitor|hookspath|"
+                     r"sshcommand|pager|editor|askpass|gitproxy)|diff\.external|\bforfiles\b|\bwmic\b|\bmsiexec\b|"
+                     r"\bpcalua\b|\bconhost\b|\bmake\b[^;&|\n]*--eval|\b(npx|npm\s+exec|pnpm\s+exec|yarn\s+exec)\s+(-\S+\s+)*(-c|--call)\b|"
+                     r"\b(powershell|pwsh)(\.exe)?\b[^;&|\n]*\s-e\w*\b|\b(python[\d.]*|py|pythonw)\s+(-\w+\s+)*-\w*c\w*\b|"
+                     r"\b(npx|bunx|pnpx)\s+(-\S+\s+)*(tsx|ts-node|node)\s+(-\S+\s+)*(-e|-p|--eval|--print)\b|"
+                     r"\b(node|bun|deno|tsx|ts-node)\s+(-\S+\s+)*(-\w*e|-p|--eval|--print)\b|\b(perl|ruby)\s+(-\w+\s+)*-\w*e\b|"
+                     r"\bphp\s+(-\w+\s+)*-(r|B|E|R|F)\b|-m\s+timeit\b", re.I)
+_DELETE = re.compile(r"(^|(?<!git)[\s;&|(])(rm|rmdir|rd|del|erase|unlink|shred|ri|remove-item|clear-content)(\s|$)|"
+                     r"\bgit\s+rm\b(?![^;&|\n]*--cached)|\bgit\s+clean\b|\bgit\s+reset\s+--hard\b|\bgit\s+(checkout|restore)\s+(--\s+)?\.(\s|$)|"
                      r"\bgit\s+branch\s+-D\b|\bgit\s+stash\s+(drop|clear)\b|\brimraf\b|\bshutil\.rmtree\b|"
                      r"\bos\.(remove|unlink|rmdir)\b|\bfs\.(rm|rmSync|unlinkSync|rmdirSync)\b|\bdel-tree\b|"
-                     r"\bfind\b.*\s-delete\b", re.I)
+                     r"\bfind\b.*\s-delete\b|"
+                     # 1.1.12b32 (third audit C1): mirrors, emptying the Recycle Bin, throwing away changes, killing
+                     r"\brobocopy\b[^;&|\n]*/(mir|purge)\b|\brsync\b[^;&|\n]*--delete|\bclear-recyclebin\b|"
+                     r"\bgit\s+restore\b(?![^;&|\n]*--staged(?![^;&|\n]*--worktree))|"
+                     r"\bgit\s+(checkout|switch)\b[^;&|\n]*\s(-f|--force|--discard-changes)\b|\bgit\s+checkout\s+(\S+\s+)?--\s|"
+                     r"\bcmake\s+-E\s+(rm|remove\w*)\b|(^|[\s;&|])(kill|pkill|killall|taskkill|tskill)(\s|$)|"
+                     r"\bstop-process\b|\b(winget|choco|scoop)\s+(uninstall|remove)\b|\bnpm\s+unpublish\b|"
+                     r"\b(pip|pip3|uv\s+pip)\s+uninstall\b[^;&|\n]*\s-y\b|\bdocker\s+(rm|rmi|system\s+prune|volume\s+rm)\b", re.I)
 _OUTSIDE_WORDS = re.compile(r"\b(reg(\.exe)?\s+(add|import|copy)|set-itemproperty|new-itemproperty|setx|"
                             r"sc(\.exe)?\s+(config|create|delete|stop)|schtasks|netsh|new-service|"
                             r"set-service|stop-service|start-service|takeown|icacls|attrib|mklink|"
                             r"sudo|su\s|chown|chmod\s+-R\s+/|systemctl|launchctl|crontab|"
-                            r"\[environment\]::setenvironmentvariable|\$env:path\s*=)\b|hk(lm|cu|cr|u)\\|hk(lm|cu):", re.I)
+                            r"\[environment\]::setenvironmentvariable|\$env:path\s*=)\b|hk(lm|cu|cr|u)\\|hk(lm|cu):|"
+                            # 1.1.12b32 (third audit C1)
+                            r"\bgit\s+config\b[^;&|\n]*--(global|system)\b|\b(npm|pnpm|yarn)\s+config\s+set\b|"
+                            r"\b(npm|pnpm|yarn|bun)\s+(i|install|add|remove|uninstall|link)\b[^;&|\n]*\s(-g|--global)\b|"
+                            r"\bln\s+(-\w*s|--symbolic)|-itemtype\s+[\"']?(symboliclink|junction|hardlink)|\bprintenv\b|"
+                            r"\b(gci|get-childitem|dir|ls|get-item)\s+env:|(^|[;&|]\s*)(env|set)\s*($|[;&|])|"
+                            r"(^|[;&|]\s*)(cd|set-location|sl|pushd)\s+[\\/](\s|$)|\bfile:/", re.I)
 _ABS = re.compile(r"""(?<![\w./\\-])(?:[a-zA-Z]:[\\/][^\s'"`;|&<>)]*|\\\\[^\s'"`;|&<>)]+|~[\\/]?[^\s'"`;|&<>)]*|"""
                   r"""/(?:home|root|etc|usr|var|opt|bin|sbin|boot|dev|proc|sys|mnt|media|srv|tmp|Users|Library|"""
-                  r"""System|Applications|Volumes)\b[^\s'"`;|&<>)]*)""")
+                  r"""System|Applications|Volumes|run|snap|lib|lib64|nix|private|cygdrive|lost\+found)\b[^\s'"`;|&<>)]*|"""
+                  r"""\\(?![\\\s])[^\s'"`;|&<>)]*\\[^\s'"`;|&<>)]*|\\(?:Users|Windows|Program\sFiles|ProgramData)\b[^\s'"`;|&<>)]*)""")
 _VARS = re.compile(r"\$env:(userprofile|appdata|localappdata|programfiles|windir|systemroot|temp|home)|"
                    r"%(userprofile|appdata|localappdata|programfiles|windir|systemroot|temp|homepath)%|\$home\b|\$HOME\b",
                    re.I)
@@ -131,12 +167,14 @@ def judge(cmd: str, root: Path) -> dict:
     plain_text = re.sub(r"""\.(exe|cmd|bat)["']?(?=\s|$)""", " ", text, flags=re.I)     # "C:\...\git.exe" push → git push
     if _PUBLISH.search(plain_text):
         always.append("publish")
-    if _DELETE.search(plain_text) or re.search(r"[\s\"'(]((remove|clear)-item|rm|del|rmdir)\s", " " + plain_text, re.I):
+    if _DELETE.search(plain_text) or re.search(r"(?<!git)[\s\"'(]((remove|clear)-item|rm|del|rmdir)\s", " " + plain_text, re.I):
         always.append("delete")
     if _OUTSIDE_WORDS.search(text) or _VARS.search(text) or _leaves(text, root):
         always.append("outside")
     if _INLINE.search(plain_text) or not plain(text):
         always.append("inline")
+    if not always and not known(text):                  # third audit C1: only known commands go on by themselves
+        always.append("unknown")
     if reads_secret(text):                              # cat .env, curl -F f=@.env, git show HEAD:.env …
         return {"never": "it reads a file with keys or passwords, which Lanterna never opens or sends to a model",
                 "always": [], "prefix": "", "kinds": []}
@@ -193,38 +231,262 @@ def plain(text: str) -> bool:
     """True: programs with arguments only. False: variables, $(…), backticks, (…), {…}, [Type]::, dot-sourcing, a
     shell or Start-Process anywhere, an interpreter given code instead of a script file."""
     no_single = re.sub(r"'[^']*'", "''", text)
-    if re.search(r"[$`]", no_single):                 # PowerShell runs $(…) and reads $x even inside "…"
+    if re.search(r"\$[\w({:?@$!]|`", no_single):     # PowerShell runs $(…) and reads $x even inside "…"
         return False
     bare = re.sub(r"\"[^\"]*\"", '""', no_single)
-    if re.search(r"[(){}%]|\]::|@\"|@'", bare):
-        return False
+    bare = re.sub(r"@\{\d+\}", "", bare)               # git stash pop stash@{0}
+    if re.search(r"[(){}]|\]::|@\"|@'|%\w+%|(^|\s)%(\s|$)", bare):
+        return False                                   # (…) {…} [Type]:: here-strings %VAR% and «%» (ForEach-Object)
     for seg in _segments(text):
         words = _words(seg)
         if not words:
             continue
-        if seg.strip().startswith((".", "[", "&&")) and not seg.strip().startswith(("./", ".\\", "..")):
-            return False
-        if seg.strip().startswith("&") and not re.match(r"&\s*[\"']?[^\s\"']+\.(exe|com)[\"']?(\s|$)", seg.strip(), re.I):
+        s = seg.strip()
+        if _ACTIVATE.fullmatch(s):
+            continue
+        if s.startswith("[") or re.match(r"\.\s", s) or s == ".":
+            return False                                # [Type] calls, dot-sourcing a script (". .\x.ps1")
+        if s.startswith("&") and not re.match(r"&\s*[\"']?[^\s\"']+\.(exe|com)[\"']?(\s|$)", s, re.I):
             return False                                # & runs whatever follows: only a program's own path
         first = _program(words[0])
         if first in _SHELLS:
             return False
-        if any(_program(w) in _SHELLS for w in words[1:] if not w.startswith(("'", '"', "-"))) and first in {"npx", "pnpx", "bunx", "uvx", "pipx"}:
+        if first in {"npx", "pnpx", "bunx", "uvx", "pipx"} and any(
+                _program(w) in _SHELLS for w in words[1:] if not w.startswith(("'", '"', "-"))):
             return False
-        if first in _INTERP:
-            args = [w.strip("'\"") for w in words[1:]]
-            if any(a.lower() in ("-c", "-e", "-p", "-pe", "-r", "--eval", "--print", "-x", "eval", "--input-type=module",
-                                  "--input-type=commonjs", "-command", "-ec") for a in args):
-                return False
-            if not any(_SCRIPT.search(a) for a in args if not a.startswith("-")) and "-m" not in args \
-                    and not (first in ("deno", "bun") and args and args[0] in ("run", "test", "task", "install", "x")) \
-                    and not any(a in ("--version", "-V", "--help", "-h") for a in args):
-                return False                            # code from a pipe or the keyboard, not from a file
+        if first in _INTERP and not _interp_ok(first, [w.strip("'\"") for w in words[1:]]):
+            return False
+    return True
+
+
+# flags an interpreter may get before its script or module (exactly these: "-Ic" is code, not "-I")
+_PRE_FLAGS = {
+    "python": {"-u", "-B", "-O", "-OO", "-E", "-s", "-q", "-X", "-W", "-I", "-P"},
+    "node": {"--watch", "--enable-source-maps", "--no-warnings", "--trace-warnings", "--inspect", "--inspect-brk",
+             "--test", "--expose-gc", "--trace-deprecation", "--no-deprecation", "--preserve-symlinks"},
+}
+_TAKES_VALUE = {"-X", "-W"}
+
+
+def _interp_ok(first: str, args: list[str]) -> bool:
+    """An interpreter runs a file (or a module, a project's own command): never code given right there."""
+    fam = "python" if first.startswith(("python", "py")) else first
+    allowed = _PRE_FLAGS.get(fam, set())
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--version", "-V", "--help", "-h") and i == len(args) - 1:
+            return True
+        if fam == "python" and a == "-m":
+            return i + 1 < len(args)                    # a module: what follows is its own arguments
+        if fam == "python" and first == "py" and re.fullmatch(r"-\d(\.\d+)?(-\d+)?", a):
+            i += 1
+            continue                                    # py -3.12
+        if fam == "node" and re.fullmatch(r"--(experimental-[\w-]+|max-old-space-size=\d+|env-file=\S+|"
+                                          r"stack-size=\d+|inspect(-brk)?=\S+)", a):
+            i += 1
+            continue
+        if fam == "php" and a == "-S" and i + 1 < len(args) and re.match(r"(localhost|127\.0\.0\.1)(:\d+)?$", args[i + 1]):
+            return True
+        if a.startswith("-"):
+            if a not in allowed:
+                return False                            # -c, -e, -Ic, --eval, -p, -r, -B (php) …
+            i += 2 if a in _TAKES_VALUE else 1
+            continue
+        # the first word that is not a flag: a script file, or a project command of that program
+        if _SCRIPT.search(a) or a in (".", "./") or (fam == "node" and "--test" in args[:i]) or \
+                (fam in ("node", "python") and re.search(r"[\\/]", a) and not re.match(r"[a-z]+:", a, re.I)):
+            return True
+        if fam == "php" and (a == "artisan" or a == "-S"):
+            return True
+        if fam == "deno" and a in ("run", "test", "task", "fmt", "lint", "check", "bench", "info", "doc", "cache",
+                                   "compile"):
+            return True
+        if fam == "bun" and a not in _PKG_DENY | {"repl", "eval"}:
+            return True                                 # bun dev, bun add zod, bun test: a script of the project
+        return False
+    return fam == "node" and "--test" in args           # node --test
+
+
+# ---------------------------------------------------------------- commands Lanterna knows (1.1.12b32, third audit C1)
+# A rule about the shape of a command still let many spellings through (curl -Tfile, robocopy /MIR, git -c …). So a
+# command goes on by itself only when every program in it is one of the everyday development commands below, used in
+# its usual way. Anything else shows a card every time, in every mode, with «Lanterna doesn't know this command».
+_PKG_DENY = {"publish", "unpublish", "exec", "dlx", "x", "config", "set", "login", "logout", "adduser", "token",
+             "owner", "access", "deprecate", "dist-tag", "team", "org", "link", "unlink", "global", "prefix", "profile",
+             "hook", "star", "bin", "-c", "--call", "-e", "--eval", "repl", "explore", "edit", "shell"}
+_NPX_TOOLS = {"tsc", "eslint", "prettier", "vite", "vitest", "jest", "playwright", "next", "astro", "nuxt", "nuxi",
+              "svelte-kit", "tailwindcss", "@tailwindcss/cli", "webpack", "rollup", "esbuild", "nodemon", "prisma",
+              "drizzle-kit", "expo", "react-native", "ng", "vue-tsc", "tsx", "ts-node", "create-vite", "create-react-app",
+              "create-next-app", "create-astro", "create-svelte", "degit", "shadcn", "shadcn-ui", "mocha", "ava",
+              "stylelint", "biome", "@biomejs/biome", "turbo", "lerna", "nx", "storybook", "sass", "postcss", "knip",
+              "depcheck", "npm-check-updates", "ncu", "typedoc", "rimraf", "cross-env", "concurrently", "wrangler"}
+_PY_MODULES = {"pytest", "pip", "venv", "virtualenv", "unittest", "flask", "django", "uvicorn", "black", "ruff", "mypy",
+               "pylint", "isort", "build", "coverage", "tox", "nox", "poetry", "alembic", "http.server", "compileall",
+               "pyflakes", "flake8", "pyright", "ensurepip", "twine", "streamlit", "doctest", "cProfile", "trace",
+               "pre_commit", "pip_audit", "bandit", "pydoc", "json.tool", "gunicorn", "hypercorn", "celery", "locust",
+               "sphinx", "mkdocs", "nuitka", "PyInstaller", "pyinstaller", "grpc_tools.protoc", "maturin", "playwright"}
+_GIT_SUB = {"status", "log", "diff", "show", "add", "commit", "branch", "switch", "checkout", "fetch", "pull", "merge",
+            "rebase", "stash", "tag", "init", "remote", "blame", "grep", "rev-parse", "ls-files", "describe", "shortlog",
+            "reflog", "mv", "restore", "reset", "cherry-pick", "revert", "clone", "submodule", "lfs", "bisect", "clean",
+            "rm", "push", "config", "check-ignore", "worktree", "range-diff", "ls-tree", "cat-file", "show-ref",
+            "notes", "am", "apply", "format-patch", "archive", "count-objects", "fsck", "gc", "prune", "whatchanged",
+            "version", "help", "sparse-checkout", "maintenance"}
+_SIMPLE = {   # programs that only read, list, make folders or move files inside the project (paths are checked apart)
+    "cd", "ls", "dir", "gci", "get-childitem", "pwd", "get-location", "echo", "write-output", "write-host", "cat", "type",
+    "gc", "get-content", "head", "tail", "more", "less", "wc", "sort", "uniq", "tree", "which", "where", "get-command",
+    "gcm", "test-path", "measure-object", "select-object", "select-string", "sls", "findstr", "grep", "rg", "diff", "fc",
+    "mkdir", "md", "touch", "cp", "copy", "copy-item", "cpi", "mv", "move", "move-item", "mi", "ren", "rename-item",
+    "rni", "clear", "cls", "date", "get-date", "sed", "awk", "jq", "set-location", "sl", "pushd", "popd",
+    "resolve-path", "split-path", "join-path", "get-item", "gi", "out-file", "tee", "tee-object", "format-table", "ft",
+    "format-list", "fl", "sort-object", "group-object", "get-filehash", "stat", "file", "du", "realpath", "basename",
+    "dirname", "true", "exit", "sleep", "start-sleep", "nl", "cut", "tr", "column", "xxd", "hexdump", "od", "strings",
+    "convertfrom-json", "convertto-json", "get-process", "ps", "whoami", "hostname", "uname", "ver", "where-object",
+    "new-item", "ni", "rm", "del", "erase", "rmdir", "rd", "remove-item", "ri", "unlink", "rimraf",     # delete asks anyway
+    # tools of a project, any arguments
+    "pytest", "py.test", "tox", "nox", "ruff", "black", "mypy", "flake8", "pylint", "isort", "pyright", "eslint",
+    "prettier", "tsc", "vite", "vitest", "jest", "next", "nuxt", "astro", "tailwindcss", "webpack", "rollup",
+    "esbuild", "parcel", "nodemon", "mocha", "ava", "uvicorn", "flask", "django-admin", "alembic", "coverage",
+    "pre-commit", "ninja", "msbuild", "javac", "java", "rustc", "rspec", "rake", "hugo", "jekyll", "swift", "zig",
+    "godot", "ng", "vue-cli-service", "stylelint", "biome", "turbo", "nx", "gofmt", "golangci-lint", "clang-format",
+    "clang", "gcc", "g++", "cc", "c++", "dotnet-format", "phpunit", "pest", "phpstan", "psalm", "hatch", "pdm",
+    "sphinx-build", "mkdocs", "storybook", "prisma", "drizzle-kit", "expo", "wasm-pack", "trunk", "tauri", "electron",
+    "playwright", "cypress", "deno", "bun", "node", "python", "python3", "py", "pythonw", "php", "ruby", "gradlew",
+    # downloads into the project (sending out is caught by _PUBLISH, file:// by _OUTSIDE_WORDS)
+    "curl", "wget", "invoke-webrequest", "iwr", "invoke-restmethod", "irm",
+}
+_SUBS = {
+    "npm": None, "pnpm": None, "yarn": None,                                        # anything but _PKG_DENY
+    "cargo": {"build", "test", "run", "check", "clippy", "fmt", "add", "remove", "new", "init", "doc", "bench", "tree",
+              "update", "metadata", "clean", "fix", "search", "version", "--version", "nextest", "watch", "expand",
+              "outdated", "audit", "tauri", "leptos", "make"},
+    "go": {"build", "test", "run", "vet", "fmt", "mod", "list", "version", "get", "doc", "clean", "work", "tool"},
+    "dotnet": {"build", "test", "run", "restore", "new", "add", "clean", "format", "watch", "publish", "--info",
+               "--version", "list", "remove", "sln", "ef", "pack", "user-secrets"},
+    "composer": {"install", "update", "require", "remove", "dump-autoload", "test", "run-script", "run", "validate",
+                 "show", "outdated", "create-project", "audit", "check-platform-reqs"},
+    "bundle": {"install", "update", "exec", "check", "list", "outdated", "add", "lock", "info"},
+    "rails": {"server", "s", "generate", "g", "destroy", "d", "test", "routes", "new", "db:migrate", "db:seed",
+              "db:create", "db:rollback", "db:setup", "db:reset", "db:prepare", "assets:precompile", "credentials:show"},
+    "flutter": {"pub", "run", "test", "analyze", "build", "format", "create", "doctor", "devices", "clean", "gen-l10n",
+                "--version", "emulators"},
+    "dart": {"pub", "run", "test", "analyze", "compile", "format", "create", "fix", "doc", "--version"},
+    "docker": {"ps", "images", "build", "compose", "logs", "inspect", "version", "info", "pull", "buildx"},
+    "docker-compose": {"up", "down", "ps", "logs", "build", "pull", "restart", "stop", "start", "config", "images"},
+    "uv": {"run", "pip", "sync", "add", "remove", "venv", "lock", "init", "tree", "build", "export", "version", "python"},
+    "poetry": {"install", "add", "remove", "run", "build", "lock", "update", "show", "init", "new", "check", "version",
+               "env", "export"},
+    "pipenv": {"install", "run", "sync", "lock", "uninstall", "graph", "check", "--venv"},
+    "pip": {"install", "uninstall", "list", "freeze", "show", "check", "download", "wheel", "--version", "index",
+            "inspect", "cache"},
+    "pip3": None, "conda": {"install", "list", "create", "env", "info", "--version", "update", "remove", "activate"},
+    "mvn": None, "gradle": None, "make": None, "cmake": None, "git": None, "npx": None, "pnpx": None, "bunx": None,
+    "find": None, "./gradlew": None,
+}
+_SUBS["pip3"] = _SUBS["pip"]
+_RUNS_REST = {("uv", "run"), ("poetry", "run"), ("pipenv", "run"), ("bundle", "exec"), ("conda", "run")}
+
+
+_ACTIVATE = re.compile(r"(source|\.)\s+[\"']?(\./)?\.?venv[\\/](bin|Scripts)[\\/]activate(\.ps1|\.bat)?[\"']?|"
+                       r"&?\s*[\"']?(\.[\\/])?\.?venv[\\/]Scripts[\\/]activate(\.ps1|\.bat)?[\"']?", re.I)
+
+
+def _known_seg(words: list[str]) -> bool:
+    if not words:
+        return True
+    if _ACTIVATE.fullmatch(" ".join(words)):
+        return True
+    first = _program(words[0])
+    raw = words[0].strip("&'\"").replace("\\", "/").lower()
+    if raw.startswith((".venv/", "venv/", "./.venv/", "env/")) and first in _INTERP | {"pytest", "pip", "pip3", "ruff",
+                                                                                        "black", "mypy", "flask",
+                                                                                        "uvicorn", "django-admin"}:
+        raw = first                                     # the project's own virtual environment
+    if raw in ("./gradlew", "gradlew"):
+        first = "gradlew"
+    rest = [w.strip("'\"") for w in words[1:]]
+    sub = next((w for w in rest if not w.startswith("-")), "")
+    if first == "git":
+        if rest and rest[0] in ("--version", "--no-pager"):
+            rest = rest[1:]
+        if not rest:
+            return True
+        if rest[0].startswith("-") or rest[0].lower() not in _GIT_SUB:
+            return False                                # git -c …, git -C …, git send-pack …
+        if rest[0] == "config":
+            keys = [w.lower() for w in rest[1:] if not w.startswith("-")]
+            return all(k.startswith(("user.", "init.", "pull.", "branch.", "merge.", "push.default", "color."))
+                       for k in keys[:1]) or any(f in rest for f in ("--get", "--list", "-l", "--get-all"))
+        return True
+    if first in ("npm", "pnpm", "yarn"):
+        return not (set(w.lower() for w in rest) & _PKG_DENY)
+    if first in ("npx", "pnpx", "bunx"):
+        tools = [w for w in rest if not w.startswith("-")]
+        flags = [w for w in rest[:rest.index(tools[0])] if w.startswith("-")] if tools else rest
+        tool = re.sub(r"(?<=.)@[^/]*$", "", tools[0]).lower() if tools else ""
+        return bool(tool) and tool in _NPX_TOOLS and all(f in ("-y", "--yes", "--no-install", "--no") for f in flags)
+    if first in ("python", "python3", "py", "pythonw"):
+        if "-m" in rest:
+            i = rest.index("-m")
+            return i + 1 < len(rest) and rest[i + 1] in _PY_MODULES and rest[i + 1] != "timeit"
+        return True                                     # a script file (plain() checks the rest)
+    if first in ("mvn", "gradle", "gradlew"):
+        return not any(re.match(r"(deploy|publish|release)", w, re.I) for w in rest)
+    if first == "make":
+        return all(re.fullmatch(r"[\w./-]+", w) and "=" not in w for w in rest) and \
+            not any(w in ("--eval", "-f", "--file", "--makefile") or w.startswith("--eval") for w in rest)
+    if first == "cmake":
+        return not any(w in ("-E", "-P") for w in rest)
+    if first == "find":
+        return not any(w.lower() in ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fls", "-fprintf")
+                       for w in rest)
+    if first == "docker" and sub == "compose":
+        nxt, s2, skip = rest[rest.index("compose") + 1:], "", False
+        for w in nxt:
+            if skip:
+                skip = False
+            elif w.startswith("-"):
+                skip = w in ("--env-file", "-f", "--file", "-p", "--project-name", "--profile", "--project-directory")
+            else:
+                s2 = w
+                break
+        return s2 in _SUBS["docker-compose"]
+    if first in ("php",):
+        return not rest or rest[0] in ("artisan", "-l", "-v", "--version") or bool(_SCRIPT.search(rest[0])) or \
+            (rest[0] == "-S" and len(rest) > 1 and re.match(r"(localhost|127\.0\.0\.1)(:\d+)?$", rest[1]) is not None)
+    if first in _SUBS and _SUBS[first] is not None:
+        if (first, sub) in _RUNS_REST:
+            i = words.index(next(w for w in words if w.strip("'\"") == sub))
+            return _known_seg(words[i + 1:])
+        return sub.lower() in _SUBS[first] or (not sub and any(w in ("--version", "-V") for w in rest))
+    return first in _SIMPLE
+
+
+_PIP_LIKE = {"pip", "pip3", "uv", "poetry", "pipenv", "conda"}
+
+
+def known(text: str) -> bool:
+    """Every program chained in the command is an everyday development command, used in its usual way."""
+    for seg in _segments(text):
+        # a redirect and its target (> out.txt, < in.txt) are not a program or an argument to judge here
+        clean, skip = [], False
+        for w in _words(seg):
+            if skip:
+                skip = False
+                continue
+            if re.fullmatch(r"\d?>>?|\*>|<|2>&1", w):
+                skip = w != "2>&1"
+                continue
+            if re.match(r"\d?>>?\S", w) or w.startswith("<"):
+                continue                                # >out.txt, 2>nul
+            clean.append(w)
+        if not _known_seg(clean):
+            return False
     return True
 
 
 def _secret_word(w: str) -> bool:
-    w = w.strip("'\"").lstrip("@<").rstrip(".,;")
+    w = w.strip("'\"").lstrip("@<>").rstrip(".,;")
     for part in {w, w.split(":", 1)[-1].lstrip("@<"), w.split("=", 1)[-1].lstrip("@<")}:
         if not part:
             continue
@@ -236,32 +498,135 @@ def _secret_word(w: str) -> bool:
     return False
 
 
+# commands that name a key file without showing what is in it
+_NAMES_ONLY = {"echo", "write-output", "write-host", "test-path", "touch", "ls", "dir", "gci", "get-childitem", "stat",
+               "get-item", "gi", "mkdir", "md"}
+
+
 def reads_secret(text: str) -> bool:
-    """The command reads or sends a file with keys: `cat .env`, `curl -F f=@.env`, `git show HEAD:.env`, `< .env`.
-    Not: `cp .env.example .env`, `echo .env >> .gitignore`, `git rm --cached .env`, `docker compose --env-file .env`."""
+    """The command reads, sends or exposes a file with keys: `cat .env`, `jq . credentials.json`, `curl -F f=@.env`,
+    `git show HEAD:.env`, `git add -f .env`, `ln .env x`, `copy .env out.txt`. Not: making it (`cp .env.example .env`,
+    `cat x > .env`, `type nul > .env`), naming it (`echo .env >> .gitignore`, `Test-Path .env`), `git rm --cached .env`,
+    `git check-ignore .env`, `--env-file .env` (the program uses it; what a command prints is filtered anyway)."""
     for seg in _segments(text):
         words = _words(seg)
         if not words:
             continue
         first = _program(words[0])
+        low = [w.strip("'\"").lower() for w in words]
+        dest = _destination(first, words)
         for i, raw in enumerate(words[1:], start=1):
+            w = raw.strip("'\"")
+            prev = low[i - 1]
+            if re.fullmatch(r"\d?>>?|\*>", prev) or re.match(r"\d?>>?(?!>)", w):
+                continue                                # written to (> .env): made, not read
             if not _secret_word(raw):
                 continue
-            w = raw.strip("'\"")
-            before = words[i - 1] if i > 1 else ""
-            if w.startswith(("@", "<")) or "=@" in w or ":@" in w or before == "<":
+            if w.startswith(("@", "<")) or "=@" in w or ":@" in w or prev == "<":
                 return True                             # sent as a file (curl @) or fed in
-            if first == "git" and (":" in w or any(x in ("show", "cat-file", "archive", "diff", "log", "blame", "grep")
-                                                   for x in (y.lower() for y in words[1:3]))):
-                return True
-            if first in _COPIES:
-                args = [x for x in words[1:] if not x.startswith("-")]
-                if raw != args[-1]:
-                    return True                         # copied somewhere it can be read
+            if prev in ("--env-file", "-envfile") or w.lower().startswith("--env-file="):
                 continue
-            if first in _READERS:
-                return True
+            if first in _NAMES_ONLY or (first in ("new-item", "ni") and not any("link" in x or "junction" in x
+                                                                                 for x in low)):
+                continue
+            if first == "git" and len(low) > 1 and (low[1] == "check-ignore" or (low[1] == "rm" and "--cached" in low)):
+                continue
+            if first == "sed" and any(x == "-i" or x.startswith("-i") for x in low[1:]):
+                continue                                # edited in place, nothing printed
+            if first in _COPIES and dest is not None and raw == dest:
+                continue                                # the target of a copy (cp .env.example .env)
+            return True
     return False
+
+
+def _destination(first: str, words: list[str]) -> str | None:
+    """The target of a copy or move: -Destination/-NewName/-t, else the last plain argument."""
+    if first not in _COPIES:
+        return None
+    for i, w in enumerate(words[:-1]):
+        if re.fullmatch(r"-(destination|dest|d|newname|target-directory|t)", w.strip("'\"").lower()) or \
+                w.lower() in ("--target-directory",):
+            return words[i + 1]
+        if w.lower().startswith("--target-directory="):
+            return w.split("=", 1)[1]
+    args = [x for i, x in enumerate(words[1:], 1)
+            if not x.startswith("-") and not re.match(r"-(path|literalpath|p)$", words[i - 1].lower())]
+    named = [words[i + 1] for i, x in enumerate(words[:-1]) if re.fullmatch(r"-(path|literalpath)", x.lower())]
+    if named:
+        args = [a for a in args if a not in named]
+    return args[-1] if args else None
+
+
+# ---------------------------------------------------------------- what a command prints (third audit C2)
+def secret_values(root: Path, _cache: dict = {}) -> list[tuple[str, str]]:     # noqa: B006  a cache on purpose
+    """The values in the project's key files ((value, file name), longest first): a command's output never carries
+    them to the model, whichever command printed them (grep -rn KEY ., git diff after git add -f …)."""
+    now = time.time()
+    hit = _cache.get(str(root))
+    if hit and now - hit[0] < 30:
+        files = hit[1]
+    else:                                           # the list of key files is looked for at most every 30 s
+        files = []
+        try:
+            for dirpath, dirs, names in os.walk(root):
+                dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+                depth = Path(dirpath).relative_to(root).parts
+                if len(depth) >= 4:
+                    dirs[:] = []
+                for n in names:
+                    rel = "/".join((*depth, n))
+                    if secret_file(rel):
+                        files.append(Path(dirpath) / n)
+                if len(files) > 50:
+                    break
+        except OSError:
+            pass
+        _cache[str(root)] = (now, files)
+    out: dict[str, str] = {}
+    for f in files:
+        try:
+            st = f.stat()
+            if st.st_size > 256 * 1024:
+                continue
+            key = (str(f), st.st_mtime)
+            if key not in _VALUES:
+                _VALUES[key] = _values_of(f.read_text(encoding="utf-8", errors="replace"))
+            for v in _VALUES[key]:
+                out.setdefault(v, f.name)
+        except OSError:
+            continue
+    return sorted(out.items(), key=lambda kv: -len(kv[0]))
+
+
+_VALUES: dict[tuple[str, float], list[str]] = {}
+
+
+def _values_of(text: str) -> list[str]:
+    vals = set()
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith(("#", "//", ";", "-----")):
+            continue
+        m = re.match(r"(?:export\s+)?[\w.\-\[\]\"']+\s*[:=]\s*(.+)$", s)
+        v = (m.group(1) if m else s).strip().rstrip(",").strip("'\"")
+        if len(v) >= 6 and v.lower() not in ("true", "false", "null", "none", "localhost", "development", "production"):
+            vals.add(v)
+        for q in re.findall(r"\"([^\"]{8,})\"", s):     # JSON: every long string
+            vals.add(q)
+    return sorted(vals, key=len, reverse=True)
+
+
+def hide_secrets(out: str, root: Path | None) -> str:
+    """The output with the project's key values and well-known key formats put out of sight."""
+    if not out:
+        return out
+    if root is not None:
+        for v, name in secret_values(root):
+            if v in out:
+                out = out.replace(v, f"[hidden: a value from {name}]")
+    from . import sensitive
+    keys = [f for f in sensitive.find(out) if f.kind == "key"]
+    return sensitive.mask(out, keys) if keys else out
 
 
 def prefixes(text: str) -> list[str]:
@@ -290,7 +655,7 @@ def _leaves(text: str, root: Path) -> bool:
             return True
         if r != root and not r.is_relative_to(root):
             return True
-    for m in re.finditer(r"""(?:^|[\s"'=/\\(])((?:\.\.[\\/]?)+)""", text):
+    for m in re.finditer(r"""(?:^|[\s"'=/\\(])((?:\.\.(?!\.)[\\/]?)+)""", text):
         depth = m.group(1).count("..")
         if depth and _escapes(text, m.start(1), depth):
             return True
@@ -438,30 +803,47 @@ def run(cmd: str, cwd: Path, timeout: int = RUN_TIMEOUT, stop: threading.Event |
 
 
 class Job:
-    def __init__(self, cmd: str, cwd: Path, log: Path):
+    READ_MAX = 256 * 1024                    # one look at a watcher's log reads at most this much (the newest part)
+
+    def __init__(self, cmd: str, cwd: Path, log: Path, tid: int = 0):
         self.id, self.cmd, self.log, self.start = uuid.uuid4().hex[:6], cmd, log, time.time()
+        self.cwd, self.tid = cwd, tid
         self._f = open(log, "wb")
         self.p = _popen(cmd, cwd, self._f)
         self.read_at = 0
 
     def alive(self) -> bool:
-        return self.p.poll() is None
+        if self.p.poll() is None:
+            return True
+        self._close()                        # ended by itself: its log file is let go (third audit C13)
+        return False
 
-    def new_output(self) -> str:
+    def _close(self) -> None:
         try:
-            data = self.log.read_bytes()
-        except OSError:
-            return ""
-        out, self.read_at = data[self.read_at:], len(data)
-        return out.decode("utf-8", "replace")
-
-    def stop(self) -> None:
-        if self.alive():
-            _kill(self.p)
-        try:
-            self._f.close()
+            if not self._f.closed:
+                self._f.close()
         except OSError:
             pass
+
+    def new_output(self) -> str:
+        """What it printed since the last look: read from where the last look ended, not the whole log again."""
+        try:
+            with open(self.log, "rb") as f:
+                size = f.seek(0, 2)
+                start = max(self.read_at, size - self.READ_MAX)
+                f.seek(start)
+                data = f.read(size - start)
+        except OSError:
+            return ""
+        skipped = start - self.read_at
+        self.read_at = start + len(data)
+        text = data.decode("utf-8", "replace")
+        return (f"[… {skipped} earlier bytes skipped …]\n" if skipped > 0 else "") + text
+
+    def stop(self) -> None:
+        if self.p.poll() is None:
+            _kill(self.p)
+        self._close()
 
 
 # ---------------------------------------------------------------- undo
@@ -831,10 +1213,11 @@ class Coder:
         self._may_run(cmd, j, background)
         if background:
             self.logs.mkdir(parents=True, exist_ok=True)
-            job = Job(cmd, root, self.logs / f"{int(time.time())}-{uuid.uuid4().hex[:6]}.log")
+            self._prune_jobs()
+            job = Job(cmd, root, self.logs / f"{int(time.time())}-{uuid.uuid4().hex[:6]}.log", self.tid())
             self.jobs[job.id] = job
             time.sleep(3)                                    # a server says where it listens (or fails) at once
-            first = job.new_output()
+            first = hide_secrets(job.new_output(), root)
             self.emit({"k": "run", "cmd": cmd, "bg": job.id, "out": clip(first, 3000), "code": None if job.alive()
                        else job.p.returncode})
             state = "is running" if job.alive() else f"already ended (exit code {job.p.returncode})"
@@ -842,26 +1225,47 @@ class Coder:
                     f"\nRead more with code_output, stop it with code_stop.")
         timeout = max(5, min(RUN_MAX, int(timeout or RUN_TIMEOUT)))
         code, out, took = run(cmd, root, timeout, self.stopper())
+        out = hide_secrets(out, root)
         shown = clip(out)
         self.emit({"k": "run", "cmd": cmd, "code": code, "out": clip(out, 4000), "s": round(took, 1)})
         status = f"exit code {code}" if code is not None else "stopped"
         return f"[{status}, {took:.1f} s]\n{shown or '(no output)'}"
 
     def output(self, job: str) -> str:
-        j = self.jobs.get(str(job).strip())
+        j = self._job(job)
         if not j:
-            raise CodeError("No such background job. Jobs: " + (", ".join(f"{k} ({v.cmd[:40]})" for k, v in self.jobs.items()) or "none"))
-        new = j.new_output()
+            raise CodeError("No such background job in this chat. Jobs: " + (", ".join(
+                f"{k} ({v.cmd[:40]})" for k, v in self.jobs.items() if v.tid == self.tid()) or "none"))
+        new = hide_secrets(j.new_output(), j.cwd)
         state = "running" if j.alive() else f"ended, exit code {j.p.returncode}"
         return f"[job {j.id}: {state}]\n" + (clip(new) or "(no new output)")
 
     def stop_job(self, job: str) -> str:
-        j = self.jobs.get(str(job).strip())
+        j = self._job(job)
         if not j:
-            raise CodeError("No such background job.")
+            raise CodeError("No such background job in this chat.")
         j.stop()
         self.emit({"k": "stop", "cmd": j.cmd, "bg": j.id})
         return f"Stopped job {j.id} ({j.cmd[:80]})."
+
+    def _job(self, job: str) -> "Job | None":
+        """A job of this chat only: one chat can't read or stop another chat's server (third audit C13)."""
+        j = self.jobs.get(str(job).strip())
+        return j if j is not None and j.tid == self.tid() else None
+
+    def _prune_jobs(self) -> None:
+        """Ended jobs older than an hour leave the list; logs older than a week leave the disk."""
+        now = time.time()
+        for k, j in list(self.jobs.items()):
+            if not j.alive() and now - j.start > 3600:
+                self.jobs.pop(k, None)
+        try:
+            live = {j.log for j in self.jobs.values()}
+            for f in self.logs.glob("*.log"):
+                if f not in live and now - f.stat().st_mtime > 7 * 86400:
+                    f.unlink()
+        except OSError:
+            pass
 
     def stop_all(self) -> None:
         for j in list(self.jobs.values()):
@@ -963,7 +1367,9 @@ def code_tools(c: Coder) -> list:
              "tests, builds, installs into the project (npm install, pip install in a venv), git status/diff/commit, "
              "running the program. timeout in seconds (default 120, at most 600). background=true for a server or a "
              "watcher that keeps running (read it with code_output). Push, publish, deploy, delete and anything outside "
-             "the folder show the user a card.",
+             "the folder show the user a card, and so does any command that isn't an everyday development command "
+             "(use the project's own tools: npm run, pytest, cargo, go, git… one at a time, simply written). Values "
+             "from key files are hidden in the output.",
              _obj({"command": s, "timeout": i, "background": b}, ["command"]), safe(c.run), "⌨️"),
         Tool("code_output", "New output of a background command (job id from code_run).", _obj({"job": s}, ["job"]),
              safe(c.output), "⌨️"),

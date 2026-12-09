@@ -2277,5 +2277,6 @@
  "And {n} more.": "I jeszcze {n}.",
  "Open the chat": "Otwórz czat",
  "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": "Ostatnio nie odpowiadał na czas, więc przez {t} Lanterna pyta inne. Jego limit nie jest wyczerpany.",
- "It runs code written right in the command, which can do anything.": "Uruchamia kod wpisany wprost w polecenie, który może zrobić wszystko."
+ "It runs code written right in the command, which can do anything.": "Uruchamia kod wpisany wprost w polecenie, który może zrobić wszystko.",
+ "Lanterna doesn't know this command well, so it asks every time.": "Lanterna nie zna dobrze tego polecenia, więc pyta za każdym razem."
 }

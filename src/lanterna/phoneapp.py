@@ -84,7 +84,8 @@ LOG = {"app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phon
 # what the app on the phone says, translated on this computer (served as strings.json)
 STRINGS = ["Reconnecting…", "And {n} more.", "It sends code out of this computer (push, publishing, deploying).",
            "It deletes files.", "It reaches outside the project's folder.",
-           "It runs code written right in the command, which can do anything.", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
+           "It runs code written right in the command, which can do anything.",
+           "Lanterna doesn't know this command well, so it asks every time.", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
            "Lanterna is still answering in this chat.", "The chat changed on the computer. Here it is as it is now.",
            "Something went wrong on the computer. Try again.", "The answer stopped here.", "Retry",
            "Lanterna", "Type the code from your computer", "Lanterna on the computer: Connectors → Lanterna app on the phone → Turn on.",
@@ -200,8 +201,18 @@ def ping_answer(app, query: str) -> dict:
 
 # what a card on the phone shows besides its title: the same facts as the window's card (audit A5), so a Confirm on
 # the phone is never blind. Plain strings: the phone draws them as text.
-_FACT_KEYS = ("name", "place", "path", "folder", "cmd", "command", "id", "publisher", "source", "version", "server",
-              "tool", "url", "to")
+_FACT_KEYS = ("name", "place", "site", "target", "keys", "path", "folder", "cmd", "command", "id", "publisher", "source", "version",
+              "server", "tool", "url", "to")
+FACT_MAX = 300
+PREVIEW_MAX = 900
+
+
+def _cut(v: str, room: int) -> str:
+    """A long fact keeps its start and its end (the dangerous part of a padded command is often last: C8)."""
+    if len(v) <= room:
+        return v
+    head = room * 2 // 3
+    return v[:head] + " … " + v[-(room - head - 3):]
 
 
 def card_facts(d: dict) -> dict:
@@ -209,26 +220,32 @@ def card_facts(d: dict) -> dict:
     for k in _FACT_KEYS:
         v = d.get(k)
         if isinstance(v, (str, int, float)) and str(v).strip() and str(v) not in facts:
-            facts.append(str(v)[:300])
-    files = d.get("files")
+            facts.append(_cut(str(v), FACT_MAX))
+    files = d.get("files") if isinstance(d.get("files"), list) else d.get("fields")   # Chrome's form: its fields
     shown_files = []
     if isinstance(files, list):
         for f in files[:12]:
             name = f.get("name") or f.get("path") if isinstance(f, dict) else f
             if isinstance(name, str):
-                shown_files.append(name[:160])
+                shown_files.append(_cut(name, 160))
     out: dict = {"facts": facts[:8]}
     if shown_files:
         out["files"] = shown_files
         out["count"] = int(d.get("count") or len(files))
     prev = d.get("preview")
-    if isinstance(prev, str) and prev:
-        out["preview"] = prev[:900]
-        out["more"] = bool(d.get("cut")) or len(prev) > 900 or (d.get("cut") is None and int(d.get("chars") or 0) > len(prev))
-    elif isinstance(d.get("diff"), str) and d["diff"]:      # a change to code: the lines themselves (second audit A5)
+    if not (isinstance(prev, str) and prev):
+        # a script for Chrome or text to type: what will happen is the text itself (third audit C8)
+        prev = next((d[k] for k in ("code", "text") if isinstance(d.get(k), str) and d[k]), None)
+        if prev is not None:
+            out["preview"] = prev[:PREVIEW_MAX]
+            out["more"] = len(prev) > PREVIEW_MAX
+    elif prev:
+        out["preview"] = prev[:PREVIEW_MAX]
+        out["more"] = bool(d.get("cut")) or len(prev) > PREVIEW_MAX or (d.get("cut") is None and int(d.get("chars") or 0) > len(prev))
+    if "preview" not in out and isinstance(d.get("diff"), str) and d["diff"]:      # a change to code (second audit A5)
         out["facts"].append(f"+{int(d.get('add') or 0)} −{int(d.get('del') or 0)}")
-        out["preview"] = d["diff"][:900]
-        out["more"] = len(d["diff"]) > 900
+        out["preview"] = d["diff"][:PREVIEW_MAX]
+        out["more"] = len(d["diff"]) > PREVIEW_MAX
     if d.get("why"):
         out["why"] = [WHY.get(str(w), str(w)) for w in d["why"]][:4]
     return out
@@ -237,7 +254,8 @@ def card_facts(d: dict) -> dict:
 # why a command asks every time (the same words as the computer's card)
 WHY = {"publish": "It sends code out of this computer (push, publishing, deploying).", "delete": "It deletes files.",
        "outside": "It reaches outside the project's folder.",
-       "inline": "It runs code written right in the command, which can do anything."}
+       "inline": "It runs code written right in the command, which can do anything.",
+       "unknown": "Lanterna doesn't know this command well, so it asks every time."}
 
 
 def card_text(title: str, d: dict, tr) -> str:

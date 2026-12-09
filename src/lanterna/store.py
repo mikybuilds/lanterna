@@ -5,6 +5,7 @@ sync (sync.py). Deleted things leave a small note in `deleted` so they don't com
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sqlite3
@@ -135,6 +136,8 @@ class Store:
     def __init__(self, path: Path | None = None):
         self.path = path or data_dir() / "lanterna.db"
         self._lock = threading.Lock()
+        self._readers = threading.local()
+        self._all_readers: list[sqlite3.Connection] = []
         # a chat's notes and pinned files are read, changed and written back by the model's tools, the window and the
         # phone: one at a time, so one change never overwrites another (1.1.12b30)
         self.pins_lock = threading.RLock()
@@ -211,6 +214,29 @@ class Store:
                     self._db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_uid ON {table}(uid)")
                 if "name" not in {r[1] for r in self._db.execute("PRAGMA table_info(tasks)")}:   # tasks have no uid
                     self._db.execute("ALTER TABLE tasks ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+
+    def _reader(self) -> sqlite3.Connection:
+        """A read-only connection of this thread for long reads (chat search): with the write-ahead log it reads
+        beside the writers, so a search through thousands of messages doesn't hold every chat up (third audit C14).
+        Without the log (a network folder, a test in memory) the main connection, under the lock."""
+        if str(self.path) == ":memory:" or str(self.path).startswith(("\\", "//")):
+            return self._db
+        r = getattr(self._readers, "db", None)
+        if r is None:
+            try:
+                with self._lock:
+                    mode = self._db.execute("PRAGMA journal_mode").fetchone()[0]
+                if str(mode).lower() != "wal":
+                    return self._db
+                r = sqlite3.connect(Path(self.path).resolve().as_uri() + "?mode=ro", uri=True, check_same_thread=False,
+                                    timeout=10)
+                r.row_factory = sqlite3.Row
+                r.create_function("lc", 1, lambda s: (s or "").lower(), deterministic=True)
+                self._readers.db = r
+                self._all_readers.append(r)
+            except (sqlite3.Error, ValueError, OSError):
+                return self._db
+        return r
 
     def _wal(self) -> None:
         """Write-ahead log: a write never blocks a read (the window, the terminal and the reminder helper open the same
@@ -499,8 +525,9 @@ class Store:
         if len(q) < 2:
             return []
         like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        with self._lock:
-            rows = self._db.execute(
+        reader = self._reader()
+        with (self._lock if reader is self._db else contextlib.nullcontext()):
+            rows = reader.execute(
                 "SELECT t.id, t.title, t.updated, (SELECT COUNT(*) FROM messages m WHERE m.thread=t.id AND lc(m.content) LIKE ? ESCAPE '\\') AS hits,"
                 " (SELECT m.content FROM messages m WHERE m.thread=t.id AND lc(m.content) LIKE ? ESCAPE '\\' ORDER BY m.id LIMIT 1) AS first"
                 " FROM threads t WHERE lc(t.title) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.thread=t.id AND lc(m.content) LIKE ? ESCAPE '\\')"
@@ -902,4 +929,9 @@ class Store:
         return out
 
     def close(self) -> None:
+        for r in self._all_readers:
+            try:
+                r.close()
+            except sqlite3.Error:
+                pass
         self._db.close()

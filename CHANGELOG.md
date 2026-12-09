@@ -62,6 +62,16 @@
   - **Web pages: the address that was checked is the one Lanterna connects to,** so a name that points to your home network a moment later gets no request at all.
   - **Sync and mail:** a sync that removes messages from a long chat makes its summary again instead of counting wrong ones; the same fact saved on two computers comes once; new mail stays new until a model has really looked at it (a check without internet no longer loses it).
   - Smaller things: switching chats fast can't draw one chat's messages in another; the side panel listens only to Lanterna's own extension; nothing goes to the Recycle Bin when one of the items can't (and Undo keeps what went before Windows stopped); a phone request that stalls lets its place go after 30 seconds; the loop's «try again» waits while an answer runs in that chat.
+- **A third check, and what it found.** The reviewer looked a third time, and these are fixed too:
+  - **In Automatic mode, code mode runs on its own only the commands it knows.** Everyday development commands (npm, pnpm, yarn, pytest, cargo, go, dotnet, git, make, a project's own scripts…) used in their usual way go on; any other command asks every time, with «Lanterna doesn't know this command well» on the card. Many more ways of sending out, deleting, reaching outside the folder or running code given right in the command are known too (`git -c`, `npx -c`, `robocopy /MIR`, `ssh`, a server open to the whole network…).
+  - **Key values stay out of the model.** If a command prints a value from the project's `.env` or another key file (a search through the project, a log), the value is replaced with «hidden» before the output goes to the model or on screen.
+  - **Fewer cards for nothing.** Turning on the project's virtual environment, `php -S localhost:8000`, `docker compose --env-file .env up`, `git rm --cached .env`, a commit message with «$» in it, `curl -fsSL …` and downloads into the project no longer ask; making `.env` from an example in any usual way (`cat .env.example > .env`, `sed -i …`) works.
+  - **Chrome: a reading script with `const` or `let` runs at once** instead of asking, and a script that changes the page still waits for your Confirm.
+  - **Web pages on addresses in other alphabets (пример.укр) open again,** and a proxy set in Windows is respected.
+  - **Text from outside can't write the chat's notes or pinned files either,** and a file you attach counts as outside text.
+  - **Cards on the phone and in Telegram show the script, the text to type and the form's fields,** and a long command shows its end too.
+  - **«Ask Lanterna about this» from a page's menu works the first time,** when the side panel was closed.
+  - Smaller things: a letter padded with any kind of invisible line shows how many there are on its card; the Linux Trash takes nothing when one item can't go, and Undo keeps what went; a background command can be read and stopped only from its own chat, its log is read from where it stopped, and old logs are cleaned; searching the chats no longer holds the others up; with more than 15 new letters, the ones the model didn't see stay new for the next check.
 
 ## 1.1.11 — Lanterna in Chrome, finding what's broken, your own helpers
 

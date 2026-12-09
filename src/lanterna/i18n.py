@@ -2734,3 +2734,8 @@ _T.update({
 _T.update({
     "It runs code written right in the command, which can do anything.": {"uk": "Вона виконує код, написаний прямо в команді, а він може зробити що завгодно.", "it": "Esegue codice scritto direttamente nel comando, che può fare qualsiasi cosa."},
 })
+
+# 1.1.12b32: a command Lanterna doesn't know asks every time
+_T.update({
+    "Lanterna doesn't know this command well, so it asks every time.": {"uk": "Lanterna не знає цієї команди достатньо добре, тому питає щоразу.", "it": "Lanterna non conosce abbastanza bene questo comando, quindi chiede ogni volta."},
+})

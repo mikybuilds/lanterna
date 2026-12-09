@@ -823,7 +823,16 @@ async function run(cmd, a) {
       // pure: Chrome stops the script before it changes anything (a click, typing, fetch, storage, navigation);
       // Lanterna then asks the user and runs it for real
       const pure = !!a.pure;
-      const r = await cdp(t.id, "Runtime.evaluate", { expression: String(a.code), awaitPromise: true, returnByValue: true, replMode: true, timeout: 15000, userGesture: !pure, ...(pure ? { throwOnSideEffect: true } : {}) });
+      const code = String(a.code);
+      let r = null;
+      // read-only: Chrome counts a top-level const/let of the console's own mode as a change, so the script first
+      // runs as a block of its own ({ const xs = …; xs }), which keeps its names to itself (third audit C4)
+      if (pure && !/\bawait\b/.test(code)) {
+        r = await cdp(t.id, "Runtime.evaluate", { expression: "{\n" + code + "\n}", awaitPromise: true, returnByValue: true, replMode: false, timeout: 15000, userGesture: false, throwOnSideEffect: true });
+        const d = r.exceptionDetails;
+        if (d && /SyntaxError/.test((d.exception && d.exception.description) || d.text || "")) r = null;
+      }
+      if (!r) r = await cdp(t.id, "Runtime.evaluate", { expression: code, awaitPromise: true, returnByValue: true, replMode: true, timeout: 15000, userGesture: !pure, ...(pure ? { throwOnSideEffect: true } : {}) });
       if (r.exceptionDetails) {
         const d = r.exceptionDetails;
         const said = ((d.exception && d.exception.description) || d.text || "error");
