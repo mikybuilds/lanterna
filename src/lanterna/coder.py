@@ -1106,8 +1106,10 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
                 vals.add(pw)
         if kind == "example":
             continue
-        for pw in re.findall(r"(?i)(?<![\w.])(?:(?:password|pwd)\s*=|requirepass['\"]?\s*[=,\s]\s*['\"]?)\s*"
-                             r"([^;'\"\s<>(){}]{4,}?)(?=,\s*\w+\s*=|[;'\"\s<>){}]|$)", s) + \
+        for pw in [v[:-1] if v.endswith(")") and v.count(")") > v.count("(") else v for v in re.findall(
+                r"(?i)(?<![\w.])(?:(?:password|pwd) ?=|requirepass['\"]? ?[=, ] ?['\"]?) ?"
+                r"(?![A-Za-z_][\w.]*\((?:\)|[\"']|\w+ ?[=,]))([^;'\"\s<>{}]{4,}?)(?=, ?\w+ ?=|[;'\"\s<>{}]|$)",
+                re.sub(r"\s+", " ", s))] + \
                 re.findall(r"(?i)(?<![\w.])(?:AccountKey|SharedAccessKey|SharedAccessSignature|ClientSecret|"
                            r"SharedSecret)\s*=\s*([^;'\"\s]{8,})", s) + \
                 [v for n, v in re.findall(r"\(\s*['\"](\w+)['\"]\s*,\s*(?:\w+\s*=\s*[^,()'\"\s][^,()'\"]*,\s*)*(?:default\s*=\s*)?['\"]([^'\"]{8,})['\"]", s)
@@ -1158,9 +1160,14 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
     return sorted(vals, key=len, reverse=True)
 
 
-_PEM_BODY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\r|\\n|[\r\n \t\"'|]|(?:Proc-Type|DEK-Info):[^\n\\]*)*"
-                       r"[A-Za-z0-9+/]{40,}")
-_PEM_LINE = re.compile(r"[ \t\"'|]*[A-Za-z0-9+/=]+[ \t\"',]*\r?")
+_PEM_HEAD = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_RUN40 = re.compile(r"[A-Za-z0-9+/]{40,}")
+# a key's body line: any short prefix (grep's file:5:, cat -n, a diff's -, a log's time, quotes, indent), a base64 run,
+# then only line-end stuff (\n escapes, quotes, commas, +, brackets); a long line is never one (fourteenth N1)
+_BODY_LONG = re.compile(r"(.{0,160}?)(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{40,}={0,2})(?:\\[rn])*[\"',+ \t)\]\\]*")
+_BODY_LAST = re.compile(r"(.{0,160}?)(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{1,39}={0,2})(?:\\[rn])*[\"',+ \t)\]\\]*")
+_BODY_MAX = 400
+_PUNCT = re.compile(r"[\s\"'`,+()\[\];]*")
 
 
 def _line_end(text: str, i: int) -> int:
@@ -1168,12 +1175,63 @@ def _line_end(text: str, i: int) -> int:
     j = text.find("\n", i)
     return len(text) if j < 0 else j
 
+
+def _pem_spans(out: str) -> list[tuple[int, int, str]]:
+    """The parts of private keys in a text: (start, end, what). Each body line's base64 alone, so file:line prefixes
+    and line numbers stay; a key written on one line (JSON's \\n, a list) as one piece. Code that only names a key's
+    first line (startswith("-----BEGIN …")) is no key (J3, K7, M2), a key in grep or command output is (N1)."""
+    spans: list[tuple[int, int, str]] = []
+    for h in _PEM_HEAD.finditer(out):
+        line_end = _line_end(out, h.end())
+        end_at = out.find("-----END", h.end(), line_end)
+        seg_end = end_at if end_at >= 0 else line_end
+        seg = out[h.end():seg_end]
+        if _RUN40.search(seg) and len(re.findall(r"[A-Za-z0-9+/]", seg)) >= 100:   # the whole key on this line:
+            # JSON "…\nMIIE…\n…", a repr list (a key has hundreds of these; "\n" + someLongVariableName + "\n" not)
+            if end_at < 0:
+                seg_end = h.end() + len(seg.rstrip("\r \t\"',+)]\\"))
+            spans.append((h.end(), seg_end, "a private key"))
+            continue
+        if seg.lstrip().startswith(("'", '"', "`")) and not seg.startswith(("\\n", "\\r")):
+            continue                                    # "-----BEGIN …-----" as a string in code: no key follows
+        pos, found, skipped, here, gap = line_end + 1, False, 0, [], 0
+        while pos <= len(out) and len(here) < 400:
+            e = _line_end(out, pos)
+            body = out[pos:e].rstrip("\r")
+            if "-----END" in body or "-----BEGIN" in body:
+                break
+            if gap < 3 and _PUNCT.fullmatch(body):     # a line of only quotes, + or brackets between the pieces
+                gap += 1
+                pos = e + 1
+                continue
+            gap = 0
+            m = _BODY_LONG.fullmatch(body) if len(body) <= _BODY_MAX else None
+            if m:
+                here.append((pos + m.start(2), pos + m.end(2), "a line of a private key"))
+                found, lead = True, re.sub(r"\d", "", m.group(1))
+            elif found:                                 # the last, shorter line of the body: right before END, or
+                m = _BODY_LAST.fullmatch(body) if len(body) <= _BODY_MAX else None   # with the body's own prefix
+                nxt = out[e + 1:_line_end(out, e + 1)] if e < len(out) else ""      # when the key is cut off
+                if m and ("-----END" in nxt or len(m.group(2)) >= 4 and re.sub(r"\d", "", m.group(1)) == lead):
+                    here.append((pos + m.start(2), pos + m.end(2), "a line of a private key"))
+                break
+            elif skipped < 3 and (re.search(r"Proc-Type:|DEK-Info:|Comment:", body) or
+                                  re.fullmatch(r"\s*\d*\s*|\S{1,200}?[:-]\d+[:-]\s*", body)):
+                skipped += 1                            # Proc-Type, DEK-Info, a blank (or grep's empty "file-5-")
+            else:
+                break
+            pos = e + 1
+        if found:
+            spans.extend(here)
+    return spans
+
+
 _STAND_LOCK = threading.Lock()
 # numbers go on across chats and start elsewhere at each start of Lanterna: an old stand-in never means another
 # value (twelfth L4)
 _STAND_N = itertools.count(random.randrange(100, 1000) * 100 + 1)
 STAND_MAX = 2000
-_STAND = re.compile(r"\[hidden(?: \d+)?: (?:a value from [^\]\n]{1,80}|a key|a line of a private key)\]")
+_STAND = re.compile(r"\[hidden(?: \d+)?: (?:a value from [^\]\n]{1,80}|a key|a line of a private key|a private key)\]")
 
 
 def hide_secrets(out: str, root: Path | None, keep: dict[str, str] | None = None) -> str:
@@ -1207,39 +1265,31 @@ def hide_secrets(out: str, root: Path | None, keep: dict[str, str] | None = None
                 tail = r"(?![\d])" if v[-1].isdigit() else ""
                 out = re.sub(lead + re.escape(v) + tail, lambda m, w=what: stand(m.group(0), w), out)
     from . import sensitive
-    keys = []
-    for f in sensitive.find(out):
-        if f.kind != "key":
+    pems = _pem_spans(out)
+    probe = out.replace("-----BEGIN", "-----B_GIN") # other keys are looked for apart from the private ones: a key
+    if pems:                                        # block never takes a token after it along (fourteenth N2)
+        chars = list(probe)
+        for s, e, _ in pems:
+            chars[s:e] = "#" * (e - s)
+        probe = "".join(chars)
+    parts = [(s, e, "pem", w) for s, e, w in pems]
+    parts += [(f.start, f.end, "key", f.mask) for f in sensitive.find(probe) if f.kind == "key"]
+    if not parts:
+        return out
+    parts.sort(key=lambda p: p[0])
+    pieces, at = [], 0
+    for s, e, kind, extra in parts:                 # one pass: a big output with many keys stays fast (N4)
+        if s < at:
             continue
-        if out.startswith("-----BEGIN", f.start):       # code that names a key's first line is no key: only a block
-            m = _PEM_BODY.match(out, f.start)           # whose body comes right after it is (J3, K7, thirteenth M2)
-            if not m:
-                continue
-            if "-----END" not in out[f.start:f.end]:    # no END line: the key ends with its body, not at the end of
-                end = _line_end(out, m.end())           # the text (grep and command output go on to other files)
-                while end < len(out):
-                    nxt = _line_end(out, end + 1)
-                    if not _PEM_LINE.fullmatch(out[end + 1:nxt]):
-                        break
-                    end = nxt
-                f = dataclasses.replace(f, end=end)
-        keys.append(f)
-    if keep is None:
-        return sensitive.mask(out, keys) if keys else out
-    for f in sorted(keys, key=lambda f: f.start, reverse=True):
-        real = out[f.start:f.end]
-        if "\n" in real:
-            lines = []
-            for line in real.split("\n"):
-                body, cr = (line[:-1], "\r") if line.endswith("\r") else (line, "")
-                lines.append(body + cr if not body.strip() or body.startswith("-----") else
-                             stand(body, "a line of a private key") + cr)
-            rep = "\n".join(lines)
+        pieces.append(out[at:s])
+        real = out[s:e]
+        if kind == "pem":
+            pieces.append(stand(real, extra) if keep is not None else f"[private key {sensitive.DOT}]")
         else:
-            rep = stand(real, "a key")
-        out = out[:f.start] + rep + out[f.end:]
-    return out
-
+            pieces.append(stand(real, "a key") if keep is not None else extra)
+        at = e
+    pieces.append(out[at:])
+    return "".join(pieces)
 
 # files whose change changes what a project command runs (npm run, make, composer …)
 _RUNNER_FILES = {"package.json", "makefile", "gnumakefile", "justfile", "composer.json", "pyproject.toml", "setup.py",

@@ -6,6 +6,7 @@ ask. Card numbers pass the Luhn check and IBANs their own check digits, so ordin
 """
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass
 
@@ -109,11 +110,15 @@ def _cards(text: str) -> list[Found]:
 def find(text: str) -> list[Found]:
     """Everything private in the text, in order; a find inside another one counts once."""
     text = text or ""
-    finds: list[Found] = []
+    finds: list[Found] = []                         # kept in order, so a new find is checked against its two
+    starts: list[int] = []                          # neighbours only: a big log with many finds stays fast (N4)
 
     def add(f: Found) -> None:
-        if not any(f.start < x.end and x.start < f.end for x in finds):
-            finds.append(f)
+        i = bisect.bisect_left(starts, f.start)
+        if i > 0 and finds[i - 1].end > f.start or i < len(finds) and finds[i].start < f.end:
+            return
+        finds.insert(i, f)
+        starts.insert(i, f.start)
 
     for m in _PEM.finditer(text):
         add(Found("key", m.start(), m.end(), "-----BEGIN…", f"[private key {DOT}]"))
@@ -140,11 +145,15 @@ def find(text: str) -> list[Found]:
             v = m.group(1).rstrip(_END)
             if _password_ok(v):
                 add(Found("password", m.start(1), m.start(1) + len(v), "", DOT))
-    return sorted(finds, key=lambda f: f.start)
+    return finds
 
 
 def mask(text: str, finds: list[Found]) -> str:
     """The text with each find put out of sight (from the end, so the places stay right)."""
-    for f in sorted(finds, key=lambda f: f.start, reverse=True):
-        text = text[:f.start] + f.mask + text[f.end:]
-    return text
+    pieces, at = [], 0
+    for f in sorted(finds, key=lambda f: f.start):  # one pass (N4)
+        if f.start < at:
+            continue
+        pieces += [text[at:f.start], f.mask]
+        at = f.end
+    return "".join(pieces) + text[at:]
