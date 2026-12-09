@@ -187,7 +187,9 @@ def judge(cmd: str, root: Path) -> dict:
         always.append("inline")
     if not always and not known(text):                  # third audit C1: only known commands go on by themselves
         always.append("unknown")
-    git_add = re.search(r"(^|[;&|]\s*)git\s+add\s+(.*\s)?(\.|-A|--all|\*|:/|-u\s+\.)(\s|$)", text)
+    git_add = any(len(ws) > 2 and _program(ws[0]) == "git" and ws[1] == "add" and any(
+        w.strip("'\"") in (".", "./", ".\\", "-A", "--all", "*", ":/", ":/.", "--no-ignore-removal") for w in ws[2:])
+        for ws in map(_words, _segments(text)))     # git add .; git commit -m x (ninth check I1)
     loose = unignored_keys(root) if git_add else []
     if loose:                                           # git add . would take in .env (eighth check H4)
         return {"never": f"it would put {', '.join(loose[:3])} (keys or passwords) into git, because .gitignore "
@@ -597,7 +599,16 @@ def ps_env_ok(seg: str) -> bool:
     return bool(m) and safe_var(m.group(1), m.group(2).strip("'\""))
 
 
-_DATA = re.compile(r"\.(json|csv|tsv|txt|html?|xml|md|ya?ml|log|svg|png|jpe?g|gif|webp|pdf|ico)$", re.I)
+def _no_placeholder(text: str) -> None:
+    """A hidden value's stand-in must never be written into a file in place of the real value."""
+    if "[hidden: a value from " in text:
+        raise CodeError("This text has a hidden secret value in it ([hidden: …]): leave those lines as they are and "
+                        "change only the lines around them; if the value itself must change, tell the user to do it.")
+
+
+_DATA = re.compile(r"\.(json|jsonl|ndjson|geojson|csv|tsv|txt|html?|xml|md|ya?ml|log|svg|png|jpe?g|gif|webp|avif|bmp|"
+                   r"tiff?|pdf|ico|parquet|xlsx?|ods|mp3|wav|ogg|flac|m4a|mp4|webm|mov|mkv|woff2?|ttf|otf|eot|onnx|"
+                   r"gguf|safetensors|sqlite3?|db)$", re.I)   # (no pickles: .pt, .pkl run code when loaded)
 _PROJECT_RUNS = {"pytest", "py.test", "npx", "pnpx", "bunx", "vite", "webpack", "jest", "vitest", "tsc", "next",
                             "nuxt", "astro", "go", "dotnet", "deno", "bun", "node", "nodemon", "tsx", "ts-node", "flask",
                             "django-admin", "uvicorn", "rails", "php", "artisan", "mix", "swift", "dart", "flutter"}
@@ -624,7 +635,7 @@ def _runs_downloaded(ws: list[str], first: str, got: set[str]) -> bool:
     prog = first
     if first in _INTERP and "-m" in norm[1:-1]:
         prog = _program(norm[norm.index("-m", 1) + 1])
-    return bool(risky) and (prog in _PROJECT_RUNS or prog in _RUNNERS)
+    return bool(risky) and (prog in _PROJECT_RUNS or prog in _RUNNERS or first in _INTERP)   # (ninth check I10)
 
 
 def _saved_as(ws: list[str]) -> set[str]:
@@ -706,7 +717,10 @@ def known(text: str) -> bool:
         ws = _words(seg)
         first = _program(ws[0]) if ws else ""
         if first in ("curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"):
-            got |= _saved_as(ws)
+            urls = [w for w in ws if "://" in w]
+            if not (urls and all(re.match(r"['\"]?https?://(localhost|127\.0\.0\.1|\[::1\])[:/'\"]", u + "/", re.I)
+                                 for u in urls)):
+                got |= _saved_as(ws)                    # (your own local server's answer is data: ninth I7)
         elif got and ws and _runs_downloaded(ws, first, got):
             return False                                # downloaded and run in one go (D3; fifth E4; sixth F2, G2)
         # a redirect and its target (> out.txt, < in.txt) are not a program or an argument to judge here
@@ -847,17 +861,19 @@ def _destination(first: str, words: list[str]) -> str | None:
 def secret_values(root: Path) -> list[tuple[str, str]]:
     """The secret values in the project's key files ((value, file name), longest first): a command's output never
     carries them to the model, whichever command printed them (grep -rn KEY ., git diff after git add -f …)."""
-    files = key_files(root) + key_files(root, configs=True)
+    files = [(f, "key") for f in key_files(root)] + \
+        [(f, "example" if _SAFE_ENV.search(f.name) else "config") for f in key_files(root, configs=True)]
     out: dict[str, str] = {}
-    for f in files:
+    for f, kind in files:
         try:
             st = f.stat()
             if st.st_size > 256 * 1024:
                 continue
-            key = (str(f), st.st_mtime)
-            if key not in _VALUES:
-                _VALUES[key] = _values_of(f.read_text(encoding="utf-8", errors="replace"))
-            for v in _VALUES[key]:
+            hit = _VALUES.get(str(f))
+            if not hit or hit[0] != st.st_mtime or hit[1] != kind:
+                hit = _VALUES[str(f)] = (st.st_mtime, kind,
+                                         _values_of(f.read_text(encoding="utf-8", errors="replace"), kind))
+            for v in hit[2]:
                 out.setdefault(v, f.name)
         except OSError:
             continue
@@ -901,11 +917,21 @@ def key_files(root: Path, configs: bool = False, _cache: dict = {}) -> list[Path
     return conf if configs else files
 
 
+_LOOSE: dict[str, tuple[float, float, list[str]]] = {}
+
+
 def unignored_keys(root: Path | None) -> list[str]:
     """The key files git would take in with «git add .»: not ignored by .gitignore (eighth check H4). Outside a git
     folder, or without git, none."""
-    if root is None or not (root / ".git").exists():
+    if root is None:
         return []
+    try:                                            # renewed as soon as .gitignore changes
+        stamp = (root / ".gitignore").stat().st_mtime
+    except OSError:
+        stamp = 0.0
+    hit = _LOOSE.get(str(root))
+    if hit and time.time() - hit[0] < 5 and hit[1] == stamp:   # a chain of git commands asks git once
+        return hit[2]
     rels = []
     for f in key_files(root):
         try:
@@ -914,22 +940,33 @@ def unignored_keys(root: Path | None) -> list[str]:
             continue
     if not rels:
         return []
-    try:
-        r = subprocess.run(["git", "-C", str(root), "check-ignore", "--", *rels[:40]], capture_output=True, text=True,
-                           timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if r.returncode not in (0, 1):
-        return []
-    ignored = {x.strip() for x in r.stdout.splitlines()}
-    return [x for x in rels[:40] if x not in ignored]
+    rels = rels[:40]
+
+    def git(*args: str) -> subprocess.CompletedProcess | None:
+        try:                                        # (a project in a repo's subfolder works too: ninth check I4)
+            return subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(root), *args],
+                                  input="\0".join(rels), capture_output=True, encoding="utf-8", errors="replace",
+                                  timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError):
+            return None
+    r = git("check-ignore", "-z", "--stdin")       # бекенд/.env comes back as it is (I8)
+    if r is None or r.returncode not in (0, 1):
+        _LOOSE[str(root)] = (time.time(), stamp, [])
+        return []                                   # not a git folder, or no git
+    ignored = {x for x in r.stdout.split("\0") if x}
+    t = git("ls-files", "-z", "--", *rels)          # already in git: «git add .» changes nothing about them (I5)
+    tracked = {x for x in (t.stdout.split("\0") if t and t.returncode == 0 else []) if x}
+    loose = [x for x in rels if x not in ignored and x not in tracked]
+    _LOOSE[str(root)] = (time.time(), stamp, loose)
+    return loose
 
 
-_VALUES: dict[tuple[str, float], list[str]] = {}
+_VALUES: dict[str, tuple[float, str, list[str]]] = {}      # one entry per file, renewed when it changes (I11)
 
 
+# (no "api": API_TITLE, KEYCLOAK… are no secrets; API_KEY still says key: ninth check I3)
 _SECRET_KEY = re.compile(r"key|token|secret|pass|pwd|auth|credential|private|dsn|salt|cookie|session|signature|"
-                         r"cert|bearer|access|refresh|webhook|api", re.I)
+                         r"cert|bearer|access|refresh|webhook", re.I)
 
 
 _PLAIN_WORDS = {"file", "files", "database", "redis", "cookie", "cookies", "github", "google", "local", "sync", "smtp",
@@ -939,7 +976,17 @@ _PLAIN_WORDS = {"file", "files", "database", "redis", "cookie", "cookies", "gith
                 "web", "api", "session", "token", "jwt", "basic", "bearer", "oauth", "app", "admin", "root", "user",
                 "test", "testing", "staging", "production", "development", "true", "false", "yes", "no", "on", "off",
                 "password", "secret", "changeme", "sail", "laravel_session", "sessionid", "csrftoken", "example",
-                "default", "guest", "redis", "mongo", "mongodb", "rabbitmq", "minio", "minioadmin", "docker"}
+                "default", "guest", "redis", "mongo", "mongodb", "rabbitmq", "minio", "minioadmin", "docker",
+                "wordpress", "changeit", "todo", "tbd", "xxx", "xxxx", "your-key-here", "keyboard cat", "secretpassword"}
+
+# a description of a secret, not the secret: SESSION_TIMEOUT, spring…cookie.name, ApiVersion, SessionTimeout
+_LABEL = re.compile(
+    r"([_.-](cookie|cookie[_.-]name|name|driver|store|provider|lifetime|ttl|expire[sd]?|timeout|path|domain|"
+    r"samesite|same[_.-]site|secure|header|rounds|iterations|length|min|max|version|prefix|count|size|enabled|"
+    r"algorithm|algo|mode|type|scheme|format|port|host|url|uri|endpoint|region|arn|scopes?|"
+    r"http[_.-]only|issuer[_.-]uri|redirect[_.-]uri|title|description|image|location)|"
+    r"(?<=[a-z])(Version|Timeout|Name|Url|Uri|Path|Port|Host|Title|Description|Lifetime|Expiration|Scheme|Type|Mode|"
+    r"Algorithm|Region|Endpoint|Store|Location))$", re.I)
 
 
 def _random_like(v: str) -> bool:
@@ -951,7 +998,7 @@ def _random_like(v: str) -> bool:
     if re.fullmatch(host + "(," + host + ")*", v) and re.search(r"\.|,", v) and \
             not re.search(r"[A-Z].*\d|\d.*[A-Z]", v):
         return False                                    # hosts, IPs, lists of them, a-project-id-1234
-    if re.match(r"[a-z][\w+.-]*://", v, re.I) and not re.search(r"://[^/@\s]*:[^/@\s]+@", v):
+    if re.match(r"(jdbc:)?[a-z][\w+.-]*://", v, re.I) and not re.search(r"://[^/@\s]*:[^/@\s]+@", v):
         return False                                    # an address without a password
     if re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)+", v):
         return False                                    # recipe-book-1234
@@ -959,51 +1006,67 @@ def _random_like(v: str) -> bool:
     return kinds >= 3 or (kinds >= 2 and len(v) >= 24 and bool(re.search(r"\d", v)))
 
 
-def _values_of(text: str) -> list[str]:
+def _plain_password(pw: str) -> bool:
+    """A default or a common word (shop, pass, postgres): hiding it would scramble ordinary text."""
+    return pw.lower() in _PLAIN_WORDS or (len(pw) < 8 and bool(re.fullmatch(r"[a-z]+", pw)))
+
+
+def _values_of(text: str, kind: str = "key") -> list[str]:
     """Secret values only (fourth audit D7): those of a key whose name says secret, ones that look random, and the
-    password in an address (postgres://user:pass@host). APP_NAME=shop or API_URL=http://localhost:5173 stay."""
-    vals = set()
+    password in an address (postgres://user:pass@host). APP_NAME=shop or API_URL=http://localhost:5173 stay.
+    kind "config" (application.properties, appsettings.json, compose …): only named secrets, passwords in addresses
+    and connection strings, never whole lines or code. kind "example" (.env.example): placeholders, so only real
+    key formats and passwords in addresses (ninth check I3, I6, I9)."""
+    from . import sensitive
+    vals: set[str] = set()
+    if kind == "example":
+        vals |= {text[f.start:f.end] for f in sensitive.find(text) if f.kind == "key"}
     for line in text.splitlines():
         s = line.strip()
-        if not s or s.startswith(("#", "//", ";", "-----")):
+        if not s or s.startswith(("#", "//", ";", "-----", "<!--")):
             continue
         s = re.sub(r"^-\s+", "", s)                    # docker-compose: - POSTGRES_PASSWORD=x
-        for pw in re.findall(r"(?i)(?:password|pwd)\s*=\s*([^;'\"\s]{4,})", s):
-            if pw.lower() not in _PLAIN_WORDS:          # Server=db;User Id=sa;Password=x; (appsettings.json)
+        for pw in re.findall(r"://[^/\s:@'\"]*:([^@\s/'\"]{4,})@", s):  # redis://:pw@host too (eighth H2)
+            if not _plain_password(pw) and pw[0] not in "$%<{":   # postgres:postgres; ${DB_PASS} is a reference
+                vals.add(pw)
+        if kind == "example":
+            continue
+        for pw in re.findall(r"(?i)(?<![\w.])(?:password|pwd)\s*=\s*([^;'\"\s<>(){}]{4,})", s):
+            if not _plain_password(pw):                 # Server=db;User Id=sa;Password=x; (appsettings.json)
                 vals.add(pw)
         pairs = re.findall(r"\"([^\"]+)\"\s*:\s*\"([^\"]*)\"", s)          # JSON
+        pairs += re.findall(r"<add\s+key=\"([^\"]+)\"\s+value=\"([^\"]*)\"", s, re.I)   # web.config
+        pairs += [(a, v) for a, v in re.findall(r"\b(\w*(?:[Kk]ey|[Pp]assword|[Ss]ecret))=\"([^\"]{4,})\"", s)
+                  if a.lower() not in ("key", "keyname")]
         m = re.match(r"(?:export\s+)?([\w.\-\[\]\"']+)\s*[:=]\s*(.+)$", s)
         if not pairs and m:
             pairs = [(m.group(1), m.group(2).strip().rstrip(",").strip("'\""))]
         if not pairs:
-            pairs = [("", s)]                                               # a key file's own lines (PEM)
+            if kind == "config":
+                continue                                # a settings file's other lines are no secrets
+            pairs = [("", s)]                           # a key file's own lines (PEM)
         for k, v in pairs:
             v = v.strip()
-            for pw in re.findall(r"://[^/\s:@]*:([^@\s/]{4,})@", v):      # redis://:pw@host too (eighth H2)
-                if pw.lower() not in _PLAIN_WORDS:      # postgres:postgres is a default, and a common word
-                    vals.add(pw)
             if len(v) < 4 or v.lower() in ("true", "false", "null", "none", "localhost", "development", "production"):
                 continue
+            if re.match(r"[\w.]*\(|[\[{]|\$\{|<%|#\{|%\(|classpath:|file:", v):
+                continue                                # code or a reference: os.getenv('X'), ${DB_PASS}, [..]
             public = k.lower().startswith(_PUBLIC_VARS) if k else False
             pw = bool(k) and bool(re.search(r"pass|pwd|secret|pin\b|_pin|salt|private", k, re.I))
-            label = bool(k) and bool(re.search(
-                r"[_.-](cookie|cookie[_.-]name|name|driver|store|provider|lifetime|ttl|expire[sd]?|timeout|path|domain|"
-                r"samesite|same[_.-]site|secure|header|rounds|iterations|length|min|max|version|prefix|count|size|enabled|"
-                r"algorithm|algo|mode|type|scheme|format|port|host|url|uri|endpoint|region|arn|scopes?|"
-                r"http[_.-]only|issuer[_.-]uri|redirect[_.-]uri)$", k, re.I))   # (also Spring's dotted names)
+            label = bool(k) and bool(_LABEL.search(k))
             # (fifth E2 made this too loose, sixth F1: 4–7 characters count unless one plain word; a password that
             # looks like a number or a domain is still a password; seventh G1: what only describes a secret is none)
-            shape = r"\d+|v?\d+(\.\d+)+|/[\w/.-]*|[\w-]+[:_]|https?://[^@\s]+|[\w.-]+\.[a-z]{2,}(:\d+)?|" \
-                    r"[\w./\\-]+\.(log|sqlite3?|db|json)"
+            shape = r"\d+|v?\d+(\.\d+)+|/[\w/.-]*|[\w-]+[:_]|(jdbc:)?[a-z][\w+.-]*://[^@\s]+|[\w.-]+\.[a-z]{2,}(:\d+)?|" \
+                    r"[\w./\\-]+\.(log|sqlite3?|db|json)|[\d:.]+"
             named = k and _SECRET_KEY.search(k) and not public and not label \
-                and v.lower() not in _PLAIN_WORDS and (len(v) >= 8 or not re.fullmatch(r"[a-z]+", v)) \
+                and not _plain_password(v) and (pw or " " not in v.strip()) \
                 and (pw or not re.fullmatch(shape, v, re.I))
-            if k and re.search(r"webhook|token|secret|key|dsn", k, re.I) and re.match(r"https?://", v):
+            if k and re.search(r"(^|[_.-])(webhook|token|secret|key|dsn)([_.-]|$)", k, re.I) and re.match(r"https?://", v):
                 for part in re.split(r"[/?&=#:@]", v.split("://", 1)[1])[1:]:
-                    if len(part) >= 20 and re.search(r"\d", part) and re.search(r"[A-Za-z]", part) or \
-                            len(part) >= 24 and re.search(r"[a-z]", part) and re.search(r"[A-Z]", part):
+                    if len(part) >= 20 and re.search(r"[a-z]", part) and re.search(r"[A-Z]", part) and \
+                            not re.fullmatch(r"[0-9a-fA-F-]{32,36}", part):
                         vals.add(part)                  # hooks.slack.com/services/T…/B…/<token> (eighth H3)
-            if named or _random_like(v):
+            if named or (kind == "key" and _random_like(v)):
                 vals.add(v)
                 m2 = re.fullmatch(r"(base64|hex|b64):(.{12,})", v)
                 if m2:
@@ -1496,6 +1559,8 @@ class Coder:
         if not p.is_file():
             raise CodeError(f"There is no file '{rel}'." + (" It is a folder: use code_list." if p.is_dir() else ""))
         text = _read_text(p)
+        if _CONFIG_NAME.search(rel) or secret_values(self._root()):
+            text = hide_secrets(text, self._root())    # application.properties: the password stays out (ninth I2)
         lines = text.replace("\r\n", "\n").split("\n")
         offset = max(1, int(offset or 1))
         limit = max(1, min(2000, int(limit or READ_LINES)))
@@ -1556,7 +1621,7 @@ class Coder:
                         out.append(f"{rel}{mark}{j + 1}{mark}{lines[j].rstrip()[:LINE_MAX]}")
                     if context:
                         out.append("--")
-        return "\n".join(out) or "No matches."
+        return hide_secrets("\n".join(out), self._root()) or "No matches."
 
     # -- changing files
     def _may_change(self, kind: str, details: dict) -> None:
@@ -1584,6 +1649,7 @@ class Coder:
             raise CodeError(f"There is no file '{rel}'. To make a new file use code_write.")
         if old == new:
             raise CodeError("old and new are the same: nothing to change.")
+        _no_placeholder(str(old) + str(new))
         raw = _read_text(p)
         text = raw.replace("\r\n", "\n")
         old_n, new_n = str(old).replace("\r\n", "\n"), str(new).replace("\r\n", "\n")
@@ -1613,6 +1679,7 @@ class Coder:
     def write(self, path: str, content: str) -> str:
         p = self.path(path)
         rel = self.rel(p)
+        _no_placeholder(str(content))
         self._not_git(rel)
         if secret_file(rel):
             raise CodeError(f"{rel} is a file for secrets: Lanterna doesn't write it. Make {rel}.example with the "

@@ -98,6 +98,9 @@
 - **An eighth check: downloads and settings files.** Using a file just downloaded from the internet asks again in every form, unless the file is plain data that a command only reads (`curl … > items.json && jq . items.json`): the seventh round had let `npx tsx x.ts`, `pip install -r requirements.txt` and similar forms through.
   - More passwords stay out of the model's sight in a command's output: Redis addresses without a user name (`redis://:password@…`), Slack and Discord webhook addresses, Telegram bot tokens, and passwords in a project's settings files (`application.properties`, `appsettings.json`, `compose.yaml`), which stay readable otherwise.
   - `git add .` and `git add -A` are refused while a key file such as `.env` isn't listed in `.gitignore`, with the advice to add it there first.
+- **A ninth check: settings files and git, finished.** The coder now also hides a settings file's passwords when it reads or searches the file itself, not only in a command's output, and it never writes the «hidden» stand-in back into a file. Settings files hide only their real secrets: Django's `os.getenv(…)`, Spring's addresses and titles, .NET versions and timeouts, compose image names and `.env.example` placeholders stay readable; `web.config` keys are hidden too.
+  - The `.env` check for `git add .` also catches PowerShell's `git add .; git commit …`, works for a project inside a repository's subfolder and for Cyrillic folder names, and no longer blocks a repository whose `.npmrc` or `.env` is already in git.
+  - Downloading data and reading it goes on for more kinds of files (fonts, pictures, video, `.jsonl`, `.parquet`, `.xlsx`, model weights other than pickles) and for answers from your own local server; running any script after code came down asks.
 
 ## 1.1.11 — Lanterna in Chrome, finding what's broken, your own helpers
 
