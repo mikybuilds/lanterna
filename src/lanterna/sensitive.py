@@ -26,7 +26,8 @@ _PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]
 _KEY = re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|\bgsk_[A-Za-z0-9]{40,}|"
                   r"\bAIza[0-9A-Za-z_-]{35}\b|\bsk-[A-Za-z0-9_-]{30,}|\bGOCSPX-[A-Za-z0-9_-]{20,}|"
                   r"\bxox[abpr]-[A-Za-z0-9-]{20,}|\bAKIA[0-9A-Z]{16}\b|\bhf_[A-Za-z0-9]{30,}|\bcsk-[A-Za-z0-9]{30,}|"
-                  r"\b[sr]k_live_[A-Za-z0-9]{20,}|\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b|"
+                  r"\b[sr]k_live_[A-Za-z0-9]{20,}|(?<!\d)\d{8,10}:AA[A-Za-z0-9_-]{30,40}\b|"
+                  r"hooks\.slack\.com/services/T\w+/B\w+/\w{20,}|discord(?:app)?\.com/api/webhooks/\d+/[\w-]{50,}|"
                   r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
 # "api_key = …", "token: …": the value only
 _KEY_VALUE = re.compile(r"(?i)\b(?:api[_ -]?key|secret(?:[_ -]?key)?|client[_ -]?secret|access[_ -]?(?:key|token)|"

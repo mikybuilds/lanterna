@@ -187,14 +187,20 @@ def judge(cmd: str, root: Path) -> dict:
         always.append("inline")
     if not always and not known(text):                  # third audit C1: only known commands go on by themselves
         always.append("unknown")
+    git_add = re.search(r"(^|[;&|]\s*)git\s+add\s+(.*\s)?(\.|-A|--all|\*|:/|-u\s+\.)(\s|$)", text)
+    loose = unignored_keys(root) if git_add else []
+    if loose:                                           # git add . would take in .env (eighth check H4)
+        return {"never": f"it would put {', '.join(loose[:3])} (keys or passwords) into git, because .gitignore "
+                         "doesn't leave it out: add it to .gitignore first (code_edit), then add the files; or add "
+                         "the other files by name", "always": [], "prefix": "", "kinds": [], "retry": True}
     if reads_secret(text, root):                        # cat .env, curl -F f=@.env, git show HEAD:.env …
         star = re.search(r"(^|\s)[\w./\\-]*\*(\s|$)", text)
         return {"never": "it reads a file with keys or passwords, which Lanterna never opens or sends to a model" +
-                         ("; here «*» takes in a key file: " + ("use «git add .», which skips ignored files"
-                                                                 if re.match(r"\s*git\s+add\b", text)
-                                                                 else "name the files or folders instead (src tests)")
+                         ("; here «*» takes in a key file: " + ("use «git add .», which leaves out what .gitignore "
+                                                                 "lists" if re.match(r"\s*git\s+add\b", text)
+                                                                 else "name the files or folders instead")
                           if star else ""),
-                "always": [], "prefix": "", "kinds": []}
+                "always": [], "prefix": "", "kinds": [], "retry": bool(star)}   # (another way is fine here)
     kinds = prefixes(text)
     return {"never": "", "always": always, "prefix": " · ".join(kinds), "kinds": kinds}
 
@@ -591,23 +597,34 @@ def ps_env_ok(seg: str) -> bool:
     return bool(m) and safe_var(m.group(1), m.group(2).strip("'\""))
 
 
+_DATA = re.compile(r"\.(json|csv|tsv|txt|html?|xml|md|ya?ml|log|svg|png|jpe?g|gif|webp|pdf|ico)$", re.I)
+_PROJECT_RUNS = {"pytest", "py.test", "npx", "pnpx", "bunx", "vite", "webpack", "jest", "vitest", "tsc", "next",
+                            "nuxt", "astro", "go", "dotnet", "deno", "bun", "node", "nodemon", "tsx", "ts-node", "flask",
+                            "django-admin", "uvicorn", "rails", "php", "artisan", "mix", "swift", "dart", "flutter"}
+
+
+def _plain_data(g: str) -> bool:
+    """A downloaded file that only holds data (items.json), not code, a package or a project file."""
+    name = g.rsplit("/", 1)[-1]
+    return bool(_DATA.search(name)) and name not in _RUNNER_FILES and not re.match(
+        r"(requirements|constraints|tsconfig|jsconfig|composer|deno|bunfig|package|pyproject|\.?eslintrc|\.?babelrc|"
+        r"docker-compose|compose|pnpm-workspace|turbo|nx|angular|vercel|netlify)", name, re.I)
+
+
 def _runs_downloaded(ws: list[str], first: str, got: set[str]) -> bool:
-    """The command runs a file just downloaded: as the program, as an interpreter's script, or as a project file
-    under a project command (python -m pytest with a new conftest.py). Reading it (jq . x.json, node parse.js
-    x.json) runs nothing (seventh check G2, G3)."""
+    """The command may run a file just downloaded: it names a downloaded file that isn't plain data (x.py, x.ts,
+    pkg.tgz, requirements.txt), or a project command runs after code or a project file came down (package.json,
+    vite.config.js, tests/test_api.py). Reading data (jq . items.json, node parse.js items.json) goes on
+    (seventh check G3; eighth H1, H6: G3 had turned this round, so that npx tsx x.ts went on)."""
     norm = [w.strip("'\"").replace("\\", "/").removeprefix("./").lower() for w in ws]
-    if norm[0] in got:
+    risky = {g for g in got if not _plain_data(g)}
+    if norm[0] in got or any(w in risky or w.rsplit("/", 1)[-1] in {r.rsplit("/", 1)[-1] for r in risky}
+                             for w in norm[1:]):
         return True
-    args = norm[1:]
-    if first in _INTERP and "-m" in args[:-1]:
-        first, args = args[args.index("-m") + 1], args[args.index("-m") + 2:]
-    elif first in _INTERP | _SHELLS | {"source", "."}:
-        script = next((a for a in args if not a.startswith("-")), "")
-        if script in got:
-            return True
-    return first in _RUNNERS | {"pytest", "py.test"} and \
-        any(g.rsplit("/", 1)[-1] in _RUNNER_FILES | {"conftest.py", "noxfile.py", "tox.ini", "pytest.ini", "setup.cfg"}
-            for g in got)
+    prog = first
+    if first in _INTERP and "-m" in norm[1:-1]:
+        prog = _program(norm[norm.index("-m", 1) + 1])
+    return bool(risky) and (prog in _PROJECT_RUNS or prog in _RUNNERS)
 
 
 def _saved_as(ws: list[str]) -> set[str]:
@@ -627,7 +644,7 @@ def _saved_as(ws: list[str]) -> set[str]:
             urls = [x for x in low if "://" in x]
             if urls:
                 out.add(urls[-1].split("?")[0].rstrip("/").rsplit("/", 1)[-1].lower())
-    return {x for x in out if x}
+    return {x for x in out if x and x not in ("nul", "/dev/null", "$null", "null")}   # thrown away
 
 
 def _sed_ok(rest: list[str]) -> bool:
@@ -830,7 +847,7 @@ def _destination(first: str, words: list[str]) -> str | None:
 def secret_values(root: Path) -> list[tuple[str, str]]:
     """The secret values in the project's key files ((value, file name), longest first): a command's output never
     carries them to the model, whichever command printed them (grep -rn KEY ., git diff after git add -f …)."""
-    files = key_files(root)
+    files = key_files(root) + key_files(root, configs=True)
     out: dict[str, str] = {}
     for f in files:
         try:
@@ -847,14 +864,23 @@ def secret_values(root: Path) -> list[tuple[str, str]]:
     return sorted(out.items(), key=lambda kv: -len(kv[0]))
 
 
-def key_files(root: Path, _cache: dict = {}) -> list[Path]:     # noqa: B006  a cache on purpose
-    """The project's key files (.env, keys, credentials…), looked for at most every 30 s."""
+# settings files that hold passwords among ordinary settings: readable, but their secret values are hidden in what
+# a command prints (eighth check H5)
+_CONFIG_NAME = re.compile(r"(^|/)(application(-[\w.-]+)?\.(properties|ya?ml)|appsettings(\.[\w-]+)?\.json|"
+                          r"config/(database|storage|cable|mongoid)\.yml|(docker-)?compose(\.[\w-]+)?\.ya?ml|"
+                          r"settings(_\w+)?\.py|config\.(toml|ini)|web\.config|\.env\.(example|sample|template|dist))$",
+                          re.I)
+
+
+def key_files(root: Path, configs: bool = False, _cache: dict = {}) -> list[Path]:     # noqa: B006  a cache on purpose
+    """The project's key files (.env, keys, credentials…), or with configs=True its settings files that may hold
+    passwords (application.properties, appsettings.json …), looked for at most every 30 s."""
     now = time.time()
     hit = _cache.get(str(root))
     if hit and now - hit[0] < 30:
-        files = hit[1]
+        files, conf = hit[1], hit[2]
     else:                                           # the list of key files is looked for at most every 30 s
-        files = []
+        files, conf = [], []
         try:
             for dirpath, dirs, names in os.walk(root):
                 dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
@@ -865,12 +891,38 @@ def key_files(root: Path, _cache: dict = {}) -> list[Path]:     # noqa: B006  a 
                     rel = "/".join((*depth, n))
                     if secret_file(rel):
                         files.append(Path(dirpath) / n)
+                    elif _CONFIG_NAME.search(rel) and len(conf) < 50:
+                        conf.append(Path(dirpath) / n)
                 if len(files) > 50:
                     break
         except OSError:
             pass
-        _cache[str(root)] = (now, files)
-    return files
+        _cache[str(root)] = (now, files, conf)
+    return conf if configs else files
+
+
+def unignored_keys(root: Path | None) -> list[str]:
+    """The key files git would take in with «git add .»: not ignored by .gitignore (eighth check H4). Outside a git
+    folder, or without git, none."""
+    if root is None or not (root / ".git").exists():
+        return []
+    rels = []
+    for f in key_files(root):
+        try:
+            rels.append(f.relative_to(root).as_posix())
+        except ValueError:
+            continue
+    if not rels:
+        return []
+    try:
+        r = subprocess.run(["git", "-C", str(root), "check-ignore", "--", *rels[:40]], capture_output=True, text=True,
+                           timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if r.returncode not in (0, 1):
+        return []
+    ignored = {x.strip() for x in r.stdout.splitlines()}
+    return [x for x in rels[:40] if x not in ignored]
 
 
 _VALUES: dict[tuple[str, float], list[str]] = {}
@@ -899,7 +951,7 @@ def _random_like(v: str) -> bool:
     if re.fullmatch(host + "(," + host + ")*", v) and re.search(r"\.|,", v) and \
             not re.search(r"[A-Z].*\d|\d.*[A-Z]", v):
         return False                                    # hosts, IPs, lists of them, a-project-id-1234
-    if re.match(r"[a-z][\w+.-]*://", v, re.I) and not re.search(r"://[^/@\s]+:[^/@\s]+@", v):
+    if re.match(r"[a-z][\w+.-]*://", v, re.I) and not re.search(r"://[^/@\s]*:[^/@\s]+@", v):
         return False                                    # an address without a password
     if re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)+", v):
         return False                                    # recipe-book-1234
@@ -915,6 +967,10 @@ def _values_of(text: str) -> list[str]:
         s = line.strip()
         if not s or s.startswith(("#", "//", ";", "-----")):
             continue
+        s = re.sub(r"^-\s+", "", s)                    # docker-compose: - POSTGRES_PASSWORD=x
+        for pw in re.findall(r"(?i)(?:password|pwd)\s*=\s*([^;'\"\s]{4,})", s):
+            if pw.lower() not in _PLAIN_WORDS:          # Server=db;User Id=sa;Password=x; (appsettings.json)
+                vals.add(pw)
         pairs = re.findall(r"\"([^\"]+)\"\s*:\s*\"([^\"]*)\"", s)          # JSON
         m = re.match(r"(?:export\s+)?([\w.\-\[\]\"']+)\s*[:=]\s*(.+)$", s)
         if not pairs and m:
@@ -923,7 +979,7 @@ def _values_of(text: str) -> list[str]:
             pairs = [("", s)]                                               # a key file's own lines (PEM)
         for k, v in pairs:
             v = v.strip()
-            for pw in re.findall(r"://[^/\s:@]+:([^@\s/]{4,})@", v):
+            for pw in re.findall(r"://[^/\s:@]*:([^@\s/]{4,})@", v):      # redis://:pw@host too (eighth H2)
                 if pw.lower() not in _PLAIN_WORDS:      # postgres:postgres is a default, and a common word
                     vals.add(pw)
             if len(v) < 4 or v.lower() in ("true", "false", "null", "none", "localhost", "development", "production"):
@@ -931,9 +987,10 @@ def _values_of(text: str) -> list[str]:
             public = k.lower().startswith(_PUBLIC_VARS) if k else False
             pw = bool(k) and bool(re.search(r"pass|pwd|secret|pin\b|_pin|salt|private", k, re.I))
             label = bool(k) and bool(re.search(
-                r"(_cookie|_cookie_name|_name|_driver|_store|_provider|_lifetime|_ttl|_expire[sd]?|_timeout|_path|_domain|"
-                r"_samesite|_secure|_header|_rounds|_iterations|_length|_min|_max|_version|_prefix|_count|_size|_enabled|"
-                r"_algorithm|_algo|_mode|_type|_scheme|_format|_port|_host|_url|_endpoint|_region|_arn)$", k, re.I))
+                r"[_.-](cookie|cookie[_.-]name|name|driver|store|provider|lifetime|ttl|expire[sd]?|timeout|path|domain|"
+                r"samesite|same[_.-]site|secure|header|rounds|iterations|length|min|max|version|prefix|count|size|enabled|"
+                r"algorithm|algo|mode|type|scheme|format|port|host|url|uri|endpoint|region|arn|scopes?|"
+                r"http[_.-]only|issuer[_.-]uri|redirect[_.-]uri)$", k, re.I))   # (also Spring's dotted names)
             # (fifth E2 made this too loose, sixth F1: 4–7 characters count unless one plain word; a password that
             # looks like a number or a domain is still a password; seventh G1: what only describes a secret is none)
             shape = r"\d+|v?\d+(\.\d+)+|/[\w/.-]*|[\w-]+[:_]|https?://[^@\s]+|[\w.-]+\.[a-z]{2,}(:\d+)?|" \
@@ -941,6 +998,11 @@ def _values_of(text: str) -> list[str]:
             named = k and _SECRET_KEY.search(k) and not public and not label \
                 and v.lower() not in _PLAIN_WORDS and (len(v) >= 8 or not re.fullmatch(r"[a-z]+", v)) \
                 and (pw or not re.fullmatch(shape, v, re.I))
+            if k and re.search(r"webhook|token|secret|key|dsn", k, re.I) and re.match(r"https?://", v):
+                for part in re.split(r"[/?&=#:@]", v.split("://", 1)[1])[1:]:
+                    if len(part) >= 20 and re.search(r"\d", part) and re.search(r"[A-Za-z]", part) or \
+                            len(part) >= 24 and re.search(r"[a-z]", part) and re.search(r"[A-Z]", part):
+                        vals.add(part)                  # hooks.slack.com/services/T…/B…/<token> (eighth H3)
             if named or _random_like(v):
                 vals.add(v)
                 m2 = re.fullmatch(r"(base64|hex|b64):(.{12,})", v)

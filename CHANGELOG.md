@@ -92,9 +92,12 @@
   - More everyday settings before a command go on (`FLASK_APP=app.py`, `RAILS_ENV=test`, `VITE_TITLE="My App"`).
   - When `*` would take in a key file, Lanterna tells the model to name the folders or use `git add .` instead of giving up.
 - **A seventh check: output readable again.** Hiding passwords no longer scrambles a project's ordinary output: ports, versions, addresses like `/api/v1`, process numbers and settings that only describe a password (its timeout, its name) stay as they are, while the passwords themselves stay hidden.
-  - A downloaded `conftest.py` or `pyproject.toml` also asks under `python -m pytest` and `python -m pip`; a download that is only read (`jq . items.json`) goes on.
+  - A downloaded `conftest.py` or `pyproject.toml` also asks under `python -m pytest` and `python -m pip`.
   - cmd's `set NAME=value` asks again: Lanterna runs commands in PowerShell, where it sets nothing.
   - The hint for a refused `*` suggests `git add .` only for git, and naming the folders otherwise.
+- **An eighth check: downloads and settings files.** Using a file just downloaded from the internet asks again in every form, unless the file is plain data that a command only reads (`curl … > items.json && jq . items.json`): the seventh round had let `npx tsx x.ts`, `pip install -r requirements.txt` and similar forms through.
+  - More passwords stay out of the model's sight in a command's output: Redis addresses without a user name (`redis://:password@…`), Slack and Discord webhook addresses, Telegram bot tokens, and passwords in a project's settings files (`application.properties`, `appsettings.json`, `compose.yaml`), which stay readable otherwise.
+  - `git add .` and `git add -A` are refused while a key file such as `.env` isn't listed in `.gitignore`, with the advice to add it there first.
 
 ## 1.1.11 — Lanterna in Chrome, finding what's broken, your own helpers
 
