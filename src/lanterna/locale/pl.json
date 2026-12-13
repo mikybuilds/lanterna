@@ -2308,5 +2308,12 @@
  "no connection to the model": "brak połączenia z modelem",
  "the model's service didn't answer": "usługa modelu nie odpowiedziała",
  "The work broke off before the end: {why}. The files changed so far are below; «Undo changes» puts them back.": "Praca urwała się przed końcem: {why}. Pliki zmienione do tej pory są poniżej; «Cofnij zmiany» przywraca je.",
- "Write «go on» to finish it.": "Napisz «dalej», żeby to dokończyć."
+ "Write «go on» to finish it.": "Napisz «dalej», żeby to dokończyć.",
+ "Lanterna's window needs Microsoft Edge WebView2, a free part of Windows from Microsoft. This computer doesn't have it (Windows 10 LTSC and some older versions come without it), so the window would stay empty.\n\nInstall it now? Lanterna downloads Microsoft's own installer from microsoft.com, checks that Microsoft signed it and starts it. It takes a few minutes (about 150 MB).": "Okno Lanterny potrzebuje Microsoft Edge WebView2, darmowej części Windows od Microsoftu. Ten komputer go nie ma (Windows 10 LTSC i niektóre starsze wersje są bez niego), więc okno byłoby puste.\n\nZainstalować go teraz? Lanterna pobierze oficjalny instalator Microsoftu z microsoft.com, sprawdzi, że podpisał go Microsoft, i go uruchomi. To potrwa kilka minut (około 150 MB).",
+ "WebView2 wasn't installed: {why}. Lanterna opens Microsoft's page about it: download the «Evergreen Bootstrapper» there, run it, then start Lanterna again.": "WebView2 się nie zainstalował: {why}. Lanterna otworzy stronę Microsoftu: pobierz tam «Evergreen Bootstrapper», uruchom go, a potem znowu uruchom Lanternę.",
+ "the download was far bigger than Microsoft's installer": "pobrany plik był znacznie większy niż instalator Microsoftu",
+ "it couldn't be downloaded (no internet?)": "nie udało się go pobrać (brak internetu?)",
+ "the downloaded file isn't signed by Microsoft": "pobrany plik nie jest podpisany przez Microsoft",
+ "Microsoft's installer didn't finish": "instalator Microsoftu się nie zakończył",
+ "Microsoft's installer ended without installing it": "instalator Microsoftu zakończył się bez instalacji"
 }

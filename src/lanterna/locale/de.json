@@ -2239,5 +2239,12 @@
  "no connection to the model": "keine Verbindung zum Modell",
  "the model's service didn't answer": "der Dienst des Modells hat nicht geantwortet",
  "The work broke off before the end: {why}. The files changed so far are below; «Undo changes» puts them back.": "Die Arbeit brach vor dem Ende ab: {why}. Die bisher geänderten Dateien stehen unten; «Änderungen rückgängig machen» stellt sie wieder her.",
- "Write «go on» to finish it.": "Schreib «weiter», um es fertigzustellen."
+ "Write «go on» to finish it.": "Schreib «weiter», um es fertigzustellen.",
+ "Lanterna's window needs Microsoft Edge WebView2, a free part of Windows from Microsoft. This computer doesn't have it (Windows 10 LTSC and some older versions come without it), so the window would stay empty.\n\nInstall it now? Lanterna downloads Microsoft's own installer from microsoft.com, checks that Microsoft signed it and starts it. It takes a few minutes (about 150 MB).": "Das Fenster von Lanterna braucht Microsoft Edge WebView2, einen kostenlosen Teil von Windows von Microsoft. Dieser Computer hat es nicht (Windows 10 LTSC und einige ältere Versionen kommen ohne), daher bliebe das Fenster leer.\n\nJetzt installieren? Lanterna lädt das offizielle Installationsprogramm von microsoft.com, prüft, dass Microsoft es signiert hat, und startet es. Das dauert ein paar Minuten (etwa 150 MB).",
+ "WebView2 wasn't installed: {why}. Lanterna opens Microsoft's page about it: download the «Evergreen Bootstrapper» there, run it, then start Lanterna again.": "WebView2 wurde nicht installiert: {why}. Lanterna öffnet die Seite von Microsoft dazu: Lade dort den «Evergreen Bootstrapper», starte ihn und dann Lanterna erneut.",
+ "the download was far bigger than Microsoft's installer": "die Datei war viel größer als das Installationsprogramm von Microsoft",
+ "it couldn't be downloaded (no internet?)": "es ließ sich nicht herunterladen (kein Internet?)",
+ "the downloaded file isn't signed by Microsoft": "die Datei ist nicht von Microsoft signiert",
+ "Microsoft's installer didn't finish": "das Installationsprogramm von Microsoft wurde nicht fertig",
+ "Microsoft's installer ended without installing it": "das Installationsprogramm von Microsoft endete, ohne es zu installieren"
 }

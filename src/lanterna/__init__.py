@@ -1,5 +1,5 @@
 """Lanterna — a friendly AI assistant by mikybuilds."""
 
-__version__ = "1.1.12b47"
+__version__ = "1.1.12b48"
 AUTHOR = "mikybuilds"
 HOMEPAGE = "https://github.com/mikybuilds/lanterna"

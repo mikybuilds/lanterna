@@ -110,6 +110,8 @@ def test_no_unexpected_domains_in_sources():
                "accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com",
                # ready-made MCP servers: where to get Node.js or uv (links the user opens, never fetched)
                "nodejs.org", "docs.astral.sh",
+               # Windows without WebView2 (10 LTSC): Microsoft's installer and its page
+               "go.microsoft.com", "developer.microsoft.com",
                # the project's own pages (privacy policy)
                "mikybuilds.github.io", "cloudflare-dns.com", "api." "git" "hub.com",
                # the public MCP Registry (Connectors → Browse → search)

@@ -2248,5 +2248,12 @@
  "no connection to the model": "no hay conexión con el modelo",
  "the model's service didn't answer": "el servicio del modelo no respondió",
  "The work broke off before the end: {why}. The files changed so far are below; «Undo changes» puts them back.": "El trabajo se cortó antes de terminar: {why}. Los archivos cambiados hasta ahora están abajo; «Deshacer cambios» los deja como estaban.",
- "Write «go on» to finish it.": "Escribe «sigue» para terminarlo."
+ "Write «go on» to finish it.": "Escribe «sigue» para terminarlo.",
+ "Lanterna's window needs Microsoft Edge WebView2, a free part of Windows from Microsoft. This computer doesn't have it (Windows 10 LTSC and some older versions come without it), so the window would stay empty.\n\nInstall it now? Lanterna downloads Microsoft's own installer from microsoft.com, checks that Microsoft signed it and starts it. It takes a few minutes (about 150 MB).": "La ventana de Lanterna necesita Microsoft Edge WebView2, una parte gratuita de Windows de Microsoft. Este ordenador no lo tiene (Windows 10 LTSC y algunas versiones antiguas vienen sin él), así que la ventana quedaría vacía.\n\n¿Instalarlo ahora? Lanterna descarga el instalador oficial de Microsoft desde microsoft.com, comprueba que lo firmó Microsoft y lo inicia. Tarda unos minutos (unos 150 MB).",
+ "WebView2 wasn't installed: {why}. Lanterna opens Microsoft's page about it: download the «Evergreen Bootstrapper» there, run it, then start Lanterna again.": "WebView2 no se instaló: {why}. Lanterna abre la página de Microsoft: descarga allí el «Evergreen Bootstrapper», ejecútalo y vuelve a abrir Lanterna.",
+ "the download was far bigger than Microsoft's installer": "la descarga era mucho más grande que el instalador de Microsoft",
+ "it couldn't be downloaded (no internet?)": "no se pudo descargar (¿sin internet?)",
+ "the downloaded file isn't signed by Microsoft": "el archivo descargado no está firmado por Microsoft",
+ "Microsoft's installer didn't finish": "el instalador de Microsoft no terminó",
+ "Microsoft's installer ended without installing it": "el instalador de Microsoft terminó sin instalarlo"
 }

@@ -405,6 +405,15 @@ def run_window(start_hidden: bool = False) -> int:
         from . import shell
         if shell.tell_running_copy():                       # Lanterna already runs: it shows its window instead
             return 0
+    if sys.platform == "win32":
+        from . import webview2
+        from .config import Settings
+        try:
+            lang = Settings.load().lang
+        except Exception:                                   # noqa: BLE001  the question in English then
+            lang = "en"
+        if not webview2.ensure(lang):                       # no WebView2: the window would stay empty (Win 10 LTSC)
+            return 1
     api = Api()
     api.start_browser()                                     # Lanterna's Chrome extension connects to it (browser.py)
     extra, frame = _linux_window(webview, api.settings.theme) if linux else ({}, None)
