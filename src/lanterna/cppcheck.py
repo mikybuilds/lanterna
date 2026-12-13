@@ -189,22 +189,59 @@ def check_windhawk(path: Path, text: str, head: dict, home: Path) -> tuple[bool,
         f"Windhawk's own compiler and flags (as Windhawk does when you compile it):\n" + "\n".join(reports) + note, shown
 
 
-def find_compiler() -> str:
-    """clang++ or g++ on this computer ("" = none)."""
-    for n in ("clang++", "g++"):
-        w = shutil.which(n)
-        if w:
-            return w
+def find_compilers() -> list[str]:
+    """clang++ and g++ on this computer, in the order they are tried."""
+    out = [w for n in ("clang++", "g++") if (w := shutil.which(n))]
     for c in (Path("C:/mingw64/bin/g++.exe"), Path("C:/msys64/ucrt64/bin/g++.exe"), Path("C:/msys64/mingw64/bin/g++.exe"),
               Path("C:/Program Files/LLVM/bin/clang++.exe")):
         if c.is_file():
-            return str(c)
-    return ""
+            out.append(str(c))
+    return list(dict.fromkeys(out))
+
+
+def find_compiler() -> str:
+    """The first clang++ or g++ on this computer ("" = none)."""
+    return next(iter(find_compilers()), "")
+
+
+_PROBE = "#include <vector>\n#include <string>\nint main() { std::vector<std::string> v{\"a\"}; return (int)v.size(); }\n"
+_WORKS: dict[str, str] = {}             # compiler → "" (it works) or its first error, once a run
+
+
+def _probe(exe: str) -> str:
+    """"" when this compiler builds a small standard program here; else its first error. A compiler without its
+    standard library (a bare LLVM, a Visual Studio too new for it) fails on every file: its errors say nothing about
+    the project's code (Windows CI, 13.12)."""
+    if exe not in _WORKS:
+        with tempfile.TemporaryDirectory(prefix="lanterna-probe-") as d:
+            f = Path(d) / "probe.cpp"
+            f.write_text(_PROBE, encoding="utf-8")
+            code, out, _ = _run([exe, "-fsyntax-only", "-std=c++20", str(f)], Path(d))
+            first = next((ln.strip() for ln in out.splitlines() if "error" in ln.lower()), out.strip()[:200])
+            _WORKS[exe] = "" if code == 0 else (_short(first, Path(d))[:240] or "it failed")
+    return _WORKS[exe]
+
+
+def working_compiler() -> tuple[str, list[str]]:
+    """The first compiler that works here, and the errors of those that don't."""
+    bad = []
+    for exe in find_compilers():
+        err = _probe(exe)
+        if not err:
+            return exe, bad
+        bad.append(f"{Path(exe).stem}: {err}")
+    return "", bad
 
 
 def check_plain(path: Path, root: Path) -> tuple[bool, str, str]:
     """A syntax check of one C/C++ file with the compiler found here, the project's include folders on the path."""
-    exe = find_compiler()
+    exe, bad = working_compiler()
+    if not exe and bad:
+        raise CheckError("The C++ compiler on this computer can't build even a small standard program (its standard "
+                         "library is missing or doesn't fit it), so it can't say anything about this project's code: "
+                         + "; ".join(bad) + ". The user can install a complete one (for example: winget install "
+                         "BrechtSanders.WinLibs.POSIX.UCRT), or the project may have its own build (CMake, a "
+                         "Makefile, Visual Studio): run that with code_run.")
     if not exe:
         raise CheckError("No C++ compiler (clang++ or g++) was found on this computer. The user can install one "
                          "(for example: winget install BrechtSanders.WinLibs.POSIX.UCRT), or the project may have its "

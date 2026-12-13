@@ -126,7 +126,7 @@ def test_a_syntax_error_comes_back_with_its_line(tmp_path):
     assert "test.wh.cpp:26:" in out and "error" in out and "Fix the first error first" in out
 
 
-@pytest.mark.skipif(not cppcheck.find_compiler(), reason="no C++ compiler here")
+@pytest.mark.skipif(not cppcheck.working_compiler()[0], reason="no working C++ compiler here")
 def test_a_plain_cpp_file_gets_a_syntax_check(tmp_path):
     c, _ = _coder(tmp_path)
     (tmp_path / "main.cpp").write_text("#include <vector>\nint main() { std::vector<int> v{1}; return v[0]; }\n",
@@ -444,3 +444,25 @@ def test_code_work_that_broke_off_stays_in_the_chat_with_its_changes():
     st.code = [{"k": "run", "cmd": "npm test"}]                 # nothing changed: only the error, as before
     api._keep_broken_work(st, 7, "s2", "rate")
     assert saved == []
+
+
+def test_a_broken_compiler_is_not_taken_for_an_error_in_the_code(tmp_path, monkeypatch):
+    """Windows CI (13.12): its clang++ couldn't build even <vector>; that said nothing about the user's code."""
+    monkeypatch.setattr(cppcheck, "find_compilers", lambda: ["C:/LLVM/bin/clang++.exe", "C:/mingw64/bin/g++.exe"])
+    runs = []
+
+    def run(argv, cwd):
+        runs.append(argv)
+        if "clang" in argv[0]:
+            return 1, f"{cwd}/probe.cpp:1:10: fatal error: 'vector' file not found", 0.1
+        return 0, "", 0.1
+    monkeypatch.setattr(cppcheck, "_run", run)
+    monkeypatch.setattr(cppcheck, "_WORKS", {})
+    assert cppcheck.working_compiler() == ("C:/mingw64/bin/g++.exe",
+                                           ["clang++: probe.cpp:1:10: fatal error: 'vector' file not found"])
+    (tmp_path / "main.cpp").write_text("int main() {}\n", encoding="utf-8")
+    ok, report, _ = cppcheck.check_plain(tmp_path / "main.cpp", tmp_path)
+    assert ok and "with g++" in report and runs[-1][0].endswith("g++.exe")
+    monkeypatch.setattr(cppcheck, "find_compilers", lambda: ["C:/LLVM/bin/clang++.exe"])
+    with pytest.raises(cppcheck.CheckError, match="can't build even a small standard program"):
+        cppcheck.check_plain(tmp_path / "main.cpp", tmp_path)
