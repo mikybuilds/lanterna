@@ -1035,6 +1035,12 @@ details.srcs-s li { margin: 3px 0; overflow-wrap: anywhere; }
 .saved { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .shown { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
 .shown .saved-f { flex-basis: 100%; }
+.shown .sf-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.shown .sf-t span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shown .saved-f .link:has(.sf-t) { text-decoration: none; }              /* only the name is underlined */
+.shown .sf-name { text-decoration: underline; text-decoration-color: var(--faint); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.shown .saved-f .link .sf-dir { color: var(--faint); font-size: 12px; }
+.shown .saved-f .link:hover .sf-dir { color: var(--faint); text-decoration: none; }
 .shown-p { margin: 0; display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
 .shown-p img { display: block; max-width: min(100%, 420px); max-height: 460px; min-height: 40px; object-fit: contain;
   border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: zoom-in; }

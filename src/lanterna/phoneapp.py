@@ -77,12 +77,13 @@ class _NoChat(Exception):
 
 
 CALLS = {"hello", "threads", "messages", "send", "poll", "stop", "confirm", "cancel", "search", "rename", "delete",
-         "pins", "pin_notes", "pin_file", "pin_delete", "pin_upload", "roles", "set_role"}
+         "pins", "pin_notes", "pin_file", "pin_delete", "pin_upload", "roles", "set_role", "shown"}
+SHOWN_MAX = 8 * 1024 * 1024          # a picture or file under an answer that the phone gets (bytes)
 LOG = {"app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phone app paired",
        "app_removed": "Phone removed from the app"}
 
 # what the app on the phone says, translated on this computer (served as strings.json)
-STRINGS = ["Reconnecting…", "And {n} more.", "It sends code out of this computer (push, publishing, deploying).",
+STRINGS = ["Reconnecting…", "This file is too big for the phone.", "This file is no longer on the computer.", "And {n} more.", "It sends code out of this computer (push, publishing, deploying).",
            "It deletes files.", "It reaches outside the project's folder.",
            "It runs code written right in the command, which can do anything.",
            "Lanterna doesn't know this command well, so it asks once in this chat.", "It overwrites what is already on the server (a forced push), so it asks every time.",
@@ -797,6 +798,34 @@ class PhoneApp:
         self.api.phone.add_log("app_paired", name)
         return {"ok": True, "token": token, "topic": self.topic(), "ntfy": self.s.ntfy_server or phone.NTFY_SERVER}
 
+    def _shown(self, tid: int, args: dict) -> dict:
+        """A picture or a file an answer of this chat showed (by the answer's time and the file's number, never by a
+        path): {"name", "image", "data": a data URL}; {"error": …} when it is gone or too big."""
+        import base64
+        import mimetypes
+        try:
+            at, n = float(args.get("at") or 0), int(args.get("n") or 0)
+        except (TypeError, ValueError):
+            return {"error": "gone"}
+        msg = next((m for m in self.api.messages(tid) if m.get("role") == "assistant" and m.get("at") == at), None)
+        items = ((msg or {}).get("sources") or {}).get("shown") or [] if isinstance(msg, dict) else []
+        if not 0 <= n < len(items):
+            return {"error": "gone"}
+        f = Path(items[n]["path"])
+        try:
+            size = f.stat().st_size
+        except OSError:
+            return {"error": "gone"}
+        if not f.is_file() or size > SHOWN_MAX:
+            return {"error": "big" if f.is_file() else "gone"}
+        from . import coder
+        if coder.secret_file(f.name):
+            return {"error": "gone"}
+        kind = {".svg": "image/svg+xml"}.get(f.suffix.lower()) or mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        image = bool(items[n].get("image"))
+        return {"name": items[n].get("label") or f.name, "image": image,
+                "data": f"data:{kind if image else 'application/octet-stream'};base64," + base64.b64encode(f.read_bytes()).decode()}
+
     # ---------------------------------------------------------------- what the phone may do
     def call(self, device: dict, name: str, args: dict) -> dict:
         try:
@@ -821,13 +850,16 @@ class PhoneApp:
         if name == "messages":
             tid = self._tid(args)
             running = api.running(tid)
-            msgs = [{"role": m["role"], "text": str(m.get("content") or "")[:20000], "at": m.get("at") or 0}
+            msgs = [{"role": m["role"], "text": str(m.get("content") or "")[:20000], "at": m.get("at") or 0,
+                     **({"files": _files(m)} if m.get("role") == "assistant" and _files(m) else {})}
                     for m in api.messages(tid) if m.get("role") in ("user", "assistant")][-60:]
             pins = api.store.pins(tid)
             return {"messages": msgs, "cards": [self._card(c) for c in api.cards(tid)],
                     "title": (api.store.thread(tid) or {}).get("title") or "",
                     "pins": len(pins["files"]) + (1 if pins["notes"] else 0), "role": self._role_of(tid),
                     "running": running}
+        if name == "shown":
+            return self._shown(self._tid(args), args)
         if name in ("rename", "delete"):
             tid = self._tid(args)
             if name == "rename":
@@ -1039,3 +1071,11 @@ class PhoneApp:
                 if d.get("id") == did:
                     d["seen"] = time.time()
             self._save_devices(items)
+
+
+def _files(m: dict) -> list[dict]:
+    """What an answer showed (chat_show, a screenshot, a QR code, files the coder wrote), for the phone: names only."""
+    shown = (m.get("sources") or {}).get("shown") if isinstance(m.get("sources"), dict) else None
+    return [{"n": i, "name": str(x.get("label") or "")[:120], "image": bool(x.get("image")),
+             **({"caption": str(x["caption"])[:120]} if x.get("caption") else {})}
+            for i, x in enumerate(shown or []) if isinstance(x, dict)][:12]

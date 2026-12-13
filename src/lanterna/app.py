@@ -175,6 +175,12 @@ def _counted(st: _Stream, now: float | None = None) -> str:
 
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
+# a shown file opens with its own program only when that program just shows it; a script or a program (.bat, .js on
+# Windows, .py, .exe…) would run, so its link shows it in its folder instead (sixteenth audit P5)
+VIEW_EXT = (*IMAGE_EXT, ".bmp", ".ico", ".html", ".htm", ".pdf", ".txt", ".md", ".css", ".json", ".csv", ".xml",
+            ".log", ".yml", ".yaml", ".toml", ".mp3", ".mp4", ".wav", ".ogg", ".webm", ".m4a", ".mov")
+RUNS_EXT = (".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta",
+            ".msi", ".msp", ".scr", ".lnk", ".url", ".reg", ".cpl", ".jar", ".sh", ".appref-ms", ".pif")
 
 
 def _shots_dir() -> Path:
@@ -2368,7 +2374,8 @@ class Api:
                 if root is not None:
                     from . import coder
                     f = root / str(ev["path"])
-                    if not coder.secret_file(str(ev["path"])) and self._show_file(f):
+                    if (not coder.secret_file(str(ev["path"])) and f.suffix.lower() not in RUNS_EXT
+                            and self._show_file(f)):
                         with st.lock:
                             for x in st.shown:
                                 if x["path"] == str(f):
@@ -3016,6 +3023,7 @@ class Api:
                     at = self._finish_later(tid, st.error.get("back_in", 0))   # Lanterna asks again by itself
                     if at:
                         st.error["retry_at"] = time.strftime("%H:%M", time.localtime(at))
+            self._keep_broken_work(st, tid, sid, e.kind)
         except Exception as e:                              # never leave the UI waiting
             if st.abandoned:
                 return
@@ -3035,6 +3043,37 @@ class Api:
                     r["running"] = False
             if st.browser:                                  # "Lanterna is working in this tab" goes away
                 threading.Thread(target=self._browser_quiet, args=("idle",), daemon=True).start()
+
+    def _keep_broken_work(self, st, tid: int, sid: str, kind: str) -> None:
+        """Code mode broke off after it had changed files (no limits left, a service down): the files are changed, so
+        the chat keeps a short answer with every change, its diff and «Undo changes», and what it did, for the next
+        answer (a real check on a Windhawk mod, 13.12: the work was gone from the chat, its changes stayed)."""
+        with st.lock:
+            code = [ev for ev in st.code if ev.get("k") in ("write", "edit", "run", "delete")]
+            used = list(st.used)
+            later = st.error.get("retry_at") if isinstance(st.error, dict) else ""
+        if not any(ev.get("k") in ("write", "edit", "delete") for ev in code):
+            return
+        from . import sources
+        from .chat import ACTS_MAX, act_line
+        lang = self.settings.lang
+        why = t({"rate": "the models' free limits ran out", "network": "no connection to the model"}.get(
+            kind, "the model's service didn't answer"), lang)
+        text = t("The work broke off before the end: {why}. The files changed so far are below; «Undo changes» puts "
+                 "them back.", lang, why=why)
+        if later:
+            text += " " + t("I'll try again by myself at {time} and write here.", lang, time=later)
+        else:
+            text += " " + t("Write «go on» to finish it.", lang)
+        noted = {"code": st.code[-60:], "code_turn": sid,
+                 "acts": [act_line(n, a) for n, a in used if n != "plan"][-ACTS_MAX:]}
+        try:
+            self.store.add(tid, "assistant", text, "", "", sources.dumps(noted))
+        except Exception as ex:                             # noqa: BLE001  the error itself is still shown
+            errlog.error("keep broken work", ex)
+            return
+        with st.lock:
+            st.error["saved"] = True
 
     # ---------------------------------------------------------------- videos from a link (video.py: yt-dlp)
     def _run_video(self, sid: str, tid: int, url: str, text: str, history: list[dict]) -> None:
@@ -3440,6 +3479,8 @@ class Api:
                 return f"Error: {e}."
             folder = _shots_dir()
             folder.mkdir(parents=True, exist_ok=True)
+            from . import coder
+            coder.prune_shots(folder)
             out = folder / f"qr-{hashlib.sha1(text.encode()).hexdigest()[:10]}.svg"
             out.write_text(pic, encoding="utf-8")
             self._show_file(out, caption or text[:100])
@@ -3480,6 +3521,9 @@ class Api:
         if p is None:
             return False
         from . import pcfiles
+        if p.suffix.lower() not in VIEW_EXT:            # code, a script, a program: never run by a click
+            pcfiles._open_in_file_manager(p)
+            return True
         if sys.platform == "win32":
             import os
             try:

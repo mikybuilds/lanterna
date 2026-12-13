@@ -29,12 +29,12 @@ def own_home(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- 1. the draft
 def test_the_draft_belongs_to_its_chat_and_survives_settings():
-    assert 'localStorage.getItem("drafts")' in JS and "const draftKey = () => String(thread || \"new\");" in JS
+    assert 'localStorage.getItem("drafts")' in JS and 'const draftKey = () => thread ? String(thread) : privateNext ? "-new" : "new";' in JS
     body = JS[JS.index("function saveDraft()"):JS.index("function putDraft()")]
     assert 'startsWith("-")' in body                       # a private chat's draft is never kept on disk
     open_ = JS[JS.index("async function openThread"):]
     assert "putDraft();" in open_[:open_.index("\n}\n")]
-    assert "delete drafts.new; saveDraft();" in JS          # a sent message isn't a draft any more
+    assert "if (newKey) delete drafts[newKey]; saveDraft();" in JS     # a sent message isn't a draft any more
     # closing Settings redraws the box: it gets the draft back before anything can save an empty box over it
     main = JS[JS.index("function renderMain()"):]
     assert main.index('inp.value = drafts[draftKey()] || "";') < main.index("const fit = () =>")

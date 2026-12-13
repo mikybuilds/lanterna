@@ -551,7 +551,7 @@ _PROMISE = re.compile(
     r"займуся)|приступаю( до роботи| зараз|!|\.|$)|починаю (роботу|писати|збір|розробку)|напиши «?продовжуй»?,? і я|"
     r"дай(те)? мне (немного |пару )?(времени|минут)|вернусь с|сейчас (всё |все )?(переделаю|сделаю|перепишу)|"
     r"give me (a |some |a few )?(moment|minute|minutes|time|sec)|i.ll (get|come|report) back|i will (get|come|report) "
-    r"back|(i.ll|i will) (now )?(start|begin) (working|on it|right away)|stay tuned|working on it now|"
+    r"back|(i.ll|i will) (now )?(start|begin) (working|on it|right away)|working on it now|"
     r"dammi (un |qualche |alcuni )?(momento|minut|attimo|tempo)|torno (subito )?con|mi metto (subito )?al lavoro|"
     r"gib mir (einen |ein paar )?(moment|minuten)|melde mich (gleich )?mit|dame (un |unos )?(momento|minutos)|"
     r"vuelvo con|donne-moi (un |quelques )?(instant|minutes)|je reviens avec|daj mi (chwilę|kilka minut)|wrócę z",
@@ -564,10 +564,27 @@ def promise_phrase(text: str) -> str:
     m = _PROMISE.search(tail)
     if not m:
         return ""
-    start = max(tail.rfind(".", 0, m.start()), tail.rfind("\n", 0, m.start()), tail.rfind("!", 0, m.start())) + 1
-    end = min([i for i in (tail.find(".", m.end()), tail.find("!", m.end()), tail.find("\n", m.end())) if i >= 0]
-              or [len(tail)])
-    return " ".join(tail[start:end + 1].split())[:160]
+    start = max(tail.rfind(".", 0, m.start()), tail.rfind("\n", 0, m.start()), tail.rfind("!", 0, m.start()),
+                tail.rfind("?", 0, m.start())) + 1
+    ends = [i for i in (tail.find(".", m.end()), tail.find("!", m.end()), tail.find("\n", m.end()),
+                        tail.find("?", m.end())) if i >= 0]
+    end = min(ends or [len(tail)])
+    said = " ".join(tail[start:end + 1].split())
+    # an offer is not a promise: "Хочеш, зараз зроблю ще темну тему?", "say yes and I'll start right away" wait for
+    # the user's yes (sixteenth audit P3)
+    if said.endswith("?") or _OFFER.search(said):
+        return ""
+    return said[:160]
+
+
+_OFFER = re.compile(
+    r"\b(хоче(ш|те)|якщо (хоче|треба|потрібн|скаже|напише|буде)|скажи(те)?|напиши(те)?,? (якщо|чи|коли)|коли скаже|"
+    r"можу|могу|хочешь|если (хоч|нужн|скаж)|скажи,? (если|и)|"
+    r"if you (want|like|wish|say|need|.d like)|say (yes|the word|so)|let me know|just (say|tell)|"
+    r"want me to|shall i|should i|i can|"
+    r"se vuoi|se ti (serve|va)|dimmi|posso|wenn du (willst|möchtest)|sag (mir )?bescheid|soll ich|"
+    r"si (quieres|lo deseas|me dices)|dime|puedo|si tu (veux|le souhaites)|dis-moi|je peux|"
+    r"jeśli (chcesz|potrzebujesz)|daj znać|mogę)", re.I)
 
 
 GO_ON_NOTE = ("[Lanterna's check, not the user's words: your reply ends with «{said}», but nothing runs after your "
@@ -583,8 +600,8 @@ _CHANGES = re.compile(r"^(code_(write|edit|run)|project_(start|write|edit)|"
 REVIEW_NOTE = ("[Lanterna's check, not the user's words: before the user reads your reply, check your own work like a "
                "careful senior developer would. 1) Read the user's request again, point by point: is each point really "
                "done, or only planned, half-done or replaced by something easier? 2) Look at what you made: open the "
-               "files you changed (read them, don't trust memory), run it or its tests, and for a page or an app take "
-               "a screenshot (code_screenshot) and look at it. 3) Fix what is wrong or missing now, with your tools. "
+               "files you changed (read them, don't trust memory), run it or its tests (C/C++: code_check), and for a "
+               "page or an app take a screenshot (code_screenshot) and look at it. 3) Fix what is wrong or missing now, with your tools. "
                "4) Remove anything you invented: names, phone numbers, addresses, dates, prices, reviews that no tool "
                "found; leave clearly marked gaps instead. Then write your whole reply again: what is done and checked "
                "(only what the tool results show), how to open or use it, and what is left, honestly. Keep it short "
@@ -1071,6 +1088,24 @@ def fit_history(history: list[dict], budget: int = HISTORY_BUDGET, keep: int = 2
     return out
 
 
+ACTS_ANSWERS = 4           # the newest answers that keep their tool list for the model (sixteenth audit P12)
+
+
+def recent_acts(history: list[dict]) -> list[dict]:
+    """The history with the tool lists of all but the newest ACTS_ANSWERS answers left out, and the kept ones counted
+    in the text (fit_history measures the text, so the lists are in its budget)."""
+    out, kept = [], 0
+    for m in reversed(history):
+        if "acts" in m:
+            if kept < ACTS_ANSWERS:
+                kept += 1
+                m = {**{k: v for k, v in m.items() if k != "acts"}, "content": with_acts(m.get("content") or "", m["acts"])}
+            else:
+                m = {k: v for k, v in m.items() if k != "acts"}
+        out.append(m)
+    return out[::-1]
+
+
 def _dated(m: dict) -> dict:
     """A saved message as the model gets it: the user's words with their time in front ([Wed 02.12 18:40]), so a
     long chat knows what happened when. The time itself is never sent as a field of its own. An answer's tool list
@@ -1180,7 +1215,7 @@ class Conversation:
         if images and hint:                 # photo models listen to the user turn more than to the system prompt
             ask = f"{text}\n\n({hint})"
         # a card's note right before this message goes with it, as one user turn
-        return [self._system(text), *join_answers([*map(_dated, fit_history(self.history[-MAX_HISTORY:])),
+        return [self._system(text), *join_answers([*map(_dated, fit_history(recent_acts(self.history[-MAX_HISTORY:]))),
                                                    {"role": "user", "content": user_content(ask, images)}])]
 
     def _done_before(self) -> str:
@@ -1231,6 +1266,28 @@ class Conversation:
         if w.redo or not w.schemas or self.router.lacks_tools():
             return False
         return bool(claim_tools(said, [s["function"]["name"] for s in w.schemas]))
+
+    def _extra_pass(self, w: "_Work", reply: str, note: str, rounds: int):
+        """One more pass after a finished reply (do the promised work now, check the work): its new reply, or the
+        finished one when the pass breaks off (no limits left, a service down) or says nothing, so a written answer
+        and what it did are never lost to the check (sixteenth audit P4)."""
+        w.msgs += [{"role": "assistant", "content": strip_fake_notes(w.tail or reply) or "…"},
+                   {"role": "user", "content": note}]
+        w.pieces, w.tail, w.redo = [], "", True
+        w.rounds = max(w.rounds, w.rnd + rounds)
+        try:
+            yield from self._rounds(w)
+            yield from self._fill_empty(w)
+        except ProviderError as e:
+            if not reply.strip():
+                raise
+            w.asked = []
+            return reply + "\n\n" + i18n.t("(Lanterna's last check of this work broke off: {why}. Ask again to "
+                                              "check it.)", self.lang, why=i18n.t(
+                {"rate": "the models' free limits ran out", "network": "no connection to the model"}.get(
+                    e.kind, "the model's service didn't answer"), self.lang))
+        new = self._reply(w)
+        return new if new.strip() else reply
 
     def _reply(self, w: "_Work") -> str:
         return (questions_text(w.asked, self.ask_header) if w.asked
@@ -1291,24 +1348,12 @@ class Conversation:
         if promised and w.schemas and not self.router.lacks_tools():
             # "give me some time, I'll be back with the result": nothing runs after an answer, so it works now
             yield Redo(promised, promise=True)
-            w.msgs += [{"role": "assistant", "content": strip_fake_notes(w.tail or reply) or "…"},
-                       {"role": "user", "content": GO_ON_NOTE.format(said=promised)}]
-            w.pieces, w.tail, w.redo = [], "", True
-            w.rounds = max(w.rounds, w.rnd + 8)
-            yield from self._rounds(w)
-            yield from self._fill_empty(w)
-            reply = self._reply(w)
+            reply = yield from self._extra_pass(w, reply, GO_ON_NOTE.format(said=promised), 8)
         if self._wants_review(w):
             # thinking long or writing code: one look at its own work before the user reads it (13.12: "it hurries
             # even on deep thinking … I want it to reason with itself")
             yield Redo("", review=True)
-            w.msgs += [{"role": "assistant", "content": strip_fake_notes(w.tail or reply) or "…"},
-                       {"role": "user", "content": REVIEW_NOTE}]
-            w.pieces, w.tail, w.redo = [], "", True
-            w.rounds = max(w.rounds, w.rnd + 10)
-            yield from self._rounds(w)
-            yield from self._fill_empty(w)
-            reply = self._reply(w)
+            reply = yield from self._extra_pass(w, reply, REVIEW_NOTE, 10)
         claim = self._claim(reply, w)
         reply = strip_time_tag(strip_fake_notes(reply) or reply) or reply
         if claim:
@@ -1436,7 +1481,10 @@ class Conversation:
             return False
         if not (self.code_note or self.depth == "deep"):
             return False
-        return sum(1 for name, _ in w.done if _CHANGES.match(name)) >= 2
+        # the user said no or stopped a change: no new round of changes after that (sixteenth audit P7)
+        if any("said no" in str(e) or "(stopped)" in str(e) for _, _, e in w.failed):
+            return False
+        return sum(1 for name in self._ran(w) if _CHANGES.match(name)) >= 2
 
     def _fill_empty(self, w: _Work) -> Iterator[str | Switched]:
         """Some models (Gemini 3 after a search) end with only thoughts and no text: ask once more, no calls."""

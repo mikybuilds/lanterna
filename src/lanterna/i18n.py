@@ -2757,3 +2757,52 @@ _T.update({
     "Lanterna doesn't know this command well, so it asks once in this chat.": {"uk": "Lanterna не надто добре знає цю команду, тому питає один раз у цьому чаті.", "it": "Lanterna non conosce bene questo comando, quindi lo chiede una volta in questa chat."},
     "It overwrites what is already on the server (a forced push), so it asks every time.": {"uk": "Вона перезаписує те, що вже є на сервері (примусовий push), тому питає щоразу.", "it": "Sovrascrive quello che c'è già sul server (un push forzato), quindi chiede ogni volta."},
 })
+
+# 1.1.12b46: coder step labels
+_T.update({
+    "Looking at the project's files": {"uk": "Дивлюся файли проєкту", "it": "Guardo i file del progetto"},
+    "Finding files: {x}": {"uk": "Шукаю файли: {x}", "it": "Cerco i file: {x}"},
+    "Searching the code: {x}": {"uk": "Шукаю в коді: {x}", "it": "Cerco nel codice: {x}"},
+    "Mapping {x}": {"uk": "Складаю зміст {x}", "it": "Faccio la mappa di {x}"},
+    "Changing {x}": {"uk": "Змінюю {x}", "it": "Modifico {x}"},
+    "Running: {x}": {"uk": "Запускаю: {x}", "it": "Eseguo: {x}"},
+    "Checking that it compiles: {x}": {"uk": "Перевіряю, чи компілюється: {x}", "it": "Controllo che compili: {x}"},
+    "Taking a screenshot of the page": {"uk": "Роблю знімок сторінки", "it": "Faccio uno screenshot della pagina"},
+    "Making a public link to the site": {"uk": "Роблю публічне посилання на сайт", "it": "Creo un link pubblico al sito"},
+    "Reading a command's output": {"uk": "Читаю вивід команди", "it": "Leggo l'output di un comando"},
+    "Stopping a command": {"uk": "Зупиняю команду", "it": "Fermo un comando"},
+    "Showing {x} in the chat": {"uk": "Показую {x} у чаті", "it": "Mostro {x} nella chat"},
+    "Making a QR code": {"uk": "Роблю QR-код", "it": "Creo un codice QR"},
+})
+
+# 1.1.12b46: coder step labels without a value
+_T.update({
+    "Checking that it compiles": {"uk": "Перевіряю, чи компілюється", "it": "Controllo che compili"},
+    "Searching the code": {"uk": "Шукаю в коді", "it": "Cerco nel codice"},
+    "Finding files": {"uk": "Шукаю файли", "it": "Cerco i file"},
+    "Running": {"uk": "Запускаю", "it": "Eseguo"},
+})
+
+# 1.1.12b46: shown files on the phone
+_T.update({
+    "This file is too big for the phone.": {"uk": "Цей файл завеликий для телефона.", "it": "Questo file è troppo grande per il telefono."},
+    "This file is no longer on the computer.": {"uk": "Цього файлу вже немає на комп'ютері.", "it": "Questo file non è più sul computer."},
+})
+
+# 1.1.12b46: a check pass that broke off
+_T.update({
+    "(Lanterna's last check of this work broke off: {why}. Ask again to check it.)": {"uk": "(Остання перевірка цієї роботи обірвалася: {why}. Попроси ще раз, щоб перевірити.)", "it": "(L'ultimo controllo di questo lavoro si è interrotto: {why}. Chiedi di nuovo per controllarlo.)"},
+})
+
+# 1.1.12b46: why a check broke off
+_T.update({
+    "the models' free limits ran out": {"uk": "закінчилися безплатні ліміти моделей", "it": "i limiti gratuiti dei modelli sono finiti"},
+    "no connection to the model": {"uk": "немає зв'язку з моделлю", "it": "nessuna connessione al modello"},
+    "the model's service didn't answer": {"uk": "сервіс моделі не відповів", "it": "il servizio del modello non ha risposto"},
+})
+
+# 1.1.12b46: broken-off code work is kept
+_T.update({
+    "The work broke off before the end: {why}. The files changed so far are below; «Undo changes» puts them back.": {"uk": "Робота обірвалася до кінця: {why}. Змінені досі файли нижче; «Відкотити зміни» поверне їх як були.", "it": "Il lavoro si è interrotto prima della fine: {why}. I file cambiati finora sono qui sotto; «Annulla le modifiche» li rimette com'erano."},
+    "Write «go on» to finish it.": {"uk": "Напиши «продовжуй», щоб закінчити.", "it": "Scrivi «continua» per finirlo."},
+})

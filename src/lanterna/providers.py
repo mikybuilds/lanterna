@@ -473,6 +473,9 @@ class Client:
                 slow: float = 1.0) -> Iterator["str | ToolCalls"]:
         if self.provider.id != "deepseek" and any("reasoning_content" in m for m in messages):
             messages = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]   # DeepSeek's only
+        if self.provider.id == "cloudflare" and any(m.get("content") is None for m in messages):
+            # Workers AI refuses a tool round's empty answer as null ("'string' not in 'null'", a real check 13.12)
+            messages = [{**m, "content": ""} if m.get("content") is None else m for m in messages]
         body = {"model": model, "messages": messages, "temperature": temperature, "stream": True}
         # "none" = answer now. Gemini needs the tool list kept for that (without it, after tool calls, it sends
         # nothing); other services simply get no tools, as some (Ollama) ignore tool_choice

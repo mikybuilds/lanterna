@@ -574,17 +574,48 @@ function paintMessages(msgs) {
   msgs.forEach((m, i) => {
     const d = m.at ? new Date(m.at * 1000).toDateString() : day;
     if (m.at && d !== day) { html += `<div class="day"><span>${esc(dayName(m.at))}</span></div>`; day = d; }
-    html += bubble(m.role, m.text, i === msgs.length - 1 && m.role === "assistant");
+    html += bubble(m.role, m.text, i === msgs.length - 1 && m.role === "assistant", m.files, m.at);
   });
   $("#msgs").innerHTML = html;
   wireActs();
+  loadShown();
 }
 
-function bubble(role, text, last = false) {
+function bubble(role, text, last = false, files = [], at = 0) {
   if (role === "user") return `<div class="msg me"><p>${esc(text).replace(/\n/g, "<br>")}</p></div>`;
-  return `<div class="msg it" data-text="${esc(text)}">${md(text)}
+  return `<div class="msg it" data-text="${esc(text)}">${md(text)}${shownHtml(files, at)}
     <div class="acts"><button class="act" data-copy aria-label="${esc(t("Copy"))}">${icon("copy", 18)}</button>${last
       ? `<button class="act" data-again aria-label="${esc(t("Answer again"))}">${icon("again", 18)}<span>${esc(t("Answer again"))}</span></button>` : ""}</div></div>`;
+}
+
+// what an answer showed on the computer (a screenshot, a QR code, the files the coder wrote): pictures inline, files
+// as buttons that save them on the phone. They come from the computer by the answer's time and the file's number.
+function shownHtml(files, at) {
+  if (!files || !files.length || !at) return "";
+  return `<div class="shown">${files.map(f => f.image
+    ? `<figure><img data-at="${esc(String(at))}" data-n="${f.n}" alt="${esc(f.caption || f.name)}">${f.caption ? `<figcaption>${esc(f.caption)}</figcaption>` : ""}</figure>`
+    : `<button class="file" data-at="${esc(String(at))}" data-n="${f.n}">${icon("file", 16)}<span>${esc(f.name)}</span></button>`).join("")}</div>`;
+}
+
+function loadShown() {
+  for (const img of app.querySelectorAll(".shown img:not([data-asked])")) {
+    img.dataset.asked = "1";
+    call("shown", { tid: current.tid, at: Number(img.dataset.at), n: Number(img.dataset.n) })
+      .then(r => { if (r && r.data) img.src = r.data; else img.closest("figure").remove(); })
+      .catch(() => img.closest("figure").remove());
+  }
+  for (const b of app.querySelectorAll(".shown .file:not([data-wired])")) {
+    b.dataset.wired = "1";
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await call("shown", { tid: current.tid, at: Number(b.dataset.at), n: Number(b.dataset.n) });
+        if (!r || !r.data) { toast(t(r && r.error === "big" ? "This file is too big for the phone." : "This file is no longer on the computer.")); return; }
+        const a = document.createElement("a");
+        a.href = r.data; a.download = r.name || "file"; document.body.append(a); a.click(); a.remove();
+      } catch { toast(t("This file is no longer on the computer.")); } finally { b.disabled = false; }
+    };
+  }
 }
 
 function wireActs() {
@@ -857,6 +888,11 @@ async function stream(sid) {
       wireActs();
       call("messages", { tid: current.tid }).then(m => {      // the time of the newest message, for Answer again
         const ms = (m.messages || []); if (ms.length && current.tid) current.lastAt = ms[ms.length - 1].at || 0;
+        const last = ms[ms.length - 1], el = [...app.querySelectorAll(".msg.it")].pop();
+        if (last && last.role === "assistant" && last.files && el && !el.querySelector(".shown")) {
+          el.querySelector(".acts").insertAdjacentHTML("beforebegin", shownHtml(last.files, last.at));
+          loadShown();                                       // what it showed, now that the answer is saved
+        }
       }).catch(() => {});
       break;
     }

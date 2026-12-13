@@ -168,6 +168,7 @@ _PREFIX2 = {"git", "npm", "npx", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "ca
 
 _FORCE_PUSH = re.compile(r"\bgit\b[^;&|\n]*?\spush\b[^;&|\n]*\s(--force(-with-lease)?\b|--force-if-includes\b|-f\b|"
                          r"\+[\w./-]+)", re.I)
+_PUSH_DELETE = re.compile(r"\bgit\b[^;&|\n]*?\spush\b[^;&|\n]*\s(-d|--delete|--mirror|--prune|:[\w./-]+)(?=\s|$)", re.I)
 # reasons asked once a chat: after a yes, the same kind goes on in that chat (the user, 11.12: "a card for every
 # command is too much"). Deleting, leaving the folder, code in the command and a forced push ask every time.
 ONCE = ("unknown", "publish")            # reasons a yes lets go on in the chat ("fresh" asks for each new version)
@@ -179,6 +180,10 @@ def push_key(text: str) -> str:
     rest = _PUBLISH.sub(" ", re.sub(r"\bgit\b[^;&|\n]*?\spush\b[^;&|\n]*", " ", text))
     if _PUBLISH.search(rest) or _FORCE_PUSH.search(text):
         return ""
+    for m in re.finditer(r"\bgit\b[^;&|\n]*?\spush\b([^;&|\n]*)", text):      # deletes and whole-mirror pushes
+        words = m.group(1).split()                                                  # ask every time (sixteenth P2)
+        if any(w in ("-d", "--delete", "--mirror", "--prune", "--all", "--tags") or w.startswith(":") for w in words):
+            return ""
     remotes = set()
     for m in re.finditer(r"\bgit\b[^;&|\n]*?\spush\b([^;&|\n]*)", text):
         args = [w for w in m.group(1).split() if not w.startswith("-")]
@@ -208,6 +213,8 @@ def judge(cmd: str, root: Path) -> dict:
         always.append("publish")
         if _FORCE_PUSH.search(plain_text):
             always.append("force")                      # it rewrites what is on the server: asked every time
+        if _PUSH_DELETE.search(plain_text):
+            always.append("delete")                     # a branch or tag removed on the server (sixteenth P2)
     if _DELETE.search(plain_text) or re.search(r"(?<!git)[\s\"'(]((remove|clear)-item|rm|del|rmdir)\s", " " + plain_text, re.I):
         always.append("delete")
     if _OUTSIDE_WORDS.search(text) or _VARS.search(text) or _leaves(text, root):
@@ -281,7 +288,9 @@ def _words(seg: str) -> list[str]:
 def _program(word: str) -> str:
     w = word.strip("&'\"").lower()
     w = w.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-    return re.sub(r"\.(exe|cmd|bat|ps1|com)$", "", w)
+    w = re.sub(r"\.(exe|cmd|bat|ps1|com)$", "", w)
+    # a cross compiler is the compiler: x86_64-w64-mingw32-g++, i686-w64-mingw32-clang++
+    return re.sub(r"^(x86_64|i686|aarch64|armv7)-w64-mingw32-(?=(gcc|g\+\+|clang\+\+|clang|windres)$)", "", w)
 
 
 def plain(text: str) -> bool:
@@ -409,7 +418,7 @@ _SIMPLE = {   # programs that only read, list, make folders or move files inside
     "esbuild", "parcel", "nodemon", "mocha", "ava", "uvicorn", "flask", "django-admin", "alembic", "coverage",
     "pre-commit", "ninja", "msbuild", "javac", "java", "rustc", "rspec", "rake", "hugo", "jekyll", "swift", "zig",
     "godot", "ng", "vue-cli-service", "stylelint", "biome", "turbo", "nx", "gofmt", "golangci-lint", "clang-format",
-    "clang", "gcc", "g++", "cc", "c++", "dotnet-format", "phpunit", "pest", "phpstan", "psalm", "hatch", "pdm",
+    "clang", "gcc", "g++", "cc", "c++", "clang++", "clang-cl", "cl", "clang-tidy", "cppcheck", "windres", "dotnet-format", "phpunit", "pest", "phpstan", "psalm", "hatch", "pdm",
     "sphinx-build", "mkdocs", "storybook", "prisma", "drizzle-kit", "expo", "wasm-pack", "trunk", "tauri", "electron",
     "playwright", "cypress", "deno", "bun", "node", "python", "python3", "py", "pythonw", "php", "ruby", "gradlew",
     # downloads into the project (sending out is caught by _PUBLISH, file:// by _OUTSIDE_WORDS)
@@ -1110,12 +1119,30 @@ def _plain_password(pw: str) -> bool:
 
 def _code_value(v: str) -> bool:
     """password = get_secret(DB_NAME), os.environ.get(…), getpass(), $(cat /run/secrets/x), (none): code, not a
-    password; Str0ngP4ss(2024) and Pa55w0rd(x) are passwords (a name with a digit and a capital; fifteenth O3)."""
-    m = re.match(r"([A-Za-z_][\w.]*)\(", v)
-    if m and not re.search(r"\)\w", v):                 # Pw(1)(2)x9: code never has a word right after a )
-        name = m.group(1)
-        return "." in name or not (re.search(r"\d", name) and re.search(r"[A-Z]", name))
-    return v.startswith(("$(", "`")) or bool(re.fullmatch(r"\(\w*\)", v))
+    password. Str0ngP4ss(2024), Summer(2024)!, MySecret(1), (Hunter2), $(Hunter2x) are passwords: a call is code only
+    when the whole value is one, its argument looks like code (a name, nothing) and not like part of a password
+    (digits), and its name isn't password-like (a digit and a capital) (fifteenth O3, sixteenth P1)."""
+    if v.startswith("$("):
+        return bool(re.fullmatch(r"\$\([a-z][\w./-]*\)?", v))          # $(cat …) cut at its space; not $(Hunter2x)
+    if v.startswith("`"):
+        return bool(re.fullmatch(r"`[a-z][\w./-]*`?", v))
+    if re.fullmatch(r"\([a-z_]*\)", v):                                 # (none), (empty); not (Hunter2)
+        return True
+    m = re.fullmatch(r"([A-Za-z_][\w.]*)\(([^()]*)\)(\.[\w.()]*)?", v)
+    if not m:
+        m2 = re.match(r"([A-Za-z_][\w.]*)\(", v)                          # decrypt(base64… cut at a space
+        return bool(m2 and ")" not in v and not _pw_name(m2.group(1)))
+    name, arg = m.group(1), m.group(2).strip()
+    if "." in name:
+        return True                                                     # os.environ.get(…), base64.b64decode(…)
+    if _pw_name(name) or re.fullmatch(r"\d+", arg):
+        return False
+    return arg == "" or bool(re.fullmatch(r"[A-Za-z_][\w.]*|…|\.\.\.", arg))
+
+
+def _pw_name(name: str) -> bool:
+    """A "function name" that is really the start of a password: a digit and a capital in it (Pa55w0rd)."""
+    return bool(re.search(r"\d", name) and re.search(r"[A-Z]", name))
 
 
 def _values_of(text: str, kind: str = "key") -> list[str]:
@@ -1138,10 +1165,12 @@ def _values_of(text: str, kind: str = "key") -> list[str]:
                 vals.add(pw)
         if kind == "example":
             continue
+        # in a connection string (Server=…;Password=…;) or after requirepass a value is never code (sixteenth P1)
+        strict = bool(re.search(r"(?i)requirepass|;\s*(password|pwd)\s*=|\b(server|host|data source|user id|uid)\s*=[^;]*;", s))
         for pw in [v for v in (v[:-1] if v.endswith(")") and v.count(")") > v.count("(") else v for v in re.findall(
                 r"(?i)(?<![\w.])(?:(?:password|pwd) ?=|requirepass['\"]? ?[=, ] ?['\"]?) ?"
                 r"([^;'\"\s<>{}]{4,}?)(?=, ?\w+ ?=|[;'\"\s<>{}]|$)",
-                re.sub(r"\s+", " ", s))) if not _code_value(v)] + \
+                re.sub(r"\s+", " ", s))) if not (_code_value(v) and (not strict or v.startswith("$(")))] + \
                 re.findall(r"(?i)(?<![\w.])(?:AccountKey|SharedAccessKey|SharedAccessSignature|ClientSecret|"
                            r"SharedSecret)\s*=\s*([^;'\"\s]{8,})", s) + \
                 [v for n, v in re.findall(r"\(\s*['\"](\w+)['\"]\s*,\s*(?:\w+\s*=\s*[^,()'\"\s][^,()'\"]*,\s*)*(?:default\s*=\s*)?['\"]([^'\"]{8,})['\"]", s)
@@ -1271,6 +1300,12 @@ def _pem_spans(out: str) -> list[tuple[int, int, str]]:
         if found and quoted and same < 2:               # one line between: a key only with END right after and the
             head = re.sub(r"\d", "", out[out.rfind("\n", 0, h.start()) + 1:h.start()])   # header's own prefix
             found = ended and head == lead              # (const HEAD = "…", SAMPLE = "…", FOOT = "…" is code)
+        if found and quoted:                            # string pieces under a quoted header: only key-like ones
+            texts = [out[a:b] for a, b, _ in here]      # (mixed-case base64, full lines 64 or 76 long), never
+            full = texts[:-1] if len(texts) > 1 else texts      # hashes or test data (sixteenth audit P8)
+            found = (all(re.search(r"[A-Z]", x) and re.search(r"[a-z]", x) and not re.fullmatch(r"[0-9a-fA-F]+", x)
+                         for x in texts)
+                     and (len(texts) < 2 or len({len(x) for x in full}) == 1 and len(full[0]) in (64, 76)))
         if found:
             spans.extend(here)
     return spans
@@ -1507,6 +1542,47 @@ def ps51(cmd: str) -> str:
 
 
 SHOT_TIMEOUT = 45
+OUTLINE_MAX = 400
+# where a definition starts, per language (the outline of a big file)
+_C_DEF = re.compile(r"^(\s{0,8})(template\s*<.*>\s*)?((static|inline|extern|virtual|constexpr|consteval|explicit|"
+                    r"friend|unsigned|signed|const|struct|enum|class|union|typedef|namespace|using|auto|void|bool|char|"
+                    r"int|long|short|float|double|size_t|[A-Z_][\w:<>,*& ]*|[\w:]+(<[^;]*>)?[*&\s]+)\b[\w:~<>,*& ]*"
+                    r"(\(|\{|$)|//\s*==/?Windhawk\w*==|#pragma\s+region|#define\s+\w+\()")
+_OUTLINE = {
+    **{e: _C_DEF for e in (".c", ".cc", ".cpp", ".cxx", ".c++", ".h", ".hh", ".hpp", ".hxx", ".cs", ".java", ".kt",
+                           ".swift", ".m", ".mm")},
+    ".py": re.compile(r"^\s*(async\s+def|def|class)\s+\w+"),
+    **{e: re.compile(r"^\s*(export\s+)?(default\s+)?(async\s+)?(function\*?\s+\w+|class\s+\w+|"
+                     r"(const|let|var)\s+\w+\s*=\s*(async\s*)?(\([^)]*\)|\w+)\s*=>|interface\s+\w+|type\s+\w+\s*=)")
+       for e in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte")},
+    ".go": re.compile(r"^(func|type)\s"),
+    ".rs": re.compile(r"^\s*(pub(\([^)]*\))?\s+)?(async\s+)?(fn|struct|enum|trait|impl|mod|macro_rules!)\b"),
+    ".php": re.compile(r"^\s*((abstract|final|public|private|protected|static)\s+)*(function|class|interface|trait)\s"),
+    ".rb": re.compile(r"^\s*(def|class|module)\s"),
+    ".gd": re.compile(r"^\s*(func|class|class_name|signal)\s"),
+}
+# lines that look like a definition but aren't one (calls, control flow, declarations ending with ;)
+_NOT_DEF = re.compile(r"^\s*(return|if|else|for|while|switch|case|do|goto|break|continue|delete|throw|co_return|"
+                      r"#(if|else|endif|include|define\s+\w+\s)|//(?!\s*==)|/?\*)\b|.*;\s*(//.*)?$|^\s*[{}]")
+
+
+SHOTS_DAYS, SHOTS_MAX = 30, 300          # screenshots and QR codes kept: a month, the newest 300 (sixteenth P11)
+
+
+def prune_shots(folder: Path) -> None:
+    """Old screenshots and QR codes go: older than SHOTS_DAYS, and past the newest SHOTS_MAX (an old answer shows
+    «no longer there» for them)."""
+    try:
+        files = sorted((f for f in folder.iterdir() if f.is_file()), key=lambda f: f.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    now = time.time()
+    for i, f in enumerate(files):
+        try:
+            if i >= SHOTS_MAX or now - f.stat().st_mtime > SHOTS_DAYS * 86400:
+                f.unlink()
+        except OSError:
+            pass
 
 
 def browser_exe() -> str:
@@ -2137,6 +2213,85 @@ class Coder:
         self.emit({"k": "stop", "cmd": j.cmd, "bg": j.id})
         return f"Stopped job {j.id} ({j.cmd[:80]})."
 
+    # -- does it compile? (C/C++, Windhawk mods)
+    def check(self, path: str = "") -> str:
+        """Builds a Windhawk mod as Windhawk does, or syntax-checks a C/C++ file. Writes nothing into the project and
+        runs nothing it built, so it needs no card."""
+        from . import cppcheck
+        root = self._root()
+        if path:
+            files = [self.path(path)]
+        else:
+            files = [f for f in self._walk(root) if f.name.lower().endswith(".wh.cpp")][:5]
+            if not files:
+                raise CodeError("Give the file to check (path), like src/main.cpp. For a whole program with its own "
+                                "build (CMake, a Makefile, npm, cargo), run that build with code_run.")
+        out, all_ok = [], True
+        for f in files:
+            rel = self.rel(f)
+            if not f.is_file():
+                raise CodeError(f"There is no file '{rel}'.")
+            if f.suffix.lower() not in cppcheck.C_EXT:
+                raise CodeError(f"code_check checks C and C++ files (.cpp, .c, .h, .wh.cpp). For {rel} run the "
+                                "project's own check with code_run (tests, the build, a linter).")
+            text = _read_text(f)
+            head = cppcheck.windhawk_header(text)
+            try:
+                if head is not None:
+                    home = cppcheck.windhawk_home()
+                    if home is None:
+                        raise CodeError("This is a Windhawk mod, but Windhawk isn't installed on this computer, so "
+                                        "it can't be built the way Windhawk builds it. Say so; the user can check it "
+                                        "in Windhawk's editor (Compile).")
+                    ok, report, shown = cppcheck.check_windhawk(f, text, head, home)
+                else:
+                    ok, report, shown = cppcheck.check_plain(f, root)
+            except cppcheck.CheckError as e:
+                raise CodeError(str(e)) from None
+            report = self._hide(report, root)
+            all_ok = all_ok and ok
+            self.emit({"k": "run", "cmd": shown, "code": 0 if ok else 1, "out": clip(report, 3000)})
+            out.append(report)
+        return "\n\n".join(out) + ("" if all_ok else "\n\nFix the first error first (later ones often follow from "
+                                                       "it), then check again.")
+
+    def outline(self, path: str) -> str:
+        """The map of a big file: its classes, functions and sections with line numbers, to read only what's needed."""
+        p = self.path(path)
+        rel = self.rel(p)
+        if secret_file(rel):
+            raise CodeError(f"{rel} holds secrets: Lanterna doesn't read it.")
+        if not p.is_file():
+            raise CodeError(f"There is no file '{rel}'.")
+        lines = _read_text(p).replace("\r\n", "\n").split("\n")
+        rx = _OUTLINE.get(p.suffix.lower()) or _OUTLINE[".cpp"]
+        c_like = rx is _C_DEF
+        found, in_comment = [], False
+        for n, line in enumerate(lines, 1):
+            if c_like:                                  # /* … */ (a mod's readme and settings live in one)
+                if in_comment:
+                    if "*/" in line:
+                        in_comment = False
+                    continue
+                if line.lstrip().startswith("/*") and "*/" not in line:
+                    in_comment = True
+                    continue
+            if len(line) > 400:
+                continue
+            if rx.match(line) and not _NOT_DEF.match(line):
+                # inside a class or a function only what opens a body here: no call that goes on to the next line
+                if c_like and line[:1].isspace() and not re.search(r"(\{|\)\s*(const|override|noexcept|final)?\s*)$",
+                                                                   line.rstrip()) and not re.match(
+                        r"\s*(struct|class|enum|union|namespace)\b", line):
+                    continue
+                found.append(f"{n}: {line.strip()[:160]}")
+        self.seen.setdefault(self.tid(), set()).add(rel)
+        if not found:
+            return f"{rel} ({len(lines)} lines): no functions or classes found; read it with code_read."
+        more = f"\n[{len(found) - OUTLINE_MAX} more]" if len(found) > OUTLINE_MAX else ""
+        return (f"{rel} ({len(lines)} lines). Read the parts you need with code_read offset/limit:\n"
+                + "\n".join(found[:OUTLINE_MAX]) + more)
+
     # -- looking at the user's site, and a link to it for a phone
     def _shot_target(self, url: str) -> str:
         from urllib.parse import urlsplit
@@ -2174,6 +2329,7 @@ class Coder:
         w = max(320, min(1920, int(width or 390)))
         h = max(400, min(4000, int(3000 if full else height or 844)))
         self.shots.mkdir(parents=True, exist_ok=True)
+        prune_shots(self.shots)
         out = self.shots / f"shot-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}.png"
         prof = Path(tempfile.mkdtemp(prefix="lanterna-shot-"))   # its own empty profile: never the user's browser
         argv = [exe, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
@@ -2322,6 +2478,16 @@ folder {root} on {os}. Commands run in {shell} in that folder. Work like a real 
 - After changing code, check it: run the tests, the build, the linter or the program (code_run), read the errors and
   fix them. Don't say it works unless a check passed; if you couldn't check, say so.
 - A dev server, a watcher or anything that keeps running: code_run with background=true, then code_output.
+- A long file (more than a few hundred lines): code_outline first, then code_read only the parts you need. Change it
+  with code_edit piece by piece; never rewrite a big file with code_write (you would lose what you didn't read).
+- C and C++: after every change run code_check and fix until it passes; for a Windhawk mod (.wh.cpp) it builds the
+  mod exactly as Windhawk does, so never guess a compiler command for it. In a Windhawk mod keep the header
+  (==WindhawkMod==: @id, @version, and in @compilerOptions every library the code uses, like -lole32 for
+  CoInitializeEx), the readme and the settings blocks valid; a new setting goes into the settings block and where it
+  is read (Wh_GetIntSetting…); raise @version when the behaviour changes. Code in a hook runs inside another program:
+  never block it or let it crash (check every pointer, handle and return value, free what you create, stop your
+  threads and remove what you drew in Wh_ModUninit). Lanterna can't load a mod into Windhawk: tell the user to open it
+  in Windhawk's editor, compile it and try it, and what exactly to look at.
 - Commands get no keyboard input: use flags like --yes / -y / --no-input, never an interactive prompt or an editor.
 - Make the project inside {root} (a new subfolder for a new project is fine) and run every command there: don't cd
   to other folders. A Python or Node snippet of more than one line goes into a script file you then run, never into
@@ -2398,6 +2564,15 @@ def code_tools(c: Coder) -> list:
              "(use the project's own tools: npm run, pytest, cargo, go, git… one at a time, simply written). Values "
              "from key files are hidden in the output.",
              _obj({"command": s, "timeout": i, "background": b}, ["command"]), safe(c.run), "⌨️"),
+        Tool("code_outline", "The map of a big file: its classes, functions, structs and sections with line numbers. "
+             "Use it first on a long file (more than a few hundred lines), then code_read only the parts you need.",
+             _obj({"path": s}, ["path"]), safe(c.outline), "🗺"),
+        Tool("code_check", "Check that C/C++ code compiles, the reliable way: a Windhawk mod (.wh.cpp) is built exactly "
+             "as Windhawk builds it (its own compiler, flags, @compilerOptions libraries and architectures, linked), "
+             "any other C/C++ file gets a syntax and type check. No card: it runs nothing and writes nothing into the "
+             "project. Use it after every change to C/C++ code; never guess a compiler command for a Windhawk mod. "
+             "path: the file ('' = every .wh.cpp in the project).",
+             _obj({"path": s}), safe(c.check), "🧪"),
         Tool("code_screenshot", "Take a picture of a page of the project as a browser shows it: a running server "
              "(http://localhost:5173) or a file of the project (index.html, dist/index.html). width×height: 390×844 is "
              "a phone (the default), 1280×800 a computer; full=true a long picture of the whole page. You get to see "

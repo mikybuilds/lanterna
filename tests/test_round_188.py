@@ -99,4 +99,4 @@ def test_old_files_keep_their_start_and_the_newest_messages_stay_whole():
 
 
 def test_the_model_gets_the_fitted_chat():
-    assert "fit_history(self.history[-MAX_HISTORY:])" in (SRC / "chat.py").read_text(encoding="utf-8")
+    assert "fit_history(recent_acts(self.history[-MAX_HISTORY:]))" in (SRC / "chat.py").read_text(encoding="utf-8")

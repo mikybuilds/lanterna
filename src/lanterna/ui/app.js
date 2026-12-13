@@ -1100,7 +1100,8 @@ let thread = null;     // current thread id
 // what you were writing, per chat: kept when Settings redraw the window or you go to another chat and back
 // (a private chat's draft is never written to disk)
 let drafts = (() => { try { return JSON.parse(localStorage.getItem("drafts") || "{}") || {}; } catch (e) { return {}; } })();
-const draftKey = () => String(thread || "new");
+// a new private chat's draft has a "-" key like a private chat's: never written to disk (sixteenth audit P6)
+const draftKey = () => thread ? String(thread) : privateNext ? "-new" : "new";
 function saveDraft() {
   const i = $("#input");
   if (!i) return;
@@ -2552,7 +2553,8 @@ function privBar() {
 let openSeq = 0;
 async function openThread(id, priv, keep) {   // keep: a redraw of the same new chat keeps its folder, role and depth
   const seq = ++openSeq;
-  if (thread && thread < 0 && id !== thread) api.forget_private(id && id < 0 ? id : 0);   // leaving a private chat
+  if (thread && thread < 0 && id !== thread) { api.forget_private(id && id < 0 ? id : 0); delete drafts[String(thread)]; }   // leaving a private chat
+  if (privateNext && !(!id && priv)) delete drafts["-new"];   // leaving a new private chat: its draft goes
   privateNext = !id && !!priv;
   thread = id;
   putDraft();                                // this chat's own unsent text, not the last chat's
@@ -2787,11 +2789,18 @@ function savedBox(src) {
 // «Sources» under a reply: only the pages its tools really opened (and, folded, the search results it saw),
 // never links the model wrote itself. The label is short; the whole address shows on hover before a click.
 // what the answer showed in the chat (chat_show, a screenshot, a QR code): pictures inline, other files as links
+// "site/src/components/menu.html": the name first, its folder after it, dimmed and cut first (sixteenth audit P14)
+function shownName(label) {
+  const i = label.lastIndexOf("/");
+  return i < 0 ? `<span>${esc(label)}</span>`
+    : `<span class="sf-t"><span class="sf-name">${esc(label.slice(i + 1))}</span><span class="sf-dir">${esc(label.slice(0, i))}</span></span>`;
+}
+
 function shownBox(src) {
   const shown = (src && src.shown) || [];
   if (!shown.length) return "";
   const pics = shown.filter(f => f.image), files = shown.filter(f => !f.image);
-  return `<div class="shown">${pics.map(f => `<figure class="shown-p${/\.svg$/i.test(f.path) ? " qr" : ""}"><img data-shown="${esc(f.path)}" alt="${esc(f.caption || f.label)}" title="${esc(t("Open"))}: ${esc(f.label)}">${f.caption ? `<figcaption>${esc(f.caption)}</figcaption>` : ""}</figure>`).join("")}${files.map(f => `<div class="saved-f"><a class="link" data-shown="${esc(f.path)}" title="${esc(f.path)}" role="link" tabindex="0">${icon(fileIcon(f.label))}<span>${esc(f.label)}</span></a>${f.size ? `<span class="saved-n">${esc(fileSize(f.size))}</span>` : ""}<button class="btn ghost small" data-shown-dir="${esc(f.path)}">${icon("folder")}${esc(t("Show in folder"))}</button></div>`).join("")}</div>`;
+  return `<div class="shown">${pics.map(f => `<figure class="shown-p${/\.svg$/i.test(f.path) ? " qr" : ""}"><img data-shown="${esc(f.path)}" alt="${esc(f.caption || f.label)}" title="${esc(t("Open"))}: ${esc(f.label)}">${f.caption ? `<figcaption>${esc(f.caption)}</figcaption>` : ""}</figure>`).join("")}${files.map(f => `<div class="saved-f"><a class="link" data-shown="${esc(f.path)}" title="${esc(f.path)}" role="link" tabindex="0">${icon(fileIcon(f.label))}${shownName(f.label)}</a>${f.size ? `<span class="saved-n">${esc(fileSize(f.size))}</span>` : ""}<button class="btn ghost small" data-shown-dir="${esc(f.path)}">${icon("folder")}${esc(t("Show in folder"))}</button></div>`).join("")}</div>`;
 }
 
 function sourcesBox(src) {
@@ -3035,6 +3044,7 @@ async function send(retryText) {
   }
   setBusy(true);
   document.querySelectorAll(".follow").forEach(x => x.remove());   // old follow-up ideas go when you write
+  const newKey = thread ? "" : draftKey();             // a new chat's draft goes when it is sent, no other (P10)
   if (!thread) {
     thread = (await api.new_thread(privateNext)).id;
     privateNext = false;
@@ -3044,7 +3054,7 @@ async function send(retryText) {
     if (newChatCode) { await api.set_chat_code(thread, true); newChatCode = false; }
   }
   if (!retry) {
-    pending = []; inp.value = ""; delete drafts.new; saveDraft(); paintFiles();
+    pending = []; inp.value = ""; if (newKey) delete drafts[newKey]; saveDraft(); paintFiles();
     const names = files.map(f => (/[.](png|jpe?g|webp|gif|bmp)$/i.test(f.name) ? "🖼 " : "📎 ") + f.name);
     addUser([text, ...names].filter(Boolean).join(String.fromCharCode(10, 10)),
       Object.fromEntries(files.filter(f => IMG_RE.test(f.name) && f.data).map(f => [f.name, dataUrl(f)])));
@@ -3183,7 +3193,7 @@ async function send(retryText) {
       if (live && live.el === bot) live = null;
       if (thread === sentTo) planWorking(false);
       thinkDone(p.error ? [] : p.steps); setBusy(false); bot.classList.remove("live"); inp.oninput(); paintLimit();
-      if (!bot.isConnected && thread === sentTo) openThread(thread);   // the chat was redrawn meanwhile (Settings closed…)
+      if ((!bot.isConnected || p.error && p.error.saved) && thread === sentTo) openThread(thread);   // the chat was redrawn meanwhile (Settings closed…), or the broken-off code work was kept with its changes
       else if (!p.error && thread === sentTo) paintLastActions();
       if (titling) api.wait_title(sentTo).then(tt => {    // a fast model is naming the new chat
         refreshThreads(); if (tt && thread === sentTo) setTitle(tt); });

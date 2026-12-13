@@ -322,6 +322,9 @@ class _Server(ThreadingHTTPServer):
         pass                    # a tab that went away mid-request: nothing to print (it would cover the terminal app)
 
 
+POST_TIMEOUT = 15                       # seconds a call's body may take to arrive
+
+
 class _Handler(BaseHTTPRequestHandler):
     bridge: Bridge
     protocol_version = "HTTP/1.1"
@@ -365,11 +368,21 @@ class _Handler(BaseHTTPRequestHandler):
         parts = urllib.parse.urlsplit(self.path).path.strip("/").split("/")
         from .gui import METHODS
         api = self.bridge.api
+        self.connection.settimeout(POST_TIMEOUT)        # a body that never comes doesn't hold a thread (sixteenth P13)
+        try:
+            n = max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            n = -1
         if (not self._host_ok() or len(parts) != 3 or parts[:2] != ["ui", "api"] or parts[2] not in METHODS
                 or api is None or not hmac.compare_digest(self.headers.get("X-Token") or "", self.bridge.ui_token)):
+            if 0 < n <= MAX_BODY:
+                try:
+                    self.rfile.read(n)      # read what was sent first: Windows resets a socket closed with unread data
+                except OSError:
+                    self.close_connection = True
+                    return None
             return self._send(403, b"{}")
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_BODY:
+        if n < 0 or n > MAX_BODY:
             return self._send(413, b"{}")
         try:
             args = json.loads(self.rfile.read(n) or b"[]")

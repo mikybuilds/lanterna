@@ -520,7 +520,12 @@ class Store:
         # the JSON may spell the path with \\u escapes or not: the answers that showed anything, newest first, parsed
         rows = self._q("SELECT sources FROM messages WHERE role='assistant' AND instr(sources, '\"shown\"') > 0 "
                        "ORDER BY id DESC LIMIT 2000")
-        return any(_in_shown(r.get("sources") or "", str(path)) for r in rows)
+        if any(_in_shown(r.get("sources") or "", str(path)) for r in rows):
+            return True
+        with self._lock:                                # private chats live only in memory (sixteenth audit P9)
+            mine = [m.get("sources") for c in self._private.values() for m in c.get("msgs", [])
+                    if m.get("role") == "assistant" and m.get("sources")]
+        return any(_in_shown(x if isinstance(x, str) else json.dumps(x), str(path)) for x in mine)
 
     def messages(self, tid: int) -> list[dict]:
         if tid < 0:
