@@ -114,6 +114,7 @@ class ProviderError(Exception):
         super().__init__(message)
         self.kind, self.status, self.retry_after = kind, status, retry_after
         self.whole = whole              # the whole service is out (Cloudflare's daily neurons), not just this model
+        self.heavy = False              # a timeout while it thought long over a big prompt: not a hung model
 
 
 # Cloudflare Workers AI's error codes: this model needs Workers Paid (5035), its terms aren't accepted (5016) or it
@@ -252,6 +253,31 @@ PING_WAIT = 25.0          # a tiny test request (model checks)
 # or tool call by FIRST_WORD is stuck (twice as long when it thinks deeply); no answer may take longer than LONGEST.
 FIRST_WORD = 60.0
 LONGEST = 600.0
+BIG_PROMPT = 120_000      # characters: a prompt this big takes a model about twice as long to start (code mode)
+
+
+def _slow(e: ProviderError, slow: float) -> ProviderError:
+    """A timeout of a model given extra time (deep thinking, a big prompt) is marked heavy: it rests minutes, not
+    hours, since the same model answers a smaller question at once."""
+    e.heavy = slow >= 1.5
+    return e
+
+
+def wait_factor(messages: list[dict], depth: str = "") -> float:
+    """How much longer than usual to wait for the first word: deep thinking and a big prompt both take a model longer
+    to start (Gemini 3.7 thinking long over 1000 lines of C++: its first thought after 50 s, its first word after
+    97 s, a real check 13.12). Without it the strong models "hung" one after another and a weak one answered."""
+    chars = 0
+    for m in messages:
+        c = m.get("content")
+        chars += len(c) if isinstance(c, str) else sum(len(str(x.get("text") or "")) for x in c or []
+                                                         if isinstance(x, dict))
+        chars += sum(len(str((tc.get("function") or {}).get("arguments") or "")) for tc in m.get("tool_calls") or []
+                     if isinstance(tc, dict))
+    size = 1.0 + min(chars / BIG_PROMPT, 1.5)
+    return min((2.0 if depth == "deep" else 1.0) * size, 5.0)
+
+
 # How an answer ended (finish_reason) when the service refused it: with nothing written it counts as no answer, so
 # the next model is asked
 _REFUSED_END = {"content_filter", "safety", "recitation", "malformed_function_call", "prohibited_content", "blocklist",
@@ -446,7 +472,7 @@ class Client:
         depth: "quick" or "deep" (the chat's «Thinking»); "" = as the service usually does.
         """
         extra, gem = ({}, {}) if model in self._no_depth else depth_params(self.provider.id, model, depth)
-        slow = 2.0 if depth == "deep" else 1.0              # deep thinking may take a while before the first word
+        slow = wait_factor(messages, depth)
         if not extra and not gem:
             yield from self._stream(model, messages, temperature, tools, tool_choice, slow=slow)
             return
@@ -492,7 +518,9 @@ class Client:
         calls: dict[int, dict] = {}
         kept: list[str] = []                                # DeepSeek: its reasoning, sent back with tool calls
         # online services send the headers together with the first piece: a short wait for them, then the usual one
-        first = {} if self.provider.local else {"timeout": httpx.Timeout(self._timeout, read=min(FIRST_WAIT * slow, self._timeout))}
+        # (not capped by the usual 60 s: Gemini 3 thinking long over a big file sends nothing for 50-100 s, 13.12)
+        first = {} if self.provider.local else {"timeout": httpx.Timeout(
+            self._timeout, read=FIRST_WAIT * slow if slow > 1 else min(FIRST_WAIT, self._timeout))}
         t0, heard, wrote, ended = time.monotonic(), False, False, ""   # heard: any word, thought or tool call
         closed, other = False, []                       # [DONE] came; lines that weren't "data:" (an error)
         try:
@@ -511,7 +539,7 @@ class Client:
                     if not self.provider.local:              # its own clock: "still working" lines don't count
                         took = time.monotonic() - t0
                         if not heard and took > FIRST_WORD * slow:
-                            raise ProviderError("timeout", "The model did not start answering in time")
+                            raise _slow(ProviderError("timeout", "The model did not start answering in time"), slow)
                         if took > LONGEST:
                             raise ProviderError("timeout", "The answer took too long")
                     if not line.startswith("data:"):
@@ -571,7 +599,7 @@ class Client:
             outcome = "refused"
             raise ProviderError("network", str(e)) from e
         except httpx.TimeoutException as e:                  # this model is stuck; others may be fine
-            raise ProviderError("timeout", str(e) or "The model did not answer in time") from e
+            raise _slow(ProviderError("timeout", str(e) or "The model did not answer in time"), 1 if heard else slow) from e
         except httpx.HTTPError as e:                         # one answer broke off: only this model rests a bit
             raise ProviderError("dropped", str(e) or e.__class__.__name__) from e
         finally:

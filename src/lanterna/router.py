@@ -25,6 +25,8 @@ _ABOUT_TOOLS = re.compile(r"tool|function", re.I)
 WEAK_GAP = 10
 WEAK_SCORE = 80
 CAREFUL_WAIT = 30
+HEAVY_REST = 5 * 60       # a strong model that timed out thinking long over a big prompt (13.12: one such timeout
+#                           put it to rest for an hour and more, and weak models wrote the code for the rest of the day)
 # A code chat (careful): when only weak models are free but a strong one rests from its per-minute limit for at most
 # CODE_WAIT seconds more, Lanterna waits for it rather than let a weak model write the code (a pastry shop's site went
 # through nine models in one chat, 11.12, each fixing the last one's half-work). At most twice per answer.
@@ -105,7 +107,9 @@ class Router:
         if e.kind == "bad_request" and TOO_LONG.search(str(e)):
             secs = 120                                   # this request was too big for it; a shorter one may fit
         whole_provider = e.kind in ("auth", "network") or getattr(e, "whole", False)   # (Cloudflare's day is used)
-        if not PROVIDERS[c.provider].local and (e.kind == "timeout" or e.status == 404):
+        if e.kind == "timeout" and getattr(e, "heavy", False):
+            secs = HEAVY_REST                            # it thought long over a big prompt: back in a few minutes
+        elif not PROVIDERS[c.provider].local and (e.kind == "timeout" or e.status == 404):
             from .health import HEALTH                   # hung or gone: remembered across restarts, longer each time
             secs = max(secs, HEALTH.bad(c.provider, c.model, "timeout" if e.kind == "timeout" else "gone"))
         key = (c.provider, "*" if whole_provider else c.model)

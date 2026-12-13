@@ -2315,5 +2315,8 @@
  "it couldn't be downloaded (no internet?)": "nie udało się go pobrać (brak internetu?)",
  "the downloaded file isn't signed by Microsoft": "pobrany plik nie jest podpisany przez Microsoft",
  "Microsoft's installer didn't finish": "instalator Microsoftu się nie zakończył",
- "Microsoft's installer ended without installing it": "instalator Microsoftu zakończył się bez instalacji"
+ "Microsoft's installer ended without installing it": "instalator Microsoftu zakończył się bez instalacji",
+ "The answer stopped to ask for a go-ahead you had already given: Lanterna asked the model to make the change now": "Odpowiedź zatrzymała się, by pytać o zgodę, którą już dałeś: Lanterna poprosiła model, by wprowadził zmianę teraz",
+ "The answer only added log lines, not a fix: Lanterna asked the model for a real fix": "Odpowiedź dodała tylko linie logów, a nie poprawkę: Lanterna poprosiła model o prawdziwą poprawkę",
+ "The answer said «{said}», but the model had read only part of the code: Lanterna asked it to look properly": "Odpowiedź mówiła «{said}», ale model przeczytał tylko część kodu: Lanterna poprosiła go, by przyjrzał się porządnie"
 }

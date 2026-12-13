@@ -2943,6 +2943,12 @@ class Api:
                                       if p.cut else
                                       t("Lanterna checks the work once more before the answer", self.settings.lang)
                                       if p.review else
+                                      t("The answer stopped to ask for a go-ahead you had already given: Lanterna asked the model to make the change now",
+                                        self.settings.lang) if p.kind == "asked" else
+                                      t("The answer only added log lines, not a fix: Lanterna asked the model for a real fix",
+                                        self.settings.lang) if p.kind == "logs" else
+                                      t("The answer said «{said}», but the model had read only part of the code: Lanterna asked it to look properly",
+                                        self.settings.lang, said=p.said) if p.kind == "read" else
                                       t("The answer only promised the work («{said}»): Lanterna asked the model to do it now",
                                         self.settings.lang, said=p.said) if p.promise else
                                       t("The answer said «{said}», but nothing was done: Lanterna asked the model again",

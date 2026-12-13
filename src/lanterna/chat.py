@@ -153,6 +153,8 @@ class Redo:
     cut: bool = False
     promise: bool = False                  # it only promised the work ("give me some time"): it does it now
     review: bool = False                   # thinking long / code: it checks its own work once before the answer
+    kind: str = ""                         # code mode: "asked" (waited for a yes it had), "logs" (a fix of log lines
+    #                                        only), "read" (said it read all the code but didn't): see _code_nudge
 
 
 # ------------------------------------------------------------------ the mini-questionnaire before a big task
@@ -594,6 +596,142 @@ GO_ON_NOTE = ("[Lanterna's check, not the user's words: your reply ends with «{
               "mention this check.]")
 
 
+# Code mode, three ways a weaker model leaves a small job half done (a real test on a Windhawk mod, 13.12): it stops to
+# ask «shall I apply it?» after the user already said to fix it, it "fixes" a bug with log lines only, and it says it
+# went through all the code after reading one part. Each time it gets one more pass to do the job properly.
+_ASKS_CHANGE = re.compile(
+    r"\b(виправ|зроби|додай|зміни|змініть|вноси|внеси|внесіть|онови|перепиши|прибери|застосуй|почини|полагодь|"
+    r"исправь|сделай|добавь|измени|почини|fix|change|add|implement|apply|update|make|remove|correct|repair|go ahead|"
+    r"correggi|risolvi|aggiungi|sistema|modifica|behebe|ändere|füge|arregla|corrige|añade|napraw|zmień|dodaj)", re.I)
+_ASKS_FIX = re.compile(
+    r"(виправ|баг|помилк|не працю|ламає|зника|скида|глюч|вилітає|зависа|почини|полагодь|исправ|не работает|ошибк|"
+    r"\bfix|\bbug|broken|crash|doesn.t work|not work|issue|resets?\b|freez|risolv|correggi|si resetta|non funziona|"
+    r"fehler|kaputt|arregla|napraw)", re.I)
+_PERMISSION = re.compile(
+    r"(хоче(ш|те)|бажаєш)( ти| ви)?,? (щоб|аби) я (зараз |одразу |вже )?(застосував|вніс|зробив|додав|виправив|змінив|почав|"
+    r"реалізував|вносив)|(застосувати|внести|вносити) (ці |ці зміни|ці правки|зміни|правки)|я (ще |поки )?не вношу|"
+    r"не вношу (ці |цих |жодних )?змін|чекаю (на )?(твого |вашого |твоє |ваше )?(підтвердження|дозвіл|згод|«так»)|"
+    r"підтверди(ш|ть)? (план|зміни)|хочешь,? чтобы я (внес|применил|сделал|исправил)|применить (эти )?изменения|"
+    r"(shall|should) i (go ahead|proceed|apply|make|implement|start)|(want|like) me to (go ahead|apply|make|implement|"
+    r"proceed|start)|haven.t (applied|made) (the |these |any )?changes|waiting for your (confirmation|approval|go-ahead)|"
+    r"vuoi che (io )?(applichi|proceda|faccia|modifichi)|soll ich (die änderungen|das) (anwenden|machen)|"
+    r"quieres que (aplique|haga)", re.I)
+_READ_ALL = re.compile(
+    r"(переглянув|проглянув|перечитав|прочитав|проаналізував|перевірив|пройшовся|пройшов|вивчив|дослідив)\s+"
+    r"(по\s+)?(весь|увесь|всьому|усьому|цілий|увесь|повністю|все|усе|всі|усі)\s*(код|файл|проєкт|проект|файли|"
+    r"місця)?|"
+    r"(reviewed|read|went through|analy[sz]ed|checked|looked (through|at)|scanned)\s+(the\s+)?(whole|entire|all(\s+of)?"
+    r"(\s+the)?|every)\s+(\w+\s+)?(code|file|codebase|project|source)|"
+    r"(ho (letto|analizzato|controllato) tutto il (codice|file))|(просмотрел|проанализировал|прочитал) (весь|всё) "
+    r"(код|файл)", re.I)
+# a statement that only logs (or a comment): what a "fix" made of these leaves the bug as it was
+_LOG_CALL = re.compile(
+    r"^\s*(Wh_Log|OutputDebugString[AW]?|printf|fprintf|wprintf|fwprintf|puts|_putws|console\.\w+|print|println|"
+    r"logging\.\w+|logger\.\w+|log\.(debug|info|warn|warning|error|trace)|LOG[A-Z_]*|qDebug|qWarning|NSLog|"
+    r"std::(cout|cerr|wcout|wcerr|clog)|System\.(out|err)\.print\w*|eprintln!|println!|dbg!|Debug\.(Log|Print)\w*|"
+    r"Trace\.\w+|Console\.Write\w*|fmt\.Print\w*|log\.Print\w*)\s*[(<]")
+
+
+def asks_change(text: str) -> bool:
+    """The user's message asks for a change or a fix (so «shall I apply it?» is a question already answered)."""
+    return bool(_ASKS_CHANGE.search(text or ""))
+
+
+def permission_phrase(reply: str) -> str:
+    """The words of a reply that stop to ask for a go-ahead or wait for one ("" = none)."""
+    m = _PERMISSION.search(re.sub(r"[*_`]", "", reply or ""))
+    return " ".join(m.group(0).split())[:120] if m else ""
+
+
+def read_all_phrase(reply: str) -> str:
+    """The words of a reply that say it went through all the code ("" = none)."""
+    m = _READ_ALL.search(re.sub(r"[*_`]", "", reply or ""))
+    return " ".join(m.group(0).split())[:120] if m else ""
+
+
+def _strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"(^|\s)(//|#(?!include|define|if|endif|else|pragma|undef|elif))[^\n]*", r"\1", text)
+
+
+def _statements(text: str) -> list[str]:
+    """Code split into statements: by ";" when the language has them, else by line; braces alone don't count."""
+    text = _strip_comments(text)
+    parts = re.split(r";", text) if ";" in text else text.split("\n")
+    return [p.strip() for p in parts if p.strip().strip("{}()[],").strip()]
+
+
+def only_logs(edits: list[str]) -> bool:
+    """code_edit calls (their JSON arguments) that only add, change or remove log lines and comments."""
+    if not edits:
+        return False
+    for args in edits:
+        try:
+            a = json.loads(args or "{}")
+        except ValueError:
+            return False
+        old, new = str(a.get("old") or ""), str(a.get("new") or "")
+        old_lines, new_lines = old.replace("\r\n", "\n").split("\n"), new.replace("\r\n", "\n").split("\n")
+        added = list(new_lines)
+        for line in old_lines:
+            if line in added:
+                added.remove(line)
+        removed = list(old_lines)
+        for line in new_lines:
+            if line in removed:
+                removed.remove(line)
+        for part in (added, removed):
+            if any(not _LOG_CALL.match(s) for s in _statements("\n".join(part))):
+                return False
+    return True
+
+
+def read_cover(w: "_Work") -> tuple[int, int, str]:
+    """(lines read, lines in all, file) for the biggest file this answer read with code_read (0, 0, "" = none)."""
+    sizes: dict[str, int] = {}
+    for m in w.msgs:
+        if m.get("role") == "tool" and isinstance(m.get("content"), str):
+            head = re.match(r"(.+?) \((\d+) lines\)\n", m["content"])
+            if head:
+                sizes[head.group(1).replace("\\", "/")] = int(head.group(2))
+    seen: dict[str, set[int]] = {}
+    for name, args in w.done:
+        if name != "code_read":
+            continue
+        try:
+            a = json.loads(args or "{}")
+            path = str(a.get("path") or "").replace("\\", "/").lstrip("./")
+            start, limit = max(1, int(a.get("offset") or 1)), max(1, min(2000, int(a.get("limit") or 400)))
+        except (ValueError, TypeError, AttributeError):
+            continue
+        key = next((k for k in sizes if k == path or k.endswith("/" + path) or path.endswith("/" + k)), path)
+        seen.setdefault(key, set()).update(range(start, start + limit))
+    best = max(sizes, key=lambda k: sizes[k], default="")
+    if not best:
+        return 0, 0, ""
+    total = sizes[best]
+    return len({n for n in seen.get(best, set()) if n <= total}), total, best
+
+
+DO_IT_NOTE = ("[Lanterna's check, not the user's words: your reply stops to ask «{said}», but the user already asked "
+              "for this change, so their answer is yes. Make it now with your tools (code_edit), check it (C/C++: "
+              "code_check; else the tests or the build), and then write your whole reply again: what you changed, "
+              "how you checked it, and what is still uncertain. Ask the user only about a real choice they must "
+              "make. If this chat has a plan, mark the steps you finished (the plan tool). Don't mention this check.]")
+LOGS_NOTE = ("[Lanterna's check, not the user's words: the user asked for a fix, but your changes only add or change "
+             "log lines and comments, so the problem will happen exactly as before. Fix the most likely cause now: "
+             "follow it through every place that can cause it (where the thing that is lost is created, cleared or "
+             "rebuilt, and what triggers that), and change the code so the symptom can't happen; keep the log lines "
+             "next to the fix. Check it (C/C++: code_check). If no fix is possible without more information, say so "
+             "plainly and say exactly what is needed. Mark finished plan steps (the plan tool). Then write your whole "
+             "reply again. Don't mention this check.]")
+READ_NOTE = ("[Lanterna's check, not the user's words: your reply says «{said}», but you have read only {seen} of the "
+             "{total} lines of {file}. Never claim that. Look properly now: code_grep for what matters to the task "
+             "(the thing that is lost or wrong, where it is created, cleared or rebuilt, and the callers of those "
+             "functions), code_read those places, and finish the work with what you find. Then write your whole reply "
+             "again, saying only what you really looked at. Don't mention this check.]")
+
+
 # tools that change files or run commands: work worth checking once more before the answer (deep thinking, code)
 _CHANGES = re.compile(r"^(code_(write|edit|run)|project_(start|write|edit)|"
                       r"file_(write|edit))", re.I)
@@ -603,7 +741,7 @@ REVIEW_NOTE = ("[Lanterna's check, not the user's words: before the user reads y
                "files you changed (read them, don't trust memory), run it or its tests (C/C++: code_check), and for a "
                "page or an app take a screenshot (code_screenshot) and look at it. 3) Fix what is wrong or missing now, with your tools. "
                "4) Remove anything you invented: names, phone numbers, addresses, dates, prices, reviews that no tool "
-               "found; leave clearly marked gaps instead. Then write your whole reply again: what is done and checked "
+               "found; leave clearly marked gaps instead. 5) If this chat has a plan, mark the steps you really finished (the plan tool). Then write your whole reply again: what is done and checked "
                "(only what the tool results show), how to open or use it, and what is left, honestly. Keep it short "
                "and plain. Don't mention this check.]")
 
@@ -1349,6 +1487,13 @@ class Conversation:
             # "give me some time, I'll be back with the result": nothing runs after an answer, so it works now
             yield Redo(promised, promise=True)
             reply = yield from self._extra_pass(w, reply, GO_ON_NOTE.format(said=promised), 8)
+        nudge = self._code_nudge(reply, w)
+        if nudge:
+            # code mode: it waited for a yes it had, "fixed" a bug with log lines, or claimed to have read all the
+            # code: once, it gets to do the job properly
+            kind, note, said = nudge
+            yield Redo(said, kind=kind)
+            reply = yield from self._extra_pass(w, reply, note, 10)
         if self._wants_review(w):
             # thinking long or writing code: one look at its own work before the user reads it (13.12: "it hurries
             # even on deep thinking … I want it to reason with itself")
@@ -1474,6 +1619,30 @@ class Conversation:
                 w.msgs.append({"role": "user", "content": user_content(
                     browser.SHOT_MARK + " " + "; ".join(c for c, _ in pics), [u for _, u in pics])})
             w.rnd += 1
+
+    def _code_nudge(self, reply: str, w: _Work) -> "tuple[str, str, str] | None":
+        """Code mode: (kind, note for the model, the reply's words) when the answer left a small job half done."""
+        if w.redo or w.asked or not self.code_note or not w.schemas or self.router.lacks_tools():
+            return None
+        if any("said no" in str(e) or "(stopped)" in str(e) for _, _, e in w.failed):
+            return None                                 # the user stopped a change: no new round of changes
+        ran = self._ran(w)
+        changed = [n for n in ran if _CHANGES.match(n)]
+        if not changed and asks_change(w.text):
+            said = permission_phrase(reply)
+            if said:
+                return "asked", DO_IT_NOTE.format(said=said), said
+        bad = [(n, a) for n, a, _ in w.failed]
+        files = [(n, a) for n, a in w.done if _CHANGES.match(n) and n != "code_run" and (n, a) not in bad]
+        if (files and _ASKS_FIX.search(w.text or "") and all(n == "code_edit" for n, _ in files)
+                and only_logs([a for _, a in files])):
+            return "logs", LOGS_NOTE, ""
+        said = read_all_phrase(reply)
+        if said:
+            seen, total, name = read_cover(w)
+            if total and seen < 0.6 * total:
+                return "read", READ_NOTE.format(said=said, seen=seen, total=total, file=name), said
+        return None
 
     def _wants_review(self, w: _Work) -> bool:
         """Code mode, or a chat set to think long, that changed files or ran commands in this answer: checked once."""

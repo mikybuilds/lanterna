@@ -327,7 +327,7 @@ def test_p4_a_check_that_breaks_off_keeps_the_written_answer():
     body = src[src.index("    def _extra_pass("):src.index("    def _reply(")]
     assert "except ProviderError" in body and "return reply +" in body and "return new if new.strip() else reply" in body
     ask = src[src.index("    def ask(self, text"):src.index("        claim = self._claim(reply, w)")]
-    assert ask.count("yield from self._extra_pass(") == 2
+    assert ask.count("yield from self._extra_pass(") == 3          # promise, the code nudge (round 210), review
 
 
 def test_p5_a_shown_script_is_never_run_by_a_click(tmp_path, monkeypatch):

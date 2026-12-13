@@ -2817,3 +2817,10 @@ _T.update({
     "Microsoft's installer didn't finish": {"uk": "інсталятор Microsoft не завершився", "it": "l'installer di Microsoft non è terminato"},
     "Microsoft's installer ended without installing it": {"uk": "інсталятор Microsoft завершився, але не встановив його", "it": "l'installer di Microsoft è finito senza installarlo"},
 })
+
+# round 210: the coder's extra passes
+_T.update({
+    "The answer stopped to ask for a go-ahead you had already given: Lanterna asked the model to make the change now": {"uk": "Відповідь зупинилася, щоб спитати дозволу, який ти вже дав: Лантерна попросила модель внести зміну зараз", "it": "La risposta si è fermata a chiedere un permesso che avevi già dato: Lanterna ha chiesto al modello di fare la modifica ora"},
+    "The answer only added log lines, not a fix: Lanterna asked the model for a real fix": {"uk": "Відповідь лише додала рядки логів, а не виправлення: Лантерна попросила модель справді виправити", "it": "La risposta ha solo aggiunto righe di log, non una correzione: Lanterna ha chiesto al modello una vera correzione"},
+    "The answer said «{said}», but the model had read only part of the code: Lanterna asked it to look properly": {"uk": "Відповідь казала «{said}», але модель прочитала лише частину коду: Лантерна попросила її подивитися як слід", "it": "La risposta diceva «{said}», ma il modello aveva letto solo una parte del codice: Lanterna gli ha chiesto di guardare bene"},
+})

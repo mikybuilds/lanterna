@@ -2255,5 +2255,8 @@
  "it couldn't be downloaded (no internet?)": "impossible de le télécharger (pas d'internet ?)",
  "the downloaded file isn't signed by Microsoft": "le fichier téléchargé n'est pas signé par Microsoft",
  "Microsoft's installer didn't finish": "l'installateur de Microsoft ne s'est pas terminé",
- "Microsoft's installer ended without installing it": "l'installateur de Microsoft s'est terminé sans l'installer"
+ "Microsoft's installer ended without installing it": "l'installateur de Microsoft s'est terminé sans l'installer",
+ "The answer stopped to ask for a go-ahead you had already given: Lanterna asked the model to make the change now": "La réponse s'est arrêtée pour demander un accord que tu avais déjà donné : Lanterna a demandé au modèle de faire la modification maintenant",
+ "The answer only added log lines, not a fix: Lanterna asked the model for a real fix": "La réponse n'a ajouté que des lignes de journal, pas une correction : Lanterna a demandé au modèle une vraie correction",
+ "The answer said «{said}», but the model had read only part of the code: Lanterna asked it to look properly": "La réponse disait «{said}», mais le modèle n'avait lu qu'une partie du code : Lanterna lui a demandé de bien regarder"
 }

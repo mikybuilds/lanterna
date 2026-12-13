@@ -2246,5 +2246,8 @@
  "it couldn't be downloaded (no internet?)": "es ließ sich nicht herunterladen (kein Internet?)",
  "the downloaded file isn't signed by Microsoft": "die Datei ist nicht von Microsoft signiert",
  "Microsoft's installer didn't finish": "das Installationsprogramm von Microsoft wurde nicht fertig",
- "Microsoft's installer ended without installing it": "das Installationsprogramm von Microsoft endete, ohne es zu installieren"
+ "Microsoft's installer ended without installing it": "das Installationsprogramm von Microsoft endete, ohne es zu installieren",
+ "The answer stopped to ask for a go-ahead you had already given: Lanterna asked the model to make the change now": "Die Antwort hielt an, um eine Erlaubnis zu erfragen, die du schon gegeben hattest: Lanterna bat das Modell, die Änderung jetzt zu machen",
+ "The answer only added log lines, not a fix: Lanterna asked the model for a real fix": "Die Antwort fügte nur Log-Zeilen hinzu, keine Korrektur: Lanterna bat das Modell um eine echte Korrektur",
+ "The answer said «{said}», but the model had read only part of the code: Lanterna asked it to look properly": "Die Antwort sagte «{said}», aber das Modell hatte nur einen Teil des Codes gelesen: Lanterna bat es, richtig hinzusehen"
 }
