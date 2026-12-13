@@ -55,17 +55,31 @@ def _box(text: str, title: str, flags: int) -> int:
 
 
 def _signed_by_microsoft(path: Path) -> bool:
-    """Windows itself checks the file's signature: valid, and signed by Microsoft."""
+    """Windows itself checks the file's signature: valid, and signed by Microsoft. Windows PowerShell 5.1 by its full
+    path and with its own module path: started from PowerShell 7, it would inherit 7's PSModulePath and fail to load
+    Get-AuthenticodeSignature (GitHub's Windows machines, 13.12)."""
     import os
-    ps = ("$s = Get-AuthenticodeSignature -LiteralPath $env:LANTERNA_SIGNED_FILE; "
-          "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'O=Microsoft Corporation') { 'ok' }")
-    try:                                    # the path goes in the environment, never into the command's text
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
-                           text=True, timeout=60, creationflags=0x08000000,
-                           env={**os.environ, "LANTERNA_SIGNED_FILE": str(path)})
-    except (OSError, subprocess.SubprocessError):
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    exe = Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    ps = ("Import-Module Microsoft.PowerShell.Security; "
+          "$s = Get-AuthenticodeSignature -LiteralPath $env:LANTERNA_SIGNED_FILE; "
+          "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'O=Microsoft Corporation') { 'ok' } "
+          "else { 'no: ' + $s.Status + ' ' + $s.SignerCertificate.Subject }")
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    env["LANTERNA_SIGNED_FILE"] = str(path)     # the path goes in the environment, never into the command's text
+    try:
+        r = subprocess.run([str(exe) if exe.is_file() else "powershell", "-NoProfile", "-NonInteractive",
+                            "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True, text=True,
+                           timeout=60, creationflags=0x08000000, env=env)
+    except (OSError, subprocess.SubprocessError) as e:
+        _why.append(str(e))
         return False
+    if r.stdout.strip() != "ok":
+        _why.append((r.stdout.strip() + " " + r.stderr.strip())[:400])
     return r.stdout.strip() == "ok"
+
+
+_why: list[str] = []                    # why the last checks said no (the error log and tests show it)
 
 
 def install() -> str:
@@ -85,6 +99,11 @@ def install() -> str:
         except httpx.HTTPError:
             return "it couldn't be downloaded (no internet?)"
         if not _signed_by_microsoft(exe):
+            try:
+                from . import errlog
+                errlog.error("webview2 signature", RuntimeError(_why[-1] if _why else "?"))
+            except Exception:                               # noqa: BLE001
+                pass
             return "the downloaded file isn't signed by Microsoft"
         try:
             subprocess.run([str(exe), "/install"], timeout=INSTALL_TIMEOUT)

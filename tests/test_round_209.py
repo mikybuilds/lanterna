@@ -85,7 +85,8 @@ def test_an_unsigned_download_is_never_run(monkeypatch, tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_windows_checks_the_signature(tmp_path):
-    assert webview2._signed_by_microsoft(Path(r"C:\Windows\explorer.exe"))
+    import os
+    assert webview2._signed_by_microsoft(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"), webview2._why[-1:]
     fake = tmp_path / "setup.exe"
     fake.write_bytes(b"MZ" + b"\0" * 200)
     assert not webview2._signed_by_microsoft(fake)
