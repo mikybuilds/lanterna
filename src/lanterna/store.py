@@ -515,6 +515,13 @@ class Store:
             self._tomb("messages", where, (tid, n))
             self._db.execute(f"DELETE FROM messages WHERE {where}", (tid, n))
 
+    def shown_somewhere(self, path: str) -> bool:
+        """An answer showed this file in the chat (its "shown" list in sources)."""
+        # the JSON may spell the path with \\u escapes or not: the answers that showed anything, newest first, parsed
+        rows = self._q("SELECT sources FROM messages WHERE role='assistant' AND instr(sources, '\"shown\"') > 0 "
+                       "ORDER BY id DESC LIMIT 2000")
+        return any(_in_shown(r.get("sources") or "", str(path)) for r in rows)
+
     def messages(self, tid: int) -> list[dict]:
         if tid < 0:
             with self._lock:
@@ -939,3 +946,13 @@ class Store:
             except sqlite3.Error:
                 pass
         self._db.close()
+
+
+def _in_shown(raw: str, path: str) -> bool:
+    import json
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return False
+    items = data.get("shown") if isinstance(data, dict) else None
+    return isinstance(items, list) and any(isinstance(x, dict) and x.get("path") == path for x in items)

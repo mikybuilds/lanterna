@@ -264,3 +264,13 @@ def blocks(text: str, border: int = 2) -> str:
         out.append("".join({(True, True): "█", (True, False): "▀", (False, True): "▄", (False, False): " "}
                            [(at(x, y), at(x, y + 1))] for x in range(n)))
     return "\n".join(out)
+
+
+def svg(text: str, border: int = 4, size: int = 320) -> str:
+    """The code as an SVG picture (black on white, a light border of `border` modules), for a QR in the chat."""
+    m = matrix(text)
+    n = len(m) + 2 * border
+    path = "".join(f"M{x + border} {y + border}h1v1h-1z" for y, row in enumerate(m) for x, v in enumerate(row) if v)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" width="{size}" height="{size}" '
+            f'shape-rendering="crispEdges"><rect width="{n}" height="{n}" fill="#fff"/>'
+            f'<path fill="#000" d="{path}"/></svg>')

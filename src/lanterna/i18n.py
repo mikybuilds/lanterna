@@ -2744,3 +2744,16 @@ _T.update({
 _T.update({
     "It runs a file Lanterna has just written, which you haven't seen yet.": {"uk": "Вона запускає щойно написаний Lanterna файл, який ще ніхто не переглядав.", "it": "Esegue un file che Lanterna ha appena scritto e che non hai ancora visto."},
 })
+
+# 1.1.12b45: promises, self-check, DeepSeek
+_T.update({
+    "The answer only promised the work («{said}»): Lanterna asked the model to do it now": {"uk": "Відповідь лише обіцяла роботу («{said}»): Lanterna попросила модель зробити її зараз", "it": "La risposta prometteva solo il lavoro («{said}»): Lanterna ha chiesto al modello di farlo ora"},
+    "Lanterna checks the work once more before the answer": {"uk": "Lanterna ще раз перевіряє роботу перед відповіддю", "it": "Lanterna ricontrolla il lavoro prima della risposta"},
+    "Paid: it uses the balance you top up on its site, at the prices shown there. Strong at code and long thinking.": {"uk": "Платний: витрачає баланс, який ти поповнюєш на його сайті, за цінами, вказаними там. Сильний у коді й довгому обдумуванні.", "it": "A pagamento: usa il credito che ricarichi sul suo sito, ai prezzi indicati lì. Forte con il codice e il ragionamento lungo."},
+})
+
+# 1.1.12b45: cards that ask once
+_T.update({
+    "Lanterna doesn't know this command well, so it asks once in this chat.": {"uk": "Lanterna не надто добре знає цю команду, тому питає один раз у цьому чаті.", "it": "Lanterna non conosce bene questo comando, quindi lo chiede una volta in questa chat."},
+    "It overwrites what is already on the server (a forced push), so it asks every time.": {"uk": "Вона перезаписує те, що вже є на сервері (примусовий push), тому питає щоразу.", "it": "Sovrascrive quello che c'è già sul server (un push forzato), quindi chiede ogni volta."},
+})

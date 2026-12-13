@@ -2279,5 +2279,10 @@
  "It didn't answer in time lately, so Lanterna asks the others for {t}. Its limit isn't used up.": "Ostatnio nie odpowiadał na czas, więc przez {t} Lanterna pyta inne. Jego limit nie jest wyczerpany.",
  "It runs code written right in the command, which can do anything.": "Uruchamia kod wpisany wprost w polecenie, który może zrobić wszystko.",
  "Lanterna doesn't know this command well, so it asks every time.": "Lanterna nie zna dobrze tego polecenia, więc pyta za każdym razem.",
- "It runs a file Lanterna has just written, which you haven't seen yet.": "Uruchamia plik, który Lanterna właśnie napisała, a którego jeszcze nie widziałeś."
+ "It runs a file Lanterna has just written, which you haven't seen yet.": "Uruchamia plik, który Lanterna właśnie napisała, a którego jeszcze nie widziałeś.",
+ "The answer only promised the work («{said}»): Lanterna asked the model to do it now": "Odpowiedź tylko obiecywała pracę («{said}»): Lanterna poprosiła model, żeby zrobił ją teraz",
+ "Lanterna checks the work once more before the answer": "Lanterna jeszcze raz sprawdza pracę przed odpowiedzią",
+ "Paid: it uses the balance you top up on its site, at the prices shown there. Strong at code and long thinking.": "Płatny: korzysta ze środków, które doładowujesz na jego stronie, po cenach tam podanych. Mocny w kodzie i długim myśleniu.",
+ "Lanterna doesn't know this command well, so it asks once in this chat.": "Lanterna nie zna dobrze tego polecenia, więc pyta raz w tym czacie.",
+ "It overwrites what is already on the server (a forced push), so it asks every time.": "Nadpisuje to, co już jest na serwerze (wymuszony push), więc pyta za każdym razem."
 }

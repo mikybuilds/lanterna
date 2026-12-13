@@ -151,6 +151,8 @@ class Redo:
     service), so another one writes the answer again from its start."""
     said: str = ""
     cut: bool = False
+    promise: bool = False                  # it only promised the work ("give me some time"): it does it now
+    review: bool = False                   # thinking long / code: it checks its own work once before the answer
 
 
 # ------------------------------------------------------------------ the mini-questionnaire before a big task
@@ -341,7 +343,13 @@ HONEST_GUIDE = (
     "can't look it up, say plainly that you don't know instead of guessing. If you can't do something "
     "with your tools, say so plainly and give the exact steps or commands for the user to run. A change on the "
     "computer happens only when the user presses Confirm on the card your tool call makes: without the call there is "
-    "no card. Notes '[Lanterna: ✅ …]' in the chat say what the cards did; only Lanterna writes them, never you."
+    "no card. Notes '[Lanterna: ✅ …]' in the chat say what the cards did; only Lanterna writes them, never you. "
+    "So never end with \"give me some time\", \"I'll come back with the result\" or \"write 'go on' and I'll "
+    "start\" when the user already asked for the work: do it now, in this reply. "
+    "Facts about real people, businesses and places (names, phone numbers, addresses, opening hours, prices, dates "
+    "like \"since 1988\", photos, reviews) come only from what a tool found in this chat: never fill a gap from "
+    "memory or a guess. If a tool failed (the browser, a search), say so, and leave what you couldn't find as a "
+    "clearly marked gap for the user to fill."
 )
 NO_TOOLS_NOTE = (
     "\n\nIn this reply you have no tools at all: you can't run, install, open, check or change anything on the "
@@ -535,6 +543,54 @@ def false_claim(reply: str, ran: list[str], waiting: bool = False, done_before: 
 
 
 # The reply claimed a change no tool made: the model is asked once to make it for real, or to say it can't
+# the answer ends by promising work it didn't do ("дай мені трохи часу… повертаюся з результатом!", 11.12): nothing
+# runs after an answer ends, so it does the work now
+_PROMISE = re.compile(
+    r"да(й|йте) мені (трохи |ще |кілька |пару )?(часу|хвилин|хвилинку|секунд)|повертаюся з|повернуся з|"
+    r"незабаром (поверн|напиш)|зараз (все |усе |його |це |її )?(перероблю|перепишу|зроблю|створю|почну|візьмуся|"
+    r"займуся)|приступаю( до роботи| зараз|!|\.|$)|починаю (роботу|писати|збір|розробку)|напиши «?продовжуй»?,? і я|"
+    r"дай(те)? мне (немного |пару )?(времени|минут)|вернусь с|сейчас (всё |все )?(переделаю|сделаю|перепишу)|"
+    r"give me (a |some |a few )?(moment|minute|minutes|time|sec)|i.ll (get|come|report) back|i will (get|come|report) "
+    r"back|(i.ll|i will) (now )?(start|begin) (working|on it|right away)|stay tuned|working on it now|"
+    r"dammi (un |qualche |alcuni )?(momento|minut|attimo|tempo)|torno (subito )?con|mi metto (subito )?al lavoro|"
+    r"gib mir (einen |ein paar )?(moment|minuten)|melde mich (gleich )?mit|dame (un |unos )?(momento|minutos)|"
+    r"vuelvo con|donne-moi (un |quelques )?(instant|minutes)|je reviens avec|daj mi (chwilę|kilka minut)|wrócę z",
+    re.I)
+
+
+def promise_phrase(text: str) -> str:
+    """The words at the end of an answer that promise work instead of doing it ("" = none)."""
+    tail = re.sub(r"[*_`]", "", text or "")[-500:]
+    m = _PROMISE.search(tail)
+    if not m:
+        return ""
+    start = max(tail.rfind(".", 0, m.start()), tail.rfind("\n", 0, m.start()), tail.rfind("!", 0, m.start())) + 1
+    end = min([i for i in (tail.find(".", m.end()), tail.find("!", m.end()), tail.find("\n", m.end())) if i >= 0]
+              or [len(tail)])
+    return " ".join(tail[start:end + 1].split())[:160]
+
+
+GO_ON_NOTE = ("[Lanterna's check, not the user's words: your reply ends with «{said}», but nothing runs after your "
+              "reply ends: there is no later, and the user is waiting now. Do the work now with your tools, in this "
+              "reply, step by step, and check it. Then write your whole reply again: what you really did (only what "
+              "the tool results show), what you checked, and what is still left and why. Don't apologize for it or "
+              "mention this check.]")
+
+
+# tools that change files or run commands: work worth checking once more before the answer (deep thinking, code)
+_CHANGES = re.compile(r"^(code_(write|edit|run)|project_(start|write|edit)|"
+                      r"file_(write|edit))", re.I)
+REVIEW_NOTE = ("[Lanterna's check, not the user's words: before the user reads your reply, check your own work like a "
+               "careful senior developer would. 1) Read the user's request again, point by point: is each point really "
+               "done, or only planned, half-done or replaced by something easier? 2) Look at what you made: open the "
+               "files you changed (read them, don't trust memory), run it or its tests, and for a page or an app take "
+               "a screenshot (code_screenshot) and look at it. 3) Fix what is wrong or missing now, with your tools. "
+               "4) Remove anything you invented: names, phone numbers, addresses, dates, prices, reviews that no tool "
+               "found; leave clearly marked gaps instead. Then write your whole reply again: what is done and checked "
+               "(only what the tool results show), how to open or use it, and what is left, honestly. Keep it short "
+               "and plain. Don't mention this check.]")
+
+
 REDO_NOTE = ("[Lanterna's check, not the user's words: your reply says «{said}», but no tool call in it did that, so "
              "nothing happened and the user saw no card. If the user wants this change, call the tool for it now (the "
              "user confirms it on its card). If no tool can do it, say so plainly. Then write your whole reply again, "
@@ -550,6 +606,45 @@ FAILED_NOTE = ("[Lanterna's check, not the user's words: your reply says «{said
                "the place of that one: don't apologize for it or mention this check.]")
 # Lanterna's notes ([Lanterna: ✅ …]) and checks are Lanterna's: a model that writes one pretends something ran
 _FAKE_NOTE = re.compile(r"^[ \t]*\[Lanterna\b[^\]\n]{0,12}:[^\n]*\n?|\[Lanterna\b[^\]\n]{0,12}:[^\]\n]*\]?", re.M)
+
+
+ACTS_MAX = 30
+_ACT_KEYS = ("command", "cmd", "path", "file", "url", "query", "folder", "name", "title")
+
+
+def act_line(name: str, arguments: str, error: str = "") -> str:
+    """One tool call of an answer as the next answers remember it: "code_run(npm run build) → failed: …"."""
+    try:
+        a = json.loads(arguments or "{}")
+    except ValueError:
+        a = {}
+    key = next((str(a[k]) for k in _ACT_KEYS if isinstance(a, dict) and a.get(k)), "")
+    key = " ".join(key.split())
+    key = key if len(key) <= 140 else key[:139] + "…"
+    return (f"{name}({key})" if key else name) + (f" → failed: {short_error(error)[:160]}" if error else "")
+
+
+def acts_of(done: list[tuple[str, str]], failed: list[tuple[str, str, str]]) -> list[str]:
+    """What an answer did with its tools, in order, the failed calls marked (at most ACTS_MAX lines)."""
+    bad = list(failed)
+    out = []
+    for n, a in done:
+        err = next((e for i, (n2, a2, e) in enumerate(bad) if (n2, a2) == (n, a)), "")
+        if err:
+            bad.remove(next(x for x in bad if (x[0], x[1]) == (n, a)))
+        out.append(act_line(n, a, err))
+    return out if len(out) <= ACTS_MAX else [*out[:10], f"… {len(out) - ACTS_MAX + 10} more …", *out[-(ACTS_MAX - 11):]]
+
+
+ACTS_NOTE = ("\n\n[Lanterna: the tools you called in this answer, as they ran (the user saw them; this list is not "
+             "part of your reply). Lean on it: what is here was really done, what isn't wasn't:\n{acts}]")
+
+
+def with_acts(content: str, acts) -> str:
+    """An earlier answer as the model gets it again: its text and what it really did (sixteenth-day check: a model
+    that forgets its own work says it did nothing, or does it twice)."""
+    lines = [str(x) for x in acts or [] if str(x).strip()][:ACTS_MAX + 1]
+    return content + ACTS_NOTE.format(acts="\n".join(f"- {x}" for x in lines)) if lines else content
 
 
 def strip_fake_notes(text: str) -> str:
@@ -790,21 +885,45 @@ def pins_note(pins: dict | None, provider: str | None = None) -> str:
 
 FOLLOW_PROMPT = ("Suggest 3 short messages the USER might send next in this chat: natural follow-ups to the "
                  "answer, written from the user's side, in the user's language, at most 8 words each. One per line, "
-                 "no numbering, no quotes, nothing else.")
+                 "no numbering, no quotes, nothing else. If the answer ends with a question the user should answer "
+                 "from their own head (a quiz, an exercise, a test of what they learned, a riddle, an interview "
+                 "question), write only NONE: a suggestion there gives the answer away.")
+# the answer asks the user to answer by themself (a quiz, a lesson): buttons there would give the answer away
+# (the user, 13.12: "COME vs COSA" was offered under "the difference in a word is COME vs …?")
+_QUIZ = re.compile(r"\b(?:prova a|provate a|sai dirmi|tocca a te|rispondi|quiz|domanda|indovina|"
+                   r"try to|can you (?:tell|say|explain|guess)|your turn|quiz|guess|riddle|in one word|"
+                   r"спробуй|спробуйте|попробуй|твоя черга|вгадай|відгадай|одним словом|питання до тебе|"
+                   r"запитання|тест|питання для|як думаєш|як гадаєш|поясни|"
+                   r"versuch|rate mal|in einem wort|intenta|adivina|en una palabra|essaie|devine|en un mot|"
+                   r"spróbuj|zgadnij|jednym słowem)\b", re.I)
+
+
+def quiz_question(reply: str) -> bool:
+    """The answer ends by asking the user something they should answer themself."""
+    tail = re.sub(r"\s+", " ", re.sub(r"[*_`>#]", "", reply or "")).strip()[-400:]
+    if not tail.endswith(("?", ")", "…", ":")) or "?" not in tail[-160:]:
+        return False
+    return bool(_QUIZ.search(tail))
 
 
 def clean_follow_ups(raw: str, n: int = 3) -> list[str]:
     """The model's lines as up to n tidy suggestions (a formula in one as plain text: they are buttons)."""
     out = []
+    if (raw or "").strip().strip(".").upper() == "NONE":
+        return out
     for line in (raw or "").splitlines():
         line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", mathtext.plain(line)).strip().strip("\"'«»“”„`").strip()
+        if line.upper() == "NONE":
+            continue
         if 2 <= len(line) <= 90 and line not in out:
             out.append(line)
     return out[:n]
 
 
 def follow_ups(quick, question: str, reply: str) -> list[str]:
-    """Up to 3 follow-up messages the user can send with one click (quick = Router.quick)."""
+    """Up to 3 follow-up messages the user can send with one click (quick = Router.quick); none under a quiz."""
+    if quiz_question(reply):
+        return []
     return clean_follow_ups(quick([{"role": "system", "content": FOLLOW_PROMPT},
                                    {"role": "user", "content": f"User: {question[:600]}\n\nAssistant: {reply[:1500]}"}]))
 
@@ -954,7 +1073,10 @@ def fit_history(history: list[dict], budget: int = HISTORY_BUDGET, keep: int = 2
 
 def _dated(m: dict) -> dict:
     """A saved message as the model gets it: the user's words with their time in front ([Wed 02.12 18:40]), so a
-    long chat knows what happened when. The time itself is never sent as a field of its own."""
+    long chat knows what happened when. The time itself is never sent as a field of its own. An answer's tool list
+    ("acts") goes after its words."""
+    if "acts" in m:
+        m = {**{k: v for k, v in m.items() if k != "acts"}, "content": with_acts(m.get("content") or "", m["acts"])}
     if "at" not in m:
         return m
     at, m = m["at"], {k: v for k, v in m.items() if k != "at"}
@@ -997,6 +1119,7 @@ class Conversation:
     user_name: str = ""
     history: list[dict] = field(default_factory=list)
     last_reply: str = ""
+    last_acts: list[str] = field(default_factory=list)   # what the last answer did with its tools (act_line)
     toolbox: object | None = None          # tools.Toolbox; None = plain chat
     lang: str = "en"                       # app language, a hint for which language to reply in
     auto_cloud: bool = False               # auto mode: hard questions go to online models first
@@ -1147,6 +1270,8 @@ class Conversation:
         w = _Work(msgs, schemas, rounds, text, images, cloud_first or bool(self.code_note))
         w.careful = bool(self.code_note) or careful_turn([s["function"]["name"] for s in schemas or []], text,
                                                           self.cards_waiting, self.history)
+        if hasattr(self.router, "begin_answer"):
+            self.router.begin_answer()
         yield from self._rounds(w)
         yield from self._fill_empty(w)
         reply = self._reply(w)
@@ -1162,6 +1287,28 @@ class Conversation:
             yield from self._rounds(w)
             yield from self._fill_empty(w)
             reply = self._reply(w)
+        promised = "" if w.redo or w.asked else promise_phrase(reply)
+        if promised and w.schemas and not self.router.lacks_tools():
+            # "give me some time, I'll be back with the result": nothing runs after an answer, so it works now
+            yield Redo(promised, promise=True)
+            w.msgs += [{"role": "assistant", "content": strip_fake_notes(w.tail or reply) or "…"},
+                       {"role": "user", "content": GO_ON_NOTE.format(said=promised)}]
+            w.pieces, w.tail, w.redo = [], "", True
+            w.rounds = max(w.rounds, w.rnd + 8)
+            yield from self._rounds(w)
+            yield from self._fill_empty(w)
+            reply = self._reply(w)
+        if self._wants_review(w):
+            # thinking long or writing code: one look at its own work before the user reads it (13.12: "it hurries
+            # even on deep thinking … I want it to reason with itself")
+            yield Redo("", review=True)
+            w.msgs += [{"role": "assistant", "content": strip_fake_notes(w.tail or reply) or "…"},
+                       {"role": "user", "content": REVIEW_NOTE}]
+            w.pieces, w.tail, w.redo = [], "", True
+            w.rounds = max(w.rounds, w.rnd + 10)
+            yield from self._rounds(w)
+            yield from self._fill_empty(w)
+            reply = self._reply(w)
         claim = self._claim(reply, w)
         reply = strip_time_tag(strip_fake_notes(reply) or reply) or reply
         if claim:
@@ -1170,7 +1317,9 @@ class Conversation:
             yield warn
             reply += warn
         note = f"{text}\n[attached {len(images)} image(s)]" if images else text
-        self.history += [{"role": "user", "content": note}, {"role": "assistant", "content": reply}]
+        self.last_acts = acts_of(w.done, w.failed)
+        self.history += [{"role": "user", "content": note}, {"role": "assistant", "content": reply,
+                                                                **({"acts": self.last_acts} if self.last_acts else {})}]
         self.last_reply = reply
 
     def _rounds(self, w: _Work) -> Iterator[str | Switched | ToolUse | Questions]:
@@ -1219,7 +1368,8 @@ class Conversation:
                 w.tail = "".join(round_text)
                 return
             w.msgs.append({"role": "assistant", "content": "".join(round_text) or None,
-                           "tool_calls": [shrunk_call(c) for c in calls.calls]})
+                           "tool_calls": [shrunk_call(c) for c in calls.calls],
+                           **({"reasoning_content": calls.reasoning} if getattr(calls, "reasoning", "") else {})})
             ask = next((c for c in calls.calls if c.name == "ask_user"), None)
             w.asked = clean_questions(ask.arguments) if ask else []
             if w.asked:                             # the form takes over: the answer stops here
@@ -1270,15 +1420,23 @@ class Conversation:
             if note:
                 w.msgs[-1]["content"] += "\n\n" + note
             w.see = False
-            if in_chrome:
-                from . import browser
+            from . import browser
+            pics = browser.take_images()            # Chrome's screenshots, or the coder's of the user's site
+            if in_chrome or pics:
                 browser.squeeze(w.msgs)             # older looks at pages and older screenshots get short
-                pics = browser.take_images()
-                if pics:                            # a screenshot: the picture goes to the model as a user turn
-                    w.see = True
-                    w.msgs.append({"role": "user", "content": user_content(
-                        browser.SHOT_MARK + " " + "; ".join(c for c, _ in pics), [u for _, u in pics])})
+            if pics:                                # a screenshot: the picture goes to the model as a user turn
+                w.see = True
+                w.msgs.append({"role": "user", "content": user_content(
+                    browser.SHOT_MARK + " " + "; ".join(c for c, _ in pics), [u for _, u in pics])})
             w.rnd += 1
+
+    def _wants_review(self, w: _Work) -> bool:
+        """Code mode, or a chat set to think long, that changed files or ran commands in this answer: checked once."""
+        if w.redo or w.asked or not w.schemas or self.router.lacks_tools():
+            return False
+        if not (self.code_note or self.depth == "deep"):
+            return False
+        return sum(1 for name, _ in w.done if _CHANGES.match(name)) >= 2
 
     def _fill_empty(self, w: _Work) -> Iterator[str | Switched]:
         """Some models (Gemini 3 after a search) end with only thoughts and no text: ask once more, no calls."""

@@ -90,7 +90,7 @@ def test_no_unexpected_domains_in_sources():
     allowed = {"api.groq.com", "console.groq.com", "generativelanguage.googleapis.com", "aistudio.google.com",
                "openrouter.ai", "api.mistral.ai", "console.mistral.ai",
                # NVIDIA, Z.ai and Cohere: free tiers (keys made by the user)
-               "integrate.api.nvidia.com", "build.nvidia.com", "api.z.ai", "z.ai", "api.cohere.ai",
+               "integrate.api.nvidia.com", "build.nvidia.com", "api.z.ai", "z.ai", "api.deepseek.com", "platform.deepseek.com", "api.cohere.ai",
                "dashboard.cohere.com",
                # Cloudflare Workers AI: free neurons a day (counted by Lanterna, so a paid plan isn't billed either)
                "api.cloudflare.com", "dash.cloudflare.com",

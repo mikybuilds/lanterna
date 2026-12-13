@@ -612,6 +612,8 @@ const STR = {
   "It runs code written right in the command, which can do anything.": { uk: "Вона виконує код, написаний прямо в команді, а він може зробити що завгодно.", it: "Esegue codice scritto direttamente nel comando, che può fare qualsiasi cosa." },
   "Lanterna doesn't know this command well, so it asks every time.": { uk: "Lanterna не знає цієї команди достатньо добре, тому питає щоразу.", it: "Lanterna non conosce abbastanza bene questo comando, quindi chiede ogni volta." },
   "It runs a file Lanterna has just written, which you haven't seen yet.": { uk: "Вона запускає щойно написаний Lanterna файл, який ще ніхто не переглядав.", it: "Esegue un file che Lanterna ha appena scritto e che non hai ancora visto." },
+  "Lanterna doesn't know this command well, so it asks once in this chat.": { uk: "Lanterna не надто добре знає цю команду, тому питає один раз у цьому чаті.", it: "Lanterna non conosce bene questo comando, quindi lo chiede una volta in questa chat." },
+  "It overwrites what is already on the server (a forced push), so it asks every time.": { uk: "Вона перезаписує те, що вже є на сервері (примусовий push), тому питає щоразу.", it: "Sovrascrive quello che c'è già sul server (un push forzato), quindi chiede ogni volta." },
 };
 let LANG = "en";
 let S = null;          // backend state (declared before t(), which reads its strings)
@@ -775,7 +777,8 @@ function md(text, plain = false) {
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
       .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (all, label, url) => link(url, label))
+      // a picture from the web isn't loaded (it would tell that site who reads the chat): its link, marked 🖼
+      .replace(/(!?)\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (all, pic, label, url) => link(url, (pic ? "🖼 " : "") + label))
       .replace(/(^|[\s(«“„‘]|&quot;|&#39;)(https?:\/\/[^\s<)]+)/g, bare);   // also an address in « » or " " quotes
     const close = () => {
       if (!list) return;
@@ -1094,6 +1097,24 @@ async function watchAlerts() {
 
 // ---------------------------------------------------------------- state
 let thread = null;     // current thread id
+// what you were writing, per chat: kept when Settings redraw the window or you go to another chat and back
+// (a private chat's draft is never written to disk)
+let drafts = (() => { try { return JSON.parse(localStorage.getItem("drafts") || "{}") || {}; } catch (e) { return {}; } })();
+const draftKey = () => String(thread || "new");
+function saveDraft() {
+  const i = $("#input");
+  if (!i) return;
+  const k = draftKey();
+  if (i.value) drafts[k] = i.value; else delete drafts[k];
+  const keep = Object.fromEntries(Object.entries(drafts).filter(([k2]) => !k2.startsWith("-")));
+  try { localStorage.setItem("drafts", JSON.stringify(keep)); } catch (e) { /* only for this time */ }
+}
+function putDraft() {
+  const i = $("#input");
+  if (!i) return;
+  i.value = drafts[draftKey()] || "";
+  if (i.oninput) i.oninput();
+}
 let drawn = false;     // the main view was drawn once: a redraw keeps the open chat
 let busy = false;
 let privateOpen = false;      // the "private data, send it online?" question is on the screen
@@ -1150,13 +1171,28 @@ document.addEventListener("click", e => {
   const f = e.target.closest("a[data-file]");                 // a file Lanterna saved for a reply (savedBox)
   if (f) { e.preventDefault(); api.open_download(f.dataset.file); return; }
   const s = e.target.closest("button[data-show]");
-  if (s) { e.preventDefault(); api.show_download(s.dataset.show); }
+  if (s) { e.preventDefault(); api.show_download(s.dataset.show); return; }
+  const o = e.target.closest("[data-shown]");                 // a file or picture the answer showed (shownBox)
+  if (o) { e.preventDefault(); api.open_shown(o.dataset.shown); return; }
+  const d = e.target.closest("button[data-shown-dir]");
+  if (d) { e.preventDefault(); api.show_shown(d.dataset.shownDir); }
 });
+// a picture shown under an answer comes from the computer as data (the window can't open file paths itself)
+new MutationObserver(() => {
+  document.querySelectorAll("img[data-shown]:not([data-asked])").forEach(img => {
+    img.dataset.asked = "1";
+    api.shown_file(img.dataset.shown).then(r => {
+      if (r && r.data) img.src = r.data; else img.closest(".shown-p").classList.add("gone");
+    }).catch(() => img.closest(".shown-p").classList.add("gone"));
+  });
+}).observe(document.documentElement, { childList: true, subtree: true });
 document.addEventListener("keydown", e => {                  // Enter on a link reached with Tab
   const a = e.key === "Enter" && !e.isComposing && e.target.closest && e.target.closest("a[data-href]");
   if (a) { e.preventDefault(); api.open_url(a.dataset.href); }
   const f = e.key === "Enter" && !e.isComposing && e.target.closest && e.target.closest("a[data-file]");
   if (f) { e.preventDefault(); api.open_download(f.dataset.file); }      // a file Lanterna saved for a reply
+  const o = e.key === "Enter" && !e.isComposing && e.target.closest && e.target.closest("a[data-shown]");
+  if (o) { e.preventDefault(); api.open_shown(o.dataset.shown); }
 });
 
 // "Copied" for a moment on a copy button (a tick instead of the icon)
@@ -1677,11 +1713,13 @@ function renderMain() {
   $("#open-connectors").onclick = () => openConnectors();
   $("#menu").onclick = () => $(".shell").classList.toggle("open");
   const inp = $("#input");
+  inp.value = drafts[draftKey()] || "";      // a redraw (Settings closed) keeps the unsent text, before anything saves
   const fit = () => {
     // empty box: natural one-line height (measuring before layout gives a huge scrollHeight)
     inp.style.height = "auto";
     if (inp.value) inp.style.height = Math.min(inp.scrollHeight, 200) + "px";
-    $("#send").disabled = busy ? !!(live && live.stopping) : !inp.value.trim() && !pending.length; };
+    $("#send").disabled = busy ? !!(live && live.stopping) : !inp.value.trim() && !pending.length;
+    saveDraft(); };
   inp.oninput = fit;
   inp.onkeydown = e => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
@@ -2517,6 +2555,7 @@ async function openThread(id, priv, keep) {   // keep: a redraw of the same new 
   if (thread && thread < 0 && id !== thread) api.forget_private(id && id < 0 ? id : 0);   // leaving a private chat
   privateNext = !id && !!priv;
   thread = id;
+  putDraft();                                // this chat's own unsent text, not the last chat's
   if (!keep) closeNoticesFor(id);           // (a redraw after a new message keeps them)
   const sv = $("#save-chat");
   if (sv) { sv.hidden = !id; sv.onclick = async () => { if (thread) savedToast(await api.export_chat(thread)); }; }
@@ -2747,13 +2786,21 @@ function savedBox(src) {
 
 // «Sources» under a reply: only the pages its tools really opened (and, folded, the search results it saw),
 // never links the model wrote itself. The label is short; the whole address shows on hover before a click.
+// what the answer showed in the chat (chat_show, a screenshot, a QR code): pictures inline, other files as links
+function shownBox(src) {
+  const shown = (src && src.shown) || [];
+  if (!shown.length) return "";
+  const pics = shown.filter(f => f.image), files = shown.filter(f => !f.image);
+  return `<div class="shown">${pics.map(f => `<figure class="shown-p${/\.svg$/i.test(f.path) ? " qr" : ""}"><img data-shown="${esc(f.path)}" alt="${esc(f.caption || f.label)}" title="${esc(t("Open"))}: ${esc(f.label)}">${f.caption ? `<figcaption>${esc(f.caption)}</figcaption>` : ""}</figure>`).join("")}${files.map(f => `<div class="saved-f"><a class="link" data-shown="${esc(f.path)}" title="${esc(f.path)}" role="link" tabindex="0">${icon(fileIcon(f.label))}<span>${esc(f.label)}</span></a>${f.size ? `<span class="saved-n">${esc(fileSize(f.size))}</span>` : ""}<button class="btn ghost small" data-shown-dir="${esc(f.path)}">${icon("folder")}${esc(t("Show in folder"))}</button></div>`).join("")}</div>`;
+}
+
 function sourcesBox(src) {
   const read = (src && src.read) || [], found = (src && src.found) || [];
-  if (!read.length && !found.length) return savedBox(src);
+  if (!read.length && !found.length) return shownBox(src) + savedBox(src);
   const link = s => s.url.startsWith("https://")
     ? `<a class="link" data-href="${esc(s.url)}" title="${esc(s.url)}">${esc(s.label)}</a>`
     : `<span title="${esc(s.url)}">${esc(s.label)}</span>`;          // the browser opens https links only
-  return `${savedBox(src)}<div class="srcs">${read.length ? `<div class="srcs-r"><span class="srcs-h" title="${esc(t("Only pages Lanterna really opened for this answer, not links the model wrote itself"))}">${esc(t("Sources:"))}</span>${read.map(link).join("")}</div>` : ""}${found.length ? `<details class="srcs-s"><summary>${icon("search")} ${esc(t("Search results: {n}", { n: found.length }))}</summary>
+  return `${shownBox(src)}${savedBox(src)}<div class="srcs">${read.length ? `<div class="srcs-r"><span class="srcs-h" title="${esc(t("Only pages Lanterna really opened for this answer, not links the model wrote itself"))}">${esc(t("Sources:"))}</span>${read.map(link).join("")}</div>` : ""}${found.length ? `<details class="srcs-s"><summary>${icon("search")} ${esc(t("Search results: {n}", { n: found.length }))}</summary>
     <ol>${found.map(s => `<li>${link(s)} <span class="srcs-site">${esc(s.site)}</span></li>`).join("")}</ol></details>` : ""}</div>`;
 }
 
@@ -2997,7 +3044,7 @@ async function send(retryText) {
     if (newChatCode) { await api.set_chat_code(thread, true); newChatCode = false; }
   }
   if (!retry) {
-    pending = []; inp.value = ""; paintFiles();
+    pending = []; inp.value = ""; delete drafts.new; saveDraft(); paintFiles();
     const names = files.map(f => (/[.](png|jpe?g|webp|gif|bmp)$/i.test(f.name) ? "🖼 " : "📎 ") + f.name);
     addUser([text, ...names].filter(Boolean).join(String.fromCharCode(10, 10)),
       Object.fromEntries(files.filter(f => IMG_RE.test(f.name) && f.data).map(f => [f.name, dataUrl(f)])));
@@ -3096,6 +3143,9 @@ async function send(retryText) {
     }
     if (p.final !== undefined && p.stopped && !p.final.trim()) { bot.remove(); if (thread === sentTo) announce(t("Stopped.")); }   // stopped before a word
     else if (p.final !== undefined) { text_ = p.final; titling = !!p.titling; suggesting = !!p.suggesting; learning = !!p.learning; box.innerHTML = md(text_);
+      // cards already answered go above the words: the answer itself ends the chat, not a done card (the user,
+      // 13.12: "I didn't see at first that I had to scroll up to read what it wrote"); one still waiting stays under it
+      if (acts.children.length && !acts.querySelector(".cc:not([class*='st-'])")) box.before(acts);
       bot.querySelector(".body").insertAdjacentHTML("beforeend", sourcesBox(p.sources));                    // under the words
       if (p.model) { setModel(p.model); bot.querySelector(".body").insertAdjacentHTML("beforeend", `<div class="meta">${esc(p.model)}</div>`); }
       if (p.sent && p.sent.length) bot.querySelector(".body").insertAdjacentHTML("beforeend", sentBox(p.sent));   // as in an opened chat:
@@ -5265,8 +5315,9 @@ function diffHtml(d) {
 }
 const CODE_WHY = { publish: "It sends code out of this computer (push, publishing, deploying).", delete: "It deletes files.",
   outside: "It reaches outside the project's folder.", inline: "It runs code written right in the command, which can do anything.",
-  unknown: "Lanterna doesn't know this command well, so it asks every time.",
-  fresh: "It runs a file Lanterna has just written, which you haven't seen yet." };
+  unknown: "Lanterna doesn't know this command well, so it asks once in this chat.",
+  fresh: "It runs a file Lanterna has just written, which you haven't seen yet.",
+  force: "It overwrites what is already on the server (a forced push), so it asks every time." };
 function codeCardExtra(k, d) {
   if (k === "code_run") {
     return `<pre class="cc-prev cc-cmd">${esc(d.cmd || "")}</pre>

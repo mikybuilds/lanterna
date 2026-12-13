@@ -56,6 +56,11 @@ PROVIDERS: dict[str, Provider] = {p.id: p for p in [
              models_url=CF_API + "/accounts/{account}/ai/models/search?task=Text%20Generation&per_page=50",
              drop=r"lora|moonshotai/kimi|zai-org/glm-5|@hf/|llama-2|tinyllama|phi-2|qwen1\.5|-v0\.1$",
              pings=2, key_hint="Paste the API token (Workers AI template)"),
+    # DeepSeek (asked for, 13.12): the one paid service here, from a balance the user tops up on its site; strong at
+    # code and long thinking. Its thinking mode wants the reasoning of a tool round sent back (reasoning_content)
+    Provider("deepseek", "DeepSeek", "https://api.deepseek.com", "https://platform.deepseek.com/api_keys",
+             note="Paid: it uses the balance you top up on its site, at the prices shown there. Strong at code and long thinking.",
+             drop=r"^deepseek-(chat|reasoner)$", known=("deepseek-v4-pro", "deepseek-v4-flash"), pings=1),
     Provider("ollama", "Ollama (local)", "http://127.0.0.1:11434/v1", "https://ollama.com/download", needs_key=False, local=True),
 ]}
 
@@ -91,6 +96,7 @@ class ToolCall:
 class ToolCalls:
     """The model wants these tools run before it answers."""
     calls: list[ToolCall]
+    reasoning: str = ""                   # DeepSeek's thinking in this round: it must go back with the calls
 
 
 @dataclass
@@ -303,7 +309,7 @@ def depth_params(pid: str, model: str, depth: str) -> tuple[dict, dict]:
         return {}, {}
     if pid == "openrouter":
         return {"reasoning": {"effort": "low" if quick else "high"}}, {}
-    if pid == "zai":
+    if pid in ("zai", "deepseek"):
         return {"thinking": {"type": "disabled" if quick else "enabled"}}, {}
     if pid == "ollama":
         return {"reasoning_effort": "none" if quick else "high"}, {}
@@ -465,6 +471,8 @@ class Client:
     def _stream(self, model: str, messages: list[dict], temperature: float, tools: list[dict] | None,
                 tool_choice: str, extra: dict | None = None, gem: dict | None = None,
                 slow: float = 1.0) -> Iterator["str | ToolCalls"]:
+        if self.provider.id != "deepseek" and any("reasoning_content" in m for m in messages):
+            messages = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]   # DeepSeek's only
         body = {"model": model, "messages": messages, "temperature": temperature, "stream": True}
         # "none" = answer now. Gemini needs the tool list kept for that (without it, after tool calls, it sends
         # nothing); other services simply get no tools, as some (Ollama) ignore tool_choice
@@ -479,6 +487,7 @@ class Client:
         usage, chars, outcome = None, 0, "broken"
         think = _ThinkFilter()
         calls: dict[int, dict] = {}
+        kept: list[str] = []                                # DeepSeek: its reasoning, sent back with tool calls
         # online services send the headers together with the first piece: a short wait for them, then the usual one
         first = {} if self.provider.local else {"timeout": httpx.Timeout(self._timeout, read=min(FIRST_WAIT * slow, self._timeout))}
         t0, heard, wrote, ended = time.monotonic(), False, False, ""   # heard: any word, thought or tool call
@@ -538,6 +547,8 @@ class Client:
                         heard = True
                     text = d.get("content") or ""
                     reasoning = str(d.get("reasoning") or d.get("reasoning_content") or "")
+                    if reasoning and self.provider.id == "deepseek":
+                        kept.append(reasoning)
                     chars += len(text) + len(reasoning)
                     heard = heard or bool(text or reasoning)
                     out = think.feed(text)
@@ -574,7 +585,7 @@ class Client:
         if tail:
             yield tail
         if named:
-            yield ToolCalls(named)
+            yield ToolCalls(named, "".join(kept))
 
     def _note(self, model: str, r: httpx.Response, message: str = "", retry_after: float | None = None) -> None:
         """Remembers what the service said about its limits (Settings → Limits). Local models have none."""

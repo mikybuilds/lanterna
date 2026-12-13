@@ -166,6 +166,26 @@ _PREFIX2 = {"git", "npm", "npx", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "ca
             "poetry", "deno", "gh", "flutter", "dart", "composer", "bundle", "rails", "php", "mvn", "gradle", "make"}
 
 
+_FORCE_PUSH = re.compile(r"\bgit\b[^;&|\n]*?\spush\b[^;&|\n]*\s(--force(-with-lease)?\b|--force-if-includes\b|-f\b|"
+                         r"\+[\w./-]+)", re.I)
+# reasons asked once a chat: after a yes, the same kind goes on in that chat (the user, 11.12: "a card for every
+# command is too much"). Deleting, leaving the folder, code in the command and a forced push ask every time.
+ONCE = ("unknown", "publish")            # reasons a yes lets go on in the chat ("fresh" asks for each new version)
+
+
+def push_key(text: str) -> str:
+    """"push:origin" for a command whose only way out is a plain git push (to one remote, not forced); "" otherwise:
+    an npm publish, a deploy, an upload ask every time."""
+    rest = _PUBLISH.sub(" ", re.sub(r"\bgit\b[^;&|\n]*?\spush\b[^;&|\n]*", " ", text))
+    if _PUBLISH.search(rest) or _FORCE_PUSH.search(text):
+        return ""
+    remotes = set()
+    for m in re.finditer(r"\bgit\b[^;&|\n]*?\spush\b([^;&|\n]*)", text):
+        args = [w for w in m.group(1).split() if not w.startswith("-")]
+        remotes.add(args[0] if args else "origin")
+    return f"push:{remotes.pop()}" if len(remotes) == 1 else ""
+
+
 def judge(cmd: str, root: Path) -> dict:
     """What a command does, before it runs: {never: why or "", always: [reasons], prefix}. "always" reasons:
     "publish", "delete", "outside", "inline" (they ask even in the "full" mode)."""
@@ -186,6 +206,8 @@ def judge(cmd: str, root: Path) -> dict:
     plain_text = re.sub(r"""\.(exe|cmd|bat)["']?(?=\s|$)""", " ", text, flags=re.I)     # "C:\...\git.exe" push → git push
     if _PUBLISH.search(plain_text):
         always.append("publish")
+        if _FORCE_PUSH.search(plain_text):
+            always.append("force")                      # it rewrites what is on the server: asked every time
     if _DELETE.search(plain_text) or re.search(r"(?<!git)[\s\"'(]((remove|clear)-item|rm|del|rmdir)\s", " " + plain_text, re.I):
         always.append("delete")
     if _OUTSIDE_WORDS.search(text) or _VARS.search(text) or _leaves(text, root):
@@ -527,7 +549,7 @@ def _known_seg(words: list[str]) -> bool:
                for w in rest if w not in ("-m", "pip")):
             return False                                # a package from an address, not from PyPI
     if re.match(r"\.{1,2}[\/]", raw) and not raw.startswith(("../", "..\\")) and first not in _SHELLS:
-        return True                                     # ./main, .uildpp.exe: a program of the project itself
+        return True                                     # ./main, .\buildpp.exe: a program of the project itself
     if first in _SUBS and _SUBS[first] is not None:
         if (first, sub) in _RUNS_REST:
             i = words.index(next(w for w in words if w.strip("'\"") == sub))
@@ -1446,9 +1468,73 @@ def shell_name(platform: str = sys.platform) -> str:
     return "bash"
 
 
+def ps51(cmd: str) -> str:
+    """a && b && c for Windows PowerShell 5.1, which has no && (models write it all the time, and every such command
+    failed, 11.12): a; if ($?) { b; if ($?) { c } }. Only a plain chain of && outside quotes and brackets is turned;
+    anything with || stays as it was."""
+    parts, cur, q, depth, i = [], [], "", 0, 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if q:
+            if ch == q:
+                q = ""
+            elif ch == "`" and q == '"' and i + 1 < len(cmd):
+                cur.append(ch)
+                i += 1
+                ch = cmd[i]
+        elif ch in "'\"":
+            q = ch
+        elif ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            depth = max(0, depth - 1)
+        elif ch == "|" and cmd[i:i + 2] == "||" and depth == 0:
+            return cmd
+        elif ch == "&" and cmd[i:i + 2] == "&&" and depth == 0:
+            parts.append("".join(cur).strip())
+            cur = []
+            i += 2
+            continue
+        cur.append(ch)
+        i += 1
+    parts.append("".join(cur).strip())
+    if len(parts) < 2 or not all(parts):
+        return cmd
+    out = parts[-1]
+    for part in reversed(parts[:-1]):
+        out = f"{part}; if ($?) {{ {out} }}"
+    return out
+
+
+SHOT_TIMEOUT = 45
+
+
+def browser_exe() -> str:
+    """Chrome, Edge or Chromium on this computer ("" = none), for screenshots of the user's own site."""
+    cands: list[Path] = []
+    if sys.platform == "win32":
+        for env in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
+            base = os.environ.get(env)
+            if base:
+                cands += [Path(base) / "Google/Chrome/Application/chrome.exe",
+                          Path(base) / "Microsoft/Edge/Application/msedge.exe"]
+    elif sys.platform == "darwin":
+        cands = [Path(f"/Applications/{n}.app/Contents/MacOS/{n}") for n in ("Google Chrome", "Microsoft Edge", "Chromium")]
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "msedge", "chrome"):
+        w = shutil.which(n)
+        if w:
+            return w
+    return ""
+
+
 def _argv(cmd: str, platform: str = sys.platform) -> list[str]:
     if platform == "win32":
         exe = shutil.which("pwsh") or "powershell"
+        if exe == "powershell":
+            cmd = ps51(cmd)
         pre = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; "
         # -ExecutionPolicy Bypass applies to this one process (npm.ps1 and the like), never to the computer
         # PowerShell ends with 1 whatever a program returned: give back the program's own exit code
@@ -1701,8 +1787,11 @@ class Coder:
 
     def __init__(self, root: Callable[[], Path | None], ask: Callable[[str, dict], str], mode: Callable[[], str],
                  tid: Callable[[], int], turn: Callable[[], str], emit: Callable[[dict], None], home: Path,
-                 stop: Callable[[], threading.Event | None] = lambda: None):
+                 stop: Callable[[], threading.Event | None] = lambda: None,
+                 show: Callable[[Path, str], bool] = lambda p, c: False):
         self.root, self.ask, self.mode, self.tid, self.turn, self.emit, self.stopper = root, ask, mode, tid, turn, emit, stop
+        self.show = show                                     # a file under the answer in the chat (a screenshot)
+        self.shots = home / "shots"
         self.undo = Undo(home)
         self.logs = home / "code-logs"
         self.allowed: dict[int, set[str]] = {}               # chat → kinds of commands the user let go on ("semi")
@@ -1960,20 +2049,38 @@ class Coder:
         if j["never"]:
             raise CodeError(f"Lanterna never runs this command: {j['never']}. Don't try another way to do it; tell "
                             "the user to do it themselves if it is really needed.")
-        if not j["always"]:
-            if mode == "full" or mode == "semi" and j["kinds"] and set(j["kinds"]) <= self.allowed.get(tid, set()):
-                return
-        only_fresh = not set(j["always"]) - {"fresh"}  # the fresh card is the card for its kind too (sixth F6)
-        a = self.ask("code_run", {"cmd": cmd, "why": j["always"], "prefix": j["prefix"], "mode": mode,
-                                  "background": background, "folder": str(self._root()),
-                                  "goes_on": mode == "semi" and only_fresh and bool(j["kinds"])})
+        granted = self.allowed.get(tid, set()) if mode in ("semi", "full") else set()
+        keys = {r: self._once_key(r, cmd, j) for r in j["always"] if r in ONCE} if mode in ("semi", "full") else {}
+        # what still asks: every reason but those said yes to in this chat (in "full" a little-known command goes on
+        # at once, as any other development command does there); code this answer just wrote asks in every mode, once
+        # per new version of the file (fourth audit D3); "ask" asks for every command
+        why = [r for r in j["always"] if not (keys.get(r) and keys[r] in granted)
+               and not (mode == "full" and r == "unknown")]
+        kinds_ok = mode == "full" or bool(j["kinds"]) and set(j["kinds"]) <= granted
+        if mode in ("semi", "full") and not why and (kinds_ok or j["always"] and not j["kinds"]):
+            return
+        # every reason it asks for goes on after this yes (a fresh file's card is the card for its kind too)
+        once = all(r == "fresh" or r in keys and keys[r] for r in why)
+        a = self.ask("code_run", {"cmd": cmd, "why": why, "prefix": j["prefix"] or next(iter(keys.values()), ""),
+                                  "mode": mode, "background": background, "folder": str(self._root()),
+                                  "goes_on": mode in ("semi", "full") and once and bool(j["kinds"] or keys)})
         if a == "unattended":
             raise CodeError("Nobody can confirm a command now: don't run it, say what you would run.")
         if a != "allow":
             raise CodeError("The user said no to this command" + (" (stopped)" if a == "stopped" else "") +
                             ". Don't run it or anything that does the same; ask what they want instead.")
-        if mode == "semi" and only_fresh and j["kinds"]:
-            self.allowed.setdefault(tid, set()).update(j["kinds"])
+        if mode in ("semi", "full") and once:
+            self.allowed.setdefault(tid, set()).update([*j["kinds"], *(k for k in keys.values() if k)])
+
+    @staticmethod
+    def _once_key(reason: str, cmd: str, j: dict) -> str:
+        """What a yes to this reason lets go on in the chat ("" = it asks every time)."""
+        if reason == "unknown":
+            first = (j["kinds"] or [""])[0]
+            return f"unknown:{first}" if first else ""
+        if reason == "publish":
+            return push_key(" ".join(re.sub(r"""\.(exe|cmd|bat)["']?(?=\s|$)""", " ", cmd, flags=re.I).split()))
+        return ""
 
     def run(self, command: str, timeout: int = RUN_TIMEOUT, background: bool = False) -> str:
         cmd = str(command or "").strip()
@@ -2029,6 +2136,125 @@ class Coder:
         j.stop()
         self.emit({"k": "stop", "cmd": j.cmd, "bg": j.id})
         return f"Stopped job {j.id} ({j.cmd[:80]})."
+
+    # -- looking at the user's site, and a link to it for a phone
+    def _shot_target(self, url: str) -> str:
+        from urllib.parse import urlsplit
+        u = str(url or "").strip()
+        if re.match(r"https?://", u, re.I):
+            host = (urlsplit(u).hostname or "").lower()
+            if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+                return re.sub(r"//0\.0\.0\.0", "//localhost", u, count=1)
+            from . import scam, video
+            if video.where(host) != "public":
+                raise CodeError("Screenshots are taken of this project's server (localhost) or of public pages, not "
+                                "of other computers on the network.")
+            why = scam.refuse(u)
+            if why:
+                raise CodeError(why)
+            return u
+        p = self.path(u or "index.html")
+        if p.is_dir():
+            p = p / "index.html"
+        if not p.is_file():
+            raise CodeError(f"There is no {self.rel(p) if p.is_relative_to(self._root()) else u} to look at. Give a "
+                            "page of the project (index.html, dist/index.html) or the server's address "
+                            "(http://localhost:5173).")
+        return p.as_uri()
+
+    def screenshot(self, url: str = "", width: int = 390, height: int = 844, full: bool = False) -> str:
+        """A picture of a page of the user's site as a browser shows it (390×844 = a phone), for the model to see and
+        under the answer for the user."""
+        import base64
+        import tempfile
+        target = self._shot_target(url)
+        exe = browser_exe()
+        if not exe:
+            raise CodeError("No Chrome, Edge or Chromium was found on this computer, so no screenshot can be taken.")
+        w = max(320, min(1920, int(width or 390)))
+        h = max(400, min(4000, int(3000 if full else height or 844)))
+        self.shots.mkdir(parents=True, exist_ok=True)
+        out = self.shots / f"shot-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}.png"
+        prof = Path(tempfile.mkdtemp(prefix="lanterna-shot-"))   # its own empty profile: never the user's browser
+        argv = [exe, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+                "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--mute-audio",
+                f"--user-data-dir={prof}", f"--window-size={w},{h}", "--virtual-time-budget=6000",
+                f"--screenshot={out}", target]
+        try:
+            subprocess.run(argv, capture_output=True, timeout=SHOT_TIMEOUT, env=_env(),
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            raise CodeError(f"The browser didn't finish the page in {SHOT_TIMEOUT} s (is the server running?).") from None
+        except OSError as e:
+            raise CodeError(f"The browser couldn't start: {e}") from None
+        finally:
+            shutil.rmtree(prof, ignore_errors=True)
+        if not out.is_file() or out.stat().st_size < 100:
+            raise CodeError("The browser made no picture. Check that the page opens (a running server: code_output).")
+        from . import browser
+        what = "a phone screen" if w < 600 else "a tablet" if w < 1000 else "a computer screen"
+        browser.add_image(f"{target} at {w}×{h} ({what})", "data:image/png;base64," + base64.b64encode(
+            out.read_bytes()).decode())
+        shown = self.show(out, f"{w}×{h}")
+        return (f"Screenshot of {target} at {w}×{h} ({what}). You see it in the next message"
+                + (" and the user sees it under your answer" if shown else "") +
+                ". Look at it with care: layout on a narrow screen, text size, overflow, broken pictures, empty "
+                "parts. Fix what is wrong and look again.")
+
+    def share(self, port: int) -> str:
+        """A temporary public https link to a server running on this computer (a Cloudflare quick tunnel), so the
+        user can open the site on the phone. Asks every time."""
+        import socket
+        from . import phoneapp
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            raise CodeError("port must be a number, like 5173.") from None
+        if not 0 < port < 65536:
+            raise CodeError("port must be a number from 1 to 65535.")
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=2).close()
+        except OSError:
+            raise CodeError(f"Nothing answers on localhost:{port}. Start the server first (code_run with "
+                            "background=true) and give its port.") from None
+        exe = phoneapp.find_cloudflared()
+        if not exe:
+            raise CodeError("cloudflared isn't installed, so no public link can be made. The user can install it in "
+                            "Lanterna (Connectors → Lanterna app on the phone → Install cloudflared). Until then a "
+                            "phone on the same Wi-Fi can open the server's network address if it listens on the "
+                            "network (vite --host).")
+        prog = f'& "{exe}"' if sys.platform == "win32" else f'"{exe}"'
+        cmd = (f"{prog} tunnel --no-autoupdate --url http://localhost:{port} "
+               f"--http-host-header localhost:{port}")
+        root, mode = self._root(), self.mode()
+        a = self.ask("code_run", {"cmd": f"cloudflared tunnel --url http://localhost:{port}", "why": ["share"],
+                                  "prefix": "", "mode": mode, "background": True, "folder": str(root), "goes_on": False})
+        if a == "unattended":
+            raise CodeError("Nobody can confirm it now: say that the site can be shared when the user is here.")
+        if a != "allow":
+            raise CodeError("The user said no to a public link. Don't try another way; ask what they want instead.")
+        self.logs.mkdir(parents=True, exist_ok=True)
+        self._prune_jobs()
+        job = Job(cmd, root, self.logs / f"{int(time.time())}-{uuid.uuid4().hex[:6]}.log", self.tid())
+        self.jobs[job.id] = job
+        link, seen = "", ""
+        for _ in range(60):                                 # the address comes in a few seconds
+            time.sleep(0.5)
+            seen += job.new_output()
+            m = phoneapp.TUNNEL_RE.search(seen)
+            if m or not job.alive():
+                link = m.group(0) if m else ""
+                break
+        if not link:
+            job.stop()
+            raise CodeError("Cloudflare gave no link (the service may be busy). Try once more in a minute. Its "
+                            "output: " + clip(self._hide(seen, root), 600))
+        self.emit({"k": "run", "cmd": f"cloudflared tunnel --url http://localhost:{port}", "bg": job.id,
+                   "out": link, "code": None})
+        return (f"Public link: {link} (job {job.id}). It works while the server and this job run, until Lanterna "
+                f"closes or you stop it (code_stop {job.id}); anyone with the link can open the site. Give it to the "
+                "user with chat_qr (a QR code they scan with the phone) and as text. A site that calls its own server "
+                "by localhost needs relative addresses to work through the link.")
 
     def _job(self, job: str) -> "Job | None":
         """A job of this chat only: one chat can't read or stop another chat's server (third audit C13)."""
@@ -2097,11 +2323,27 @@ folder {root} on {os}. Commands run in {shell} in that folder. Work like a real 
   fix them. Don't say it works unless a check passed; if you couldn't check, say so.
 - A dev server, a watcher or anything that keeps running: code_run with background=true, then code_output.
 - Commands get no keyboard input: use flags like --yes / -y / --no-input, never an interactive prompt or an editor.
+- Make the project inside {root} (a new subfolder for a new project is fine) and run every command there: don't cd
+  to other folders. A Python or Node snippet of more than one line goes into a script file you then run, never into
+  python -c / node -e (quotes break in the shell).
+- A website or an app: build it, start it (background=true) and look at it before you say it's ready; fix what's
+  broken. Then show it in the chat: chat_show with a screenshot (code_screenshot) or the file, and a QR code
+  (chat_qr) when the user wants it on the phone. Mobile first when people will open it on phones.
+- Never invent facts about real people, businesses or places: names, phone numbers, addresses, opening hours,
+  prices, dates ("since 1988"), photos, reviews. Use only what a tool really found in this chat, and say where it
+  comes from. What you couldn't find goes in as a clear placeholder ([telefono], [orari]) and is listed in your
+  answer as missing. If a tool failed (the browser, a search), say so; don't fill the gap from memory.
+- Be honest about what a design can do: a static page (GitHub Pages) can't save changes for everyone, so an
+  "admin panel" there needs a real backend or a service (say which and what it costs); never fake it with
+  localStorage, and never write a password or a PIN into a page.
+- Do the work in this answer. Never end with "give me some time" or "I'll come back with the result": nothing runs
+  after your answer ends. If something is left, say exactly what and why.
 - Think about security and the backend: no secrets in code (use environment variables and an .env.example), check
   input, parameterized SQL queries, no eval of user data, safe file paths, authentication and permissions where data
   belongs to someone, sensible errors. Say what the user must set up themselves (keys, accounts).
-- Pushing, publishing, deploying, deleting files and touching anything outside the folder always show the user a
-  card; never try to get around one, and never do those unless the user asked.
+- Pushing, publishing, deploying, deleting files and touching anything outside the folder show the user a card; never
+  try to get around one, and never do those unless the user asked. Never force-push (--force) unless the user asked
+  for exactly that, and never push a folder other than the project's.
 - Secret files (.env, keys) are not readable for you: ask the user for the names of the settings, never their values.
 - Secret values in what you read or run show as [hidden 3: a value from .env]. Copy such a stand-in as it is into
   code_edit / code_write of the same file: Lanterna puts the real value back there (only into a file that has
@@ -2156,6 +2398,16 @@ def code_tools(c: Coder) -> list:
              "(use the project's own tools: npm run, pytest, cargo, go, git… one at a time, simply written). Values "
              "from key files are hidden in the output.",
              _obj({"command": s, "timeout": i, "background": b}, ["command"]), safe(c.run), "⌨️"),
+        Tool("code_screenshot", "Take a picture of a page of the project as a browser shows it: a running server "
+             "(http://localhost:5173) or a file of the project (index.html, dist/index.html). width×height: 390×844 is "
+             "a phone (the default), 1280×800 a computer; full=true a long picture of the whole page. You get to see "
+             "the picture, and the user sees it under your answer. Use it to check a site or an app's look before "
+             "you say it's ready, and whenever the user asks for screenshots.",
+             _obj({"url": s, "width": i, "height": i, "full": b}), safe(c.screenshot), "📸"),
+        Tool("code_share", "A temporary public https link to a server running on this computer (port, like 5173), so "
+             "the user can open the site on the phone or show it to someone: a Cloudflare quick tunnel. The user "
+             "confirms it on a card. Start the server first (code_run background=true); then give the link with "
+             "chat_qr.", _obj({"port": i}, ["port"]), safe(c.share), "🔗"),
         Tool("code_output", "New output of a background command (job id from code_run).", _obj({"job": s}, ["job"]),
              safe(c.output), "⌨️"),
         Tool("code_stop", "Stop a background command (job id).", _obj({"job": s}, ["job"]), safe(c.stop_job), "⏹"),

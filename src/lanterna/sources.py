@@ -153,7 +153,32 @@ def view(raw: str) -> dict:
     files = _saved_view(data.get("saved"))
     if files:
         out["saved"] = files
-    return out if out["read"] or out["found"] or files else {}
+    shown = _shown_view(data.get("shown"))
+    if shown:
+        out["shown"] = shown
+    return out if out["read"] or out["found"] or files or shown else {}
+
+
+_PICS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
+
+
+def _shown_view(items) -> list[dict]:
+    """Files the model showed in the chat (chat_show, code_screenshot, chat_qr): [{"path", "label", "image",
+    "caption"?, "size"?}]; the window loads a picture through Api.shown_file."""
+    out = []
+    for x in items if isinstance(items, list) else []:
+        path = x.get("path") if isinstance(x, dict) else None
+        if not isinstance(path, str) or not path or len(path) > 1000 or "\n" in path:
+            continue
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        rel = x.get("rel") if isinstance(x.get("rel"), str) and x["rel"].strip() else ""
+        item = {"path": path, "label": _cut(rel or name), "image": name.lower().endswith(_PICS)}
+        if isinstance(x.get("caption"), str) and x["caption"].strip():
+            item["caption"] = _cut(x["caption"])
+        if _size(x.get("size")) and x["size"] > 0:
+            item["size"] = x["size"]
+        out.append(item)
+    return out[:12]
 
 
 def _size(v) -> bool:

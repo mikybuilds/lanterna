@@ -102,7 +102,7 @@ def test_an_unknown_command_says_why_it_asks(tmp_path):
     assert _verdict("setx PATH x", tmp_path.resolve())[1] == ["unknown"] or "outside" in _verdict("setx PATH x", tmp_path)[1]
     assert _verdict("some-tool --do-things", tmp_path.resolve())[1] == ["unknown"]
     js = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
-    assert "unknown: \"Lanterna doesn't know this command well, so it asks every time.\"" in js
+    assert "unknown: \"Lanterna doesn't know this command well, so it asks once in this chat.\"" in js
     assert phoneapp.WHY["unknown"] in phoneapp.STRINGS
     for lang in ("de", "es", "fr", "pl"):
         d = json.loads((ROOT / "locale" / f"{lang}.json").read_text(encoding="utf-8"))

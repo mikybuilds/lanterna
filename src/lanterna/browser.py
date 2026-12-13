@@ -836,6 +836,13 @@ def take_images() -> list[tuple[str, str]]:
     return out
 
 
+def add_image(caption: str, data_url: str) -> None:
+    """A picture for the model's next round (a screenshot of the user's site the coder made)."""
+    if not hasattr(_here, "images"):
+        _here.images = []
+    _here.images.append((caption, data_url))
+
+
 def begin_answer() -> None:
     _here.tab, _here.images, _here.used = None, [], False
 

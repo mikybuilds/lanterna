@@ -6,6 +6,7 @@ Every method returns plain JSON-friendly data and never raises into the UI.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import sys
 import threading
@@ -90,6 +91,7 @@ class _Stream:
         self.code: list[dict] = []         # code mode: file changes (diffs) and commands with their output
         self.sid = ""                      # this answer's id (code mode keeps what it changed under it, for Undo)
         self.saved: list[dict] = []        # files a video download saved for this reply (sources.saved): links under it
+        self.shown: list[dict] = []        # files and pictures the model showed in the chat (chat_show, a screenshot)
         self.stop = threading.Event()      # the user pressed Stop: the answer ends where it is
         self.stopped = False
         self.redo = False                  # the words so far were withdrawn: the next poll sends the whole text again
@@ -172,11 +174,33 @@ def _counted(st: _Stream, now: float | None = None) -> str:
     return line
 
 
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg")
+
+
+def _shots_dir() -> Path:
+    from .config import data_dir
+    return data_dir() / "shots"
+
+
 def _history(msgs: list[dict]) -> list[dict]:
     """The saved chat as Conversation gets it. A card's line (✅ / ✖ / ⚠️, written by Lanterna, not by a model) is
     marked as a note: the model gets it as Lanterna's words, never as its own answer."""
-    return [{"role": m["role"], "content": m["content"], **({"note": True} if is_card_note(m) else {}),
+    return [{"role": m["role"], "content": m["content"],
+             **({"acts": _acts(m)} if m["role"] == "assistant" and _acts(m) else {}),
+             **({"note": True} if is_card_note(m) else {}),
              **({"at": m["at"]} if m.get("at") and m["role"] == "user" else {})} for m in msgs]
+
+
+def _acts(m: dict) -> list[str]:
+    """The tool calls an answer made, as kept with it ([] for older answers)."""
+    raw = m.get("sources") or ""
+    if '"acts"' not in raw:
+        return []
+    try:
+        acts = json.loads(raw).get("acts")
+    except (ValueError, AttributeError):
+        return []
+    return [str(x) for x in acts] if isinstance(acts, list) else []
 
 
 class Api:
@@ -218,7 +242,8 @@ class Api:
                                  mode=lambda: self.settings.code_mode if self.settings.code_mode in coder.MODES else "semi",
                                  tid=lambda: self.actions.tid(), turn=lambda: getattr(getattr(self._here, "st", None), "sid", ""),
                                  emit=self._code_event, home=_data_dir(),
-                                 stop=lambda: getattr(getattr(self._here, "st", None), "stop", None))
+                                 stop=lambda: getattr(getattr(self._here, "st", None), "stop", None),
+                                 show=self._show_file)
         self.mcp.start()
         import atexit
         atexit.register(self.mcp.stop_all)
@@ -249,7 +274,10 @@ class Api:
                                extra=lambda: (self._code_tools() or folder_tools(self.workspace)) + gdrive.drive_tools(self.drive, self.workspace, self.actions)
                                + github.github_tools(self.github, self.workspace, self.actions) + self._pc_tools()
                                + mailbox.mail_tools(self.mail, self.actions) + calendar_ics.calendar_tools(self.calendar) + [self._connector_tool()] + self.mcp.tools()
-                               + self._browser_tools() + self._help_tools() + self._role_tools() + make)
+                               + self._browser_tools() + self._help_tools() + self._role_tools() + self._show_tools()
+                               # in code mode the coder writes in the chat's folder, never in Lanterna projects
+                               # (two places for one site, 11.12)
+                               + [x for x in make if not (x.name.startswith("project_") and self._code_on())])
         self.actions.on_auto = self._auto_run                 # "do it on your own" in a chat (see _auto_tools)
         self.toolbox.after = self._auto_said
         self.toolbox.thread = lambda: self.actions.tid()
@@ -2325,11 +2353,26 @@ class Api:
         state = self._card_answer(st, a.id)
         return "allow" if state == "done" else "stopped" if state == "stopped" else "no"
 
+    AUTO_FILES = 8                                          # files a code answer made, linked under it
+
     def _code_event(self, ev: dict) -> None:
         st = getattr(self._here, "st", None)
         if st is not None:
             with st.lock:
                 st.code.append(ev)
+                auto = sum(1 for x in st.shown if x.get("auto"))
+            # the files it wrote are under the answer, to open with a click (13.12: "it doesn't attach the project's
+            # files while it works")
+            if ev.get("k") in ("write", "edit") and ev.get("path") and auto < self.AUTO_FILES:
+                root = self.workspace.root()
+                if root is not None:
+                    from . import coder
+                    f = root / str(ev["path"])
+                    if not coder.secret_file(str(ev["path"])) and self._show_file(f):
+                        with st.lock:
+                            for x in st.shown:
+                                if x["path"] == str(f):
+                                    x["auto"], x["rel"] = True, str(ev["path"]).replace("\\", "/")[-120:]
 
     def chat_code(self, tid) -> dict:
         key = str(int(tid or 0))
@@ -2891,6 +2934,10 @@ class Api:
                         st.redo = True
                         st.steps.note(t("The model stopped in the middle of the answer (its service was busy): another model writes it again", self.settings.lang)
                                       if p.cut else
+                                      t("Lanterna checks the work once more before the answer", self.settings.lang)
+                                      if p.review else
+                                      t("The answer only promised the work («{said}»): Lanterna asked the model to do it now",
+                                        self.settings.lang, said=p.said) if p.promise else
                                       t("The answer said «{said}», but nothing was done: Lanterna asked the model again",
                                         self.settings.lang, said=p.said))
                     else:
@@ -2920,6 +2967,10 @@ class Api:
                 noted = {**noted, "saved": st.saved}
             if st.code:                                     # code mode: its diffs and commands, and Undo's key
                 noted = {**noted, "code": st.code[-60:], "code_turn": sid}
+            if st.shown:                                    # files and pictures shown under the reply
+                noted = {**noted, "shown": st.shown}
+            if getattr(conv, "last_acts", None) and not stopped:              # what it did, for its next answers (not on screen)
+                noted = {**noted, "acts": conv.last_acts}
             st.sources = sources.dumps(noted)
             if reply.strip():                               # stopped before a word: nothing is kept
                 self.store.add(tid, "assistant", reply, cur.label if cur else "", st.sent, st.sources)
@@ -3311,6 +3362,155 @@ class Api:
         from . import pcfiles
         pcfiles._open_in_file_manager(p)
         return True
+
+    # ---------------------------------------------------------------- files and pictures in the chat
+    SHOW_MAX = 12                                           # files shown under one answer
+    SHOW_BYTES = 25 * 1024 * 1024
+
+    def _show_file(self, path, caption: str = "") -> bool:
+        """Puts a file under the answer being written (a picture inline, another file as a link)."""
+        st = getattr(self._here, "st", None)
+        if st is None:
+            return False
+        p = Path(path)
+        try:
+            size = p.stat().st_size
+        except OSError:
+            return False
+        with st.lock:
+            if any(x["path"] == str(p) for x in st.shown):
+                return True
+            if len(st.shown) >= self.SHOW_MAX:
+                return False
+            st.shown.append({"path": str(p), "size": size, **({"caption": str(caption)[:120]} if caption else {})})
+        return True
+
+    def _show_place(self, path: str) -> Path:
+        """A file the model may show: in the chat's folder, in Lanterna projects or among Lanterna's screenshots."""
+        from . import coder
+        raw = str(path or "").strip().strip("\"'")
+        if not raw:
+            raise ValueError("no path")
+        homes = [x for x in (self.workspace.root(), self.projects.root(), _shots_dir()) if x is not None]
+        q = Path(raw).expanduser()
+        cands = [q] if q.is_absolute() else [h / raw for h in homes]
+        for c in cands:
+            try:
+                r = c.resolve()
+            except (OSError, ValueError):
+                continue
+            if not r.is_file():
+                continue
+            if not any(r.is_relative_to(h.resolve()) for h in homes):
+                raise ValueError("only files of the chat's folder, of Lanterna projects or Lanterna's screenshots "
+                                 "can be shown")
+            if coder.secret_file(r.name):
+                raise ValueError("it is a file with keys or passwords: never shown")
+            if r.stat().st_size > self.SHOW_BYTES:
+                raise ValueError("the file is too big to show (over 25 MB)")
+            return r
+        raise ValueError(f"there is no file {raw}")
+
+    def _show_tools(self) -> list:
+        from .tools import Tool, _obj
+
+        def show(path: str, caption: str = "") -> str:
+            try:
+                p = self._show_place(path)
+            except ValueError as e:
+                return f"Error: {e}."
+            if not self._show_file(p, caption):
+                return "Error: nothing more can be shown under this answer."
+            pic = p.suffix.lower() in IMAGE_EXT
+            return (f"{p.name} is shown under your answer ({'the picture' if pic else 'a link the user can open'}). "
+                    "Don't write its path or a link to it as well.")
+
+        def qr_code(text: str, caption: str = "") -> str:
+            import hashlib
+            from ipaddress import ip_address
+            from urllib.parse import urlsplit
+
+            from . import qr
+            text = str(text or "").strip()
+            if not text or len(text) > 1200:
+                return "Error: give the link or text of the QR code (at most 1200 characters)."
+            try:
+                pic = qr.svg(text)
+            except ValueError as e:
+                return f"Error: {e}."
+            folder = _shots_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            out = folder / f"qr-{hashlib.sha1(text.encode()).hexdigest()[:10]}.svg"
+            out.write_text(pic, encoding="utf-8")
+            self._show_file(out, caption or text[:100])
+            host = (urlsplit(text).hostname or "") if re.match(r"https?://", text, re.I) else ""
+            try:
+                private = bool(host) and ip_address(host).is_private
+            except ValueError:
+                private = False
+            hint = (" But a phone can't open it: localhost means the phone itself. Share the server first "
+                    "(code_share) and make the QR of its public link." if host in ("localhost", "127.0.0.1", "0.0.0.0")
+                    else " This address works only on the same Wi-Fi, while the server listens on the network (vite "
+                         "--host) and Windows' firewall lets it in; a public link (code_share) works everywhere."
+                    if private else "")
+            return "The QR code is shown under your answer; also write the link itself in your answer." + hint
+
+        return [Tool("chat_show", "Show the user a file in the chat, under your answer: a picture (png, jpg, svg, "
+                     "webp, gif) appears inline, any other file as a link they can open. path: a file of the chat's "
+                     "project folder or of Lanterna projects. Use it for screenshots, pictures you made and the main "
+                     "files of a finished job, and whenever the user asks to send something into the chat.",
+                     _obj({"path": {"type": "string"}, "caption": {"type": "string"}}, ["path"]), show, "🖼"),
+                Tool("chat_qr", "Show a QR code in the chat (under your answer) that the user scans with the phone: "
+                     "a public link (a site, a code_share link) or any short text.",
+                     _obj({"text": {"type": "string"}, "caption": {"type": "string"}}, ["text"]), qr_code, "🔳")]
+
+    def shown_file(self, path: str) -> dict:
+        """A picture shown under an answer, for the window: {"data": a data URL} ({} if it isn't one Lanterna showed)."""
+        import base64
+        p = self._shown(path)
+        if p is None or p.suffix.lower() not in IMAGE_EXT or p.stat().st_size > 8 * 1024 * 1024:
+            return {}
+        kind = {".svg": "image/svg+xml", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}.get(p.suffix.lower(),
+                                                                                          "image/" + p.suffix.lower()[1:])
+        return {"data": f"data:{kind};base64," + base64.b64encode(p.read_bytes()).decode()}
+
+    def open_shown(self, path: str) -> bool:
+        """The link of a file shown under an answer: opens it with its own program (a page: in the browser)."""
+        p = self._shown(path)
+        if p is None:
+            return False
+        from . import pcfiles
+        if sys.platform == "win32":
+            import os
+            try:
+                os.startfile(str(p))                        # noqa: S606  (a file Lanterna showed in the chat)
+                return True
+            except OSError:
+                pcfiles._open_in_file_manager(p)
+                return True
+        import subprocess
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(p)])   # noqa: S603
+        return True
+
+    def show_shown(self, path: str) -> bool:
+        """«Show in folder» under a shown file."""
+        p = self._shown(path)
+        if p is None:
+            return False
+        from . import pcfiles
+        pcfiles._open_in_file_manager(p)
+        return True
+
+    def _shown(self, path: str) -> Path | None:
+        """Only files an answer really showed (kept with it), and still there: the window can't open any path."""
+        raw = str(path or "")
+        if not raw or len(raw) > 1000:
+            return None
+        live = any(any(x["path"] == raw for x in st.shown) for st in list(self._streams.values()))
+        if not live and not self.store.shown_somewhere(raw):
+            return None
+        p = Path(raw)
+        return p if p.is_file() else None
 
     def _downloaded(self, path: str):
         from pathlib import Path

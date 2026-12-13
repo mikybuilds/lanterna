@@ -30,7 +30,7 @@ _SKIP = re.compile(r"whisper|tts|speech|transcri|audio-preview|guard|safeguard|c
 
 # Known families: (pattern, score 0–100). First match wins; unknown models fall back to size.
 _KNOWN = [
-    (r"glm-[\d.]+v?-flash", 72), (r"deepseek-v4[\d.]*-flash", 80), (r"deepseek-v4", 88), (r"minimax-m[2-9]", 82),
+    (r"glm-[\d.]+v?-flash", 72), (r"deepseek-v4[\d.]*-flash", 86), (r"deepseek-v4", 88), (r"minimax-m[2-9]", 82),
     # NVIDIA lists many generations: the new ones first, the older big ones below them
     (r"nemotron-3-ultra", 90), (r"nemotron-3-super", 86), (r"mistral-large-4", 90),
     (r"mistral-large-2-instruct|mistralai/mistral-large$", 74), (r"nemotron-4-340b|nemotron-(70|51)b", 72),

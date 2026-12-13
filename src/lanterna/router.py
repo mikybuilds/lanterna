@@ -25,6 +25,12 @@ _ABOUT_TOOLS = re.compile(r"tool|function", re.I)
 WEAK_GAP = 10
 WEAK_SCORE = 80
 CAREFUL_WAIT = 30
+# A code chat (careful): when only weak models are free but a strong one rests from its per-minute limit for at most
+# CODE_WAIT seconds more, Lanterna waits for it rather than let a weak model write the code (a pastry shop's site went
+# through nine models in one chat, 11.12, each fixing the last one's half-work). At most twice per answer.
+CODE_WAIT = 65
+CODE_WAITS = 2
+CODE_SCORE = 84          # …and for code a model under this, and 4 points under the best one, counts as weak
 WEAK_TEXT = ("{m} is a weaker model: it makes more mistakes with changes on the computer. Check each card before you "
              "confirm it.")                       # the line the window and the terminal app show (i18n has it)
 
@@ -134,6 +140,10 @@ class Router:
         lim = self.limited()
         return {k: v for k, v in self.resting().items() if k not in lim}
 
+    def begin_answer(self) -> None:
+        """A new answer in this thread: the waits for a strong model start again."""
+        self._here.code_waits = 0
+
     def available(self) -> list[Candidate]:
         return [c for c in self.candidates if not self._cooling(c)]
 
@@ -144,6 +154,11 @@ class Router:
         """Clearly weaker than the best model here that can use tools (for changes on the computer)."""
         best = max((o.score for o in self.candidates if (o.provider, o.model) not in self.no_tools), default=0)
         return c.score < WEAK_SCORE and best - c.score >= WEAK_GAP
+
+    def code_weak(self, c: Candidate) -> bool:
+        """Weaker than the best model here for writing code (a "lite" model, a small open one)."""
+        best = max((o.score for o in self.candidates if (o.provider, o.model) not in self.no_tools), default=0)
+        return c.score < CODE_SCORE and best - c.score >= 4
 
     def stream(self, messages: list[dict], need_vision: bool = False,
                tools: list[dict] | None = None, tool_choice: str = "auto",
@@ -170,6 +185,32 @@ class Router:
                 self._until.pop(k, None)
         yield from self._stream_once(messages, need_vision, tools, tool_choice, careful, depth)
 
+    def _strong_back(self, order: list[Candidate], need_vision: bool) -> "tuple[Candidate, float] | None":
+        """Only weak models are free now, but a strong one rests from its per-minute limit for a short while: that
+        model and the seconds left (None = no need to wait, or nothing worth waiting for)."""
+        if getattr(self._here, "code_waits", 0) >= CODE_WAITS:
+            return None
+        fit = lambda c: (c.vision or not need_vision) and (c.provider, c.model) not in self.no_tools   # noqa: E731
+        if any(fit(c) and not self.code_weak(c) for c in order):
+            return None
+        now, best = self._clock(), None
+        for c in self.candidates:
+            key = (c.provider, c.model)
+            left = self._until.get(key, 0) - now
+            if not fit(c) or self.code_weak(c) or c in order or self._why.get(key) != "rate" or not 0 < left <= CODE_WAIT:
+                continue
+            if self._until.get((c.provider, "*"), 0) > now:
+                continue
+            from .health import HEALTH
+            from .limits import TRACKER
+            if TRACKER.rest_until(c.provider, c.model) > time.time() or HEALTH.rest_until(c.provider, c.model) > time.time():
+                continue                                                # a day's limit or a hung model: not soon
+            if best is None or c.score > best[0].score or c.score == best[0].score and left < best[1]:
+                best = (c, left)
+        if best is not None:
+            self._here.code_waits = getattr(self._here, "code_waits", 0) + 1
+        return best
+
     def _worth_waiting(self, c: Candidate, e: ProviderError, rest: list[Candidate], need_vision: bool,
                        able: bool) -> bool:
         """A strong model's limit ends soon and only weak models (or none) could answer instead."""
@@ -184,6 +225,14 @@ class Router:
             raise ProviderError("vision", "No model that understands photos")
         last: ProviderError | None = None
         order = self.available()
+        if careful and tools:
+            back = self._strong_back(order, need_vision)
+            if back is not None:                                       # a strong model back soon: worth the wait
+                c, secs = back
+                yield Waiting(c, secs)
+                self._sleep(secs + 0.5)
+                self._until.pop((c.provider, c.model), None)
+                order = self.available()
         if getattr(self._here, "prefer_cloud", False):
             order.sort(key=lambda c: PROVIDERS[c.provider].local)      # stable: cloud models keep their ranking
         if need_vision:

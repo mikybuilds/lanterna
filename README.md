@@ -114,7 +114,9 @@ More free services can be added any time in Settings → Models (each needs its 
 | Cohere | 1,000 free requests a month, for personal use only |
 | Cloudflare Workers AI | 10,000 free neurons a day, a few dozen answers; paste an API token made from the "Workers AI" template. Lanterna counts the neurons itself and stops before they run out, so nothing is charged, even on a paid plan |
 
-Lanterna only ever uses free models, so a key never costs you money. Cerebras and GitHub Models were removed when they stopped being free.
+Lanterna only ever uses free models on these services, so their keys never cost you money. Cerebras and GitHub Models were removed when they stopped being free.
+
+One paid service is there for those who want it: **DeepSeek** (very good at code and long thinking). It uses the balance you top up on [platform.deepseek.com](https://platform.deepseek.com/api_keys), at the prices shown there. Lanterna never uses it unless you add its key yourself.
 
 In a terminal `lanterna` opens a full-screen app: chats on the left with **Connectors**, **Settings** and **All commands** under them, and only the main keys at the bottom (Ctrl+N new chat, Ctrl+P menu, Ctrl+S settings, Ctrl+O models, Ctrl+Q quit). **Ctrl+P** (or F1) opens a menu with every command and its key: start typing to find one. Settings has tabs like the window (←/→ to switch) and opens on the tab you left. `lanterna chat` gives a simple line-by-line chat.
 

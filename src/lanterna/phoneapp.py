@@ -85,7 +85,7 @@ LOG = {"app_on": "Phone app on", "app_off": "Phone app off", "app_paired": "Phon
 STRINGS = ["Reconnecting…", "And {n} more.", "It sends code out of this computer (push, publishing, deploying).",
            "It deletes files.", "It reaches outside the project's folder.",
            "It runs code written right in the command, which can do anything.",
-           "Lanterna doesn't know this command well, so it asks every time.",
+           "Lanterna doesn't know this command well, so it asks once in this chat.", "It overwrites what is already on the server (a forced push), so it asks every time.",
            "It runs a file Lanterna has just written, which you haven't seen yet.", "Connection lost. The answer goes on on the computer: open the chat again in a moment.",
            "Lanterna is still answering in this chat.", "The chat changed on the computer. Here it is as it is now.",
            "Something went wrong on the computer. Try again.", "The answer stopped here.", "Retry",
@@ -263,8 +263,9 @@ def card_facts(d: dict) -> dict:
 WHY = {"publish": "It sends code out of this computer (push, publishing, deploying).", "delete": "It deletes files.",
        "outside": "It reaches outside the project's folder.",
        "inline": "It runs code written right in the command, which can do anything.",
-       "unknown": "Lanterna doesn't know this command well, so it asks every time.",
-       "fresh": "It runs a file Lanterna has just written, which you haven't seen yet."}
+       "unknown": "Lanterna doesn't know this command well, so it asks once in this chat.",
+       "fresh": "It runs a file Lanterna has just written, which you haven't seen yet.",
+       "force": "It overwrites what is already on the server (a forced push), so it asks every time."}
 
 
 def card_text(title: str, d: dict, tr) -> str:

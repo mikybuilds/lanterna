@@ -1033,6 +1033,14 @@ details.srcs-s li { margin: 3px 0; overflow-wrap: anywhere; }
 
 /* a file Lanterna saved for a reply (a video from a link): its name opens it, «Show in folder» beside it */
 .saved { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.shown { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.shown .saved-f { flex-basis: 100%; }
+.shown-p { margin: 0; display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
+.shown-p img { display: block; max-width: min(100%, 420px); max-height: 460px; min-height: 40px; object-fit: contain;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: zoom-in; }
+.shown-p.qr img { width: 220px; height: 220px; image-rendering: pixelated; }   /* the svg has its own white square */
+.shown-p figcaption { color: var(--faint); font-family: var(--mono); font-size: 12px; }
+.shown-p.gone { display: none; }
 .saved-f { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .saved-f .link { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--text); cursor: pointer; }
 .saved-f .link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
