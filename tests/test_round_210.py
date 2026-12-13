@@ -212,7 +212,7 @@ def test_deep_thinking_over_a_big_prompt_waits_longer():
 def test_the_first_wait_is_no_longer_capped_at_a_minute():
     text = open(providers.__file__, encoding="utf-8").read()
     assert "read=FIRST_WAIT * slow if slow > 1 else min(FIRST_WAIT, self._timeout)" in text
-    assert "slow = wait_factor(messages, depth)" in text
+    assert 'slow = wait_factor(messages, depth) if self.provider.id == "gemini" else min(wait_factor(messages, depth), 3.0)' in text
 
 
 def test_the_coder_is_told_how_to_hunt_a_bug():
@@ -248,3 +248,35 @@ def test_a_long_thinker_rests_minutes_not_hours(monkeypatch):
 def test_a_model_that_started_and_then_stalled_is_not_heavy():
     text = open(providers.__file__, encoding="utf-8").read()
     assert '"The model did not answer in time"), 1 if heard else slow)' in text
+
+
+# ---------------------------------------------------------------- 13.12 evening: a reader that never acts
+def test_a_coder_that_only_reads_is_told_to_make_the_change():
+    reads = [("code_read", json.dumps({"path": "m.wh.cpp", "offset": o, "limit": 100})) for o in range(1, 1300, 100)]
+    conv, ran, rounds = _conv([*reads, ("code_edit", json.dumps({"path": "m.wh.cpp", "old": "a", "new": "b"})),
+                               "Виправив."])
+    list(conv.ask("панель задач угорі ламає мод, виправ це"))
+    told = [i for i, r in enumerate(rounds) if any("changed nothing yet" in (m.get("content") or "") for m in r)]
+    assert told and told[0] == chat.READ_BUDGET                 # after the 12th look, once
+    notes = sum((m.get("content") or "").count("changed nothing yet") for m in rounds[-1])
+    assert notes == 1 and "code_edit" in ran
+
+
+def test_reading_to_explain_is_never_cut_short():
+    reads = [("code_read", json.dumps({"path": "m.wh.cpp", "offset": o, "limit": 100})) for o in range(1, 1500, 100)]
+    conv, _, rounds = _conv([*reads, "Ось як він працює."])
+    list(conv.ask("поясни, як працює цей мод"))
+    assert not any("changed nothing yet" in (m.get("content") or "") for r in rounds for m in r)
+
+
+def test_each_answer_end_and_each_model_out_is_logged():
+    app = open(chat.__file__.replace("chat.py", "app.py"), encoding="utf-8").read()
+    assert 'errlog.info("answer end", end)' in app
+    router = open(chat.__file__.replace("chat.py", "router.py"), encoding="utf-8").read()
+    assert 'errlog.info("model out"' in router
+
+
+def test_an_error_comes_back_after_the_chat_was_redrawn():
+    js = open(chat.__file__.replace("chat.py", "ui/app.js"), encoding="utf-8").read()
+    assert 'const lost = p.error && !p.error.saved && !bot.isConnected;' in js
+    assert '$("#msgs").append(bot); });' in js

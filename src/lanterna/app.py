@@ -3042,6 +3042,12 @@ class Api:
             self._here.st = None
             with st.lock:
                 st.done = True
+                end = (f"{st.model or '?'}, {int(time.time() - st.started)} s, {len(st.used)} tools, "
+                       f"{len(''.join(st.pieces))} chars, "
+                       + (f"error {st.error.get('kind')}" if isinstance(st.error, dict) and st.error else
+                          "stopped" if st.stopped else "ok"))
+            # how each answer ended, never its words: an answer that left nothing on screen (13.12) can be traced
+            errlog.info("answer end", end)
             if st.auto:                                     # nobody polls it: it goes now
                 self._streams.pop(sid, None)
                 r = self._retry.get(tid)

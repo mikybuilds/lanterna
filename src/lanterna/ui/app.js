@@ -3193,7 +3193,12 @@ async function send(retryText) {
       if (live && live.el === bot) live = null;
       if (thread === sentTo) planWorking(false);
       thinkDone(p.error ? [] : p.steps); setBusy(false); bot.classList.remove("live"); inp.oninput(); paintLimit();
-      if ((!bot.isConnected || p.error && p.error.saved) && thread === sentTo) openThread(thread);   // the chat was redrawn meanwhile (Settings closed…), or the broken-off code work was kept with its changes
+      if ((!bot.isConnected || p.error && p.error.saved) && thread === sentTo) {   // the chat was redrawn meanwhile (Settings closed…), or the broken-off code work was kept with its changes
+        // an error isn't kept in the chat: after the redraw it comes back under the question, with its Retry (13.12:
+        // an answer that broke off while the chat was redrawn left nothing at all on screen)
+        const lost = p.error && !p.error.saved && !bot.isConnected;
+        openThread(thread).then(() => { if (lost && thread === sentTo && !bot.isConnected) $("#msgs").append(bot); });
+      }
       else if (!p.error && thread === sentTo) paintLastActions();
       if (titling) api.wait_title(sentTo).then(tt => {    // a fast model is naming the new chat
         refreshThreads(); if (tt && thread === sentTo) setTitle(tt); });

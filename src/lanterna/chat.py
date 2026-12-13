@@ -735,6 +735,14 @@ READ_NOTE = ("[Lanterna's check, not the user's words: your reply says Â«{said}Â
 # tools that change files or run commands: work worth checking once more before the answer (deep thinking, code)
 _CHANGES = re.compile(r"^(code_(write|edit|run)|project_(start|write|edit)|"
                       r"file_(write|edit))", re.I)
+# code mode: how many looks (reads, searches, outlines) before a model that changed nothing is told to act
+READ_BUDGET = 12
+LOOK_TOOLS = {"code_read", "code_grep", "code_outline", "code_list", "code_glob"}
+ACT_NOTE = ("(Lanterna: you have looked at the code {n} times and changed nothing yet, and the user asked for a "
+            "fix. Stop reading now. From what you have already read, pick the most likely cause, make the change with "
+            "code_edit, then check it (code_check or the project's tests). Read again only if one exact place is "
+            "missing for the change, at most twice. If you truly can't fix it, say plainly what you found and what is "
+            "missing.)")
 REVIEW_NOTE = ("[Lanterna's check, not the user's words: before the user reads your reply, check your own work like a "
                "careful senior developer would. 1) Read the user's request again, point by point: is each point really "
                "done, or only planned, half-done or replaced by something easier? 2) Look at what you made: open the "
@@ -1284,6 +1292,7 @@ class _Work:
     redo: bool = False                       # answering again after Lanterna's check (REDO_NOTE)
     see: bool = False                        # a screenshot of Chrome goes with the next round (a model that sees)
     careful: bool = False                    # changes on the computer: strong models (careful_turn)
+    told_to_act: bool = False                # code mode: it was told to stop reading and make the change (ACT_NOTE)
 
 
 @dataclass
@@ -1607,6 +1616,9 @@ class Conversation:
                 w.rounds = BROWSER_ROUNDS
             # models lose count of their tool rounds: near the end, tell them to stop searching and answer
             note = budget_note(w.rounds - w.rnd - 1, plan=planned or bool(self.plan_text))
+            if not note and self._reads_too_long(w):
+                w.told_to_act = True
+                note = ACT_NOTE.format(n=sum(1 for n, _ in w.done if n in LOOK_TOOLS))
             if note:
                 w.msgs[-1]["content"] += "\n\n" + note
             w.see = False
@@ -1619,6 +1631,15 @@ class Conversation:
                 w.msgs.append({"role": "user", "content": user_content(
                     browser.SHOT_MARK + " " + "; ".join(c for c, _ in pics), [u for _, u in pics])})
             w.rnd += 1
+
+    def _reads_too_long(self, w: _Work) -> bool:
+        """Code mode, the user asked for a change: it has only looked so far, READ_BUDGET times (a weaker model read a
+        4300-line mod in 20 pieces over 25 minutes and changed nothing, 13.12). Once per answer."""
+        if w.told_to_act or not self.code_note or not asks_change(w.text):
+            return False
+        if any(_CHANGES.match(n) for n, _ in w.done):
+            return False
+        return sum(1 for n, _ in w.done if n in LOOK_TOOLS) >= READ_BUDGET
 
     def _code_nudge(self, reply: str, w: _Work) -> "tuple[str, str, str] | None":
         """Code mode: (kind, note for the model, the reply's words) when the answer left a small job half done."""

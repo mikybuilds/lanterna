@@ -114,6 +114,9 @@ class Router:
             secs = max(secs, HEALTH.bad(c.provider, c.model, "timeout" if e.kind == "timeout" else "gone"))
         key = (c.provider, "*" if whole_provider else c.model)
         self._until[key] = self._clock() + secs
+        from . import errlog                             # which model fell out and why (never what was asked)
+        errlog.info("model out", f"{c.provider}/{c.model}: {e.kind}{f' {e.status}' if e.status else ''}, "
+                                 f"rests {int(secs)} s")
         self._why[key] = "rate" if e.kind == "rate" or getattr(e, "whole", False) else e.kind
 
     def resting(self) -> dict[str, float]:

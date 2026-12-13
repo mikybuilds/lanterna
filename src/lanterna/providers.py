@@ -472,7 +472,9 @@ class Client:
         depth: "quick" or "deep" (the chat's «Thinking»); "" = as the service usually does.
         """
         extra, gem = ({}, {}) if model in self._no_depth else depth_params(self.provider.id, model, depth)
-        slow = wait_factor(messages, depth)
+        # measured for Gemini only (13.12); elsewhere a silent model is more often hung (a free OpenRouter model
+        # held an answer 8 minutes): at most three times the usual wait
+        slow = wait_factor(messages, depth) if self.provider.id == "gemini" else min(wait_factor(messages, depth), 3.0)
         if not extra and not gem:
             yield from self._stream(model, messages, temperature, tools, tool_choice, slow=slow)
             return
