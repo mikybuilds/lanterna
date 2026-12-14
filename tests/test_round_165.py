@@ -300,9 +300,9 @@ def test_a_test_version_is_offered_test_versions(monkeypatch):
     r = updates.check(transport=httpx.MockTransport(h))
     assert seen[-1].endswith("/releases/latest") and r["latest"] == "1.1.10" and not r["newer"]
     assert updates.beta("1.1.11b17") and not updates.beta("1.1.11")
-    # a test version's notes: its newest lines are at the end of the Unreleased part
+    # a test version's notes: newest first, like a release's (round 211)
     body = "## 1.1.11b18 — test version\n\n" + "".join(f"- line {i}\n" for i in range(10))
-    assert updates.release_notes(body, "1.1.11b18", 3) == ["line 7", "line 8", "line 9"]
+    assert updates.release_notes(body, "1.1.11b18", 3) == ["line 0", "line 1", "line 2"]
     assert updates.release_notes(body.replace("1.1.11b18", "1.1.11"), "1.1.11", 3) == ["line 0", "line 1", "line 2"]
 
 

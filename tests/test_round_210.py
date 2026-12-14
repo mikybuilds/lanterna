@@ -211,7 +211,7 @@ def test_deep_thinking_over_a_big_prompt_waits_longer():
 
 def test_the_first_wait_is_no_longer_capped_at_a_minute():
     text = open(providers.__file__, encoding="utf-8").read()
-    assert "read=FIRST_WAIT * slow if slow > 1 else min(FIRST_WAIT, self._timeout)" in text
+    assert "read=min(FIRST_WORD * slow, HEADERS_MOST) if slow >= 1.5" in text
     assert 'slow = wait_factor(messages, depth) if self.provider.id == "gemini" else min(wait_factor(messages, depth), 3.0)' in text
 
 

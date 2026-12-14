@@ -253,6 +253,7 @@ PING_WAIT = 25.0          # a tiny test request (model checks)
 # or tool call by FIRST_WORD is stuck (twice as long when it thinks deeply); no answer may take longer than LONGEST.
 FIRST_WORD = 60.0
 LONGEST = 600.0
+HEADERS_MOST = 180.0      # Gemini sends its headers only with the first thought: the same wait as for the first word
 BIG_PROMPT = 120_000      # characters: a prompt this big takes a model about twice as long to start (code mode)
 
 
@@ -485,6 +486,15 @@ class Client:
                 yield piece
             return
         except ProviderError as e:
+            if not started and depth == "deep" and e.kind == "timeout" and e.heavy:
+                # it thought too long to start (Gemini 3 at "high" over 1500 lines of C++ sent nothing for 90 s,
+                # three models in a row, and a weak model wrote the fix, a real check 14.12): the same strong
+                # model once more at its usual depth, rather than a weaker one at once
+                from . import errlog
+                errlog.info("model slow", f"{self.provider.id}/{model}: no word at the deep level, again at the usual")
+                yield from self._stream(model, messages, temperature, tools, tool_choice,
+                                        slow=max(wait_factor(messages), 1.5))
+                return
             if started or e.status not in (400, 422):
                 raise
         # it doesn't take this level (a model that doesn't think, another version): as usual, and not again
@@ -522,7 +532,8 @@ class Client:
         # online services send the headers together with the first piece: a short wait for them, then the usual one
         # (not capped by the usual 60 s: Gemini 3 thinking long over a big file sends nothing for 50-100 s, 13.12)
         first = {} if self.provider.local else {"timeout": httpx.Timeout(
-            self._timeout, read=FIRST_WAIT * slow if slow > 1 else min(FIRST_WAIT, self._timeout))}
+            self._timeout, read=min(FIRST_WORD * slow, HEADERS_MOST) if slow >= 1.5
+            else FIRST_WAIT * slow if slow > 1 else min(FIRST_WAIT, self._timeout))}
         t0, heard, wrote, ended = time.monotonic(), False, False, ""   # heard: any word, thought or tool call
         closed, other = False, []                       # [DONE] came; lines that weren't "data:" (an error)
         try:

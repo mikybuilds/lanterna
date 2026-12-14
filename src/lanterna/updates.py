@@ -105,10 +105,11 @@ def release_notes(body: str, version: str, limit: int = 6) -> list[str]:
             if inside:
                 break
             inside = bool(version) and line[3:].strip().split(" ")[0] == version
-        elif inside and line.lstrip().startswith("- "):
-            out.append(_plain(line.strip()[2:]))
-    # a test version's text is everything not released yet, oldest first: its newest lines are at the end
-    return out[-limit:] if beta(version) else out[:limit]
+        elif inside and line.startswith("- "):          # the top level only: a nested line belongs to the one above
+            out.append(_plain(line[2:]))
+    # newest first, a test version's text too (everything not released yet): the update card showed the oldest
+    # lines of the part, the pastry-site fixes of b45, when b51 came (a real update, 14.12)
+    return out[:limit]
 
 
 def install_kind() -> str:
